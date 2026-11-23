@@ -453,6 +453,322 @@
   color: #45667e;
   font-family: "IBM Plex Mono", monospace;
 }
+.process-position {
+  display: flex;
+  align-items: flex-start;
+  gap: 14px;
+  margin: 4px 0 16px;
+  padding: 14px 16px;
+  border: 1px solid #244157;
+  border-left: 4px solid #45667e;
+  border-radius: 7px;
+  background: linear-gradient(135deg, #0d1c2a 0%, #0a1722 100%);
+}
+.process-position.green {
+  border-left-color: #47c08a;
+}
+.process-position.amber {
+  border-left-color: #d5a04a;
+}
+.process-position.red {
+  border-left-color: #d96b6b;
+}
+.process-position-pin {
+  display: inline-flex;
+  flex: 0 0 auto;
+  align-items: center;
+  gap: 5px;
+  padding: 5px 8px;
+  border: 1px solid #2b5566;
+  border-radius: 999px;
+  color: #9fb3c4;
+  font-family: "IBM Plex Mono", monospace;
+  font-size: 10px;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+}
+.process-position.green .process-position-pin {
+  border-color: #2f7d5a;
+  color: #9ce8c4;
+}
+.process-position.amber .process-position-pin {
+  border-color: #8a6a1f;
+  color: #f0c67a;
+}
+.process-position.red .process-position-pin {
+  border-color: #8c2f2f;
+  color: #f0a0a0;
+}
+.process-position-copy {
+  min-width: 0;
+}
+.process-position-copy h3 {
+  margin: 0 0 5px;
+  color: #e5f2f8;
+  font-size: 16px;
+}
+.process-position-copy p {
+  max-width: 920px;
+  margin: 0 0 9px;
+  color: #9fb3c4;
+  font-size: 13px;
+  line-height: 1.55;
+}
+.process-position-meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.process-position-meta span {
+  padding: 3px 6px;
+  border: 1px solid #244d5e;
+  border-radius: 3px;
+  background: #0d222d;
+  color: #91a7b8;
+  font-family: "IBM Plex Mono", monospace;
+  font-size: 10.5px;
+}
+.process-graph-scroll {
+  overflow-x: auto;
+  padding: 26px 2px 8px;
+}
+.process-graph {
+  display: flex;
+  align-items: stretch;
+  min-width: 760px;
+}
+.process-node-wrap {
+  position: relative;
+  display: flex;
+  flex: 1 1 0;
+  align-items: center;
+  min-width: 138px;
+}
+.process-you-are-here {
+  position: absolute;
+  top: -24px;
+  left: 0;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 3px 7px;
+  border: 1px solid #8a6a1f;
+  border-radius: 999px;
+  background: #2a210f;
+  color: #f2c76e;
+  font-family: "IBM Plex Mono", monospace;
+  font-size: 9.5px;
+  font-weight: 600;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  white-space: nowrap;
+}
+.process-node {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 6px;
+  width: 100%;
+  min-height: 186px;
+  padding: 11px 12px;
+  border: 1px solid #244157;
+  border-top: 3px solid #45667e;
+  border-radius: 7px;
+  background: linear-gradient(180deg, #0f2231 0%, #0b1a26 100%);
+  color: #b8cada;
+  text-align: left;
+  cursor: pointer;
+  transition:
+    transform 140ms ease,
+    border-color 140ms ease,
+    box-shadow 140ms ease;
+}
+.process-node:hover,
+.process-node:focus-visible {
+  transform: translateY(-2px);
+  border-color: #4b9eab;
+  box-shadow: 0 8px 22px rgba(0, 0, 0, 0.22);
+}
+.process-node.green {
+  border-top-color: #47c08a;
+}
+.process-node.amber {
+  border-top-color: #d5a04a;
+}
+.process-node.red {
+  border-top-color: #d96b6b;
+}
+.process-node.gray {
+  border-top-color: #45667e;
+}
+.process-node.current {
+  outline: 1px solid #f2b85b;
+  outline-offset: 2px;
+}
+.process-node-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  width: 100%;
+  color: #6f8ca0;
+}
+.process-node-number {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  border: 1px solid #2b5566;
+  border-radius: 50%;
+  color: #8fd0ea;
+  font-family: "IBM Plex Mono", monospace;
+  font-size: 11px;
+  font-weight: 600;
+}
+.process-node.green .process-node-number {
+  border-color: #2f7d5a;
+  color: #9ce8c4;
+}
+.process-node.amber .process-node-number {
+  border-color: #8a6a1f;
+  color: #f0c67a;
+}
+.process-node.red .process-node-number {
+  border-color: #8c2f2f;
+  color: #f0a0a0;
+}
+.process-node strong {
+  color: #e5f2f8;
+  font-size: 14px;
+  line-height: 1.3;
+}
+.process-node-description {
+  display: -webkit-box;
+  overflow: hidden;
+  color: #7991a7;
+  font-size: 11.5px;
+  line-height: 1.4;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 3;
+}
+.process-node-status {
+  margin-top: auto;
+  font-size: 11.5px;
+  font-weight: 600;
+  line-height: 1.35;
+}
+.process-node-status.green {
+  color: #9ce8c4;
+}
+.process-node-status.amber {
+  color: #f0c67a;
+}
+.process-node-status.red {
+  color: #f0a0a0;
+}
+.process-node-status.gray {
+  color: #7991a7;
+}
+.process-node-skill {
+  overflow: hidden;
+  max-width: 100%;
+  color: #6f8ca0;
+  font-family: "IBM Plex Mono", monospace;
+  font-size: 9.5px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.process-edge {
+  position: relative;
+  flex: 0 0 18px;
+  height: 1px;
+  margin-top: 18px;
+  background: #35586a;
+}
+.process-edge::after {
+  position: absolute;
+  top: -3px;
+  right: 0;
+  width: 6px;
+  height: 6px;
+  border-top: 1px solid #6f9aab;
+  border-right: 1px solid #6f9aab;
+  content: "";
+  transform: rotate(45deg);
+}
+.process-edge.green {
+  background: #2f7d5a;
+}
+.process-edge.green::after {
+  border-color: #47c08a;
+}
+.process-edge.amber {
+  background: #8a6a1f;
+}
+.process-edge.amber::after {
+  border-color: #d5a04a;
+}
+.process-edge.red {
+  background: #8c2f2f;
+}
+.process-edge.red::after {
+  border-color: #d96b6b;
+}
+.process-graph-footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+  margin-top: 4px;
+  padding-top: 12px;
+  border-top: 1px solid #1c3444;
+}
+.process-graph-legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+  color: #7991a7;
+  font-size: 11.5px;
+}
+.process-graph-legend span {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+.process-dot {
+  display: inline-block;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+}
+.process-dot.green {
+  background: #47c08a;
+}
+.process-dot.amber {
+  background: #d5a04a;
+}
+.process-dot.red {
+  background: #d96b6b;
+}
+.process-dot.gray {
+  background: #45667e;
+}
+.process-graph-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+@media (max-width: 760px) {
+  .process-position {
+    flex-direction: column;
+    gap: 10px;
+  }
+  .process-graph {
+    min-width: 760px;
+  }
+}
 .muted-copy {
   margin: 0 0 10px;
   color: #8da6b5;

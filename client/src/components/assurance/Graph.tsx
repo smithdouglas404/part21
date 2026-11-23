@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { Download, Network } from "lucide-react";
+import { Download, MapPin, Network, Workflow } from "lucide-react";
 import {
   Badge,
   Empty,
@@ -18,9 +18,55 @@ import {
   saveJson,
   scoped,
   text,
+  useConfigurations,
   useResource,
   type Row,
 } from "./api";
+
+type PhaseTone = "green" | "amber" | "red" | "gray";
+
+type PhasePosition = {
+  tone: PhaseTone;
+  label: string;
+  skill: string;
+  card?: Row;
+  humanGate?: boolean;
+};
+
+function phasePosition(card: Row | undefined): PhasePosition {
+  if (!card) return { tone: "gray", label: "Not started", skill: "" };
+  const activation = (card.skillActivation ?? {}) as Row;
+  const completion = Number(activation.completion ?? 0);
+  const runStatus = String(activation.runStatus ?? "");
+  const skill = String(card.activeSkillId ?? "");
+  if (card.status === "blocked" || runStatus === "failed")
+    return { tone: "red", label: "Blocked", skill, card };
+  if (runStatus === "ready_for_human_gate" && completion >= 100)
+    return {
+      tone: "green",
+      label: `Skill complete · ${completion}% · human gate pending`,
+      skill,
+      card,
+      humanGate: true,
+    };
+  if (card.status === "completed" || card.status === "done")
+    return { tone: "green", label: "Phase complete", skill, card };
+  if (
+    activation.status === "executed" ||
+    card.status === "in_progress" ||
+    card.status === "review"
+  )
+    return {
+      tone: "amber",
+      label:
+        activation.status === "executed"
+          ? `More context required${completion ? ` · ${completion}%` : ""}`
+          : "Skill active · questions pending",
+      skill,
+      card,
+    };
+  return { tone: "gray", label: "Not started", skill, card };
+}
 
 export function Graph({
   auditId,
@@ -34,6 +80,8 @@ export function Graph({
   const [asOfInput, setAsOfInput] = useState("");
   const [effectiveInput, setEffectiveInput] = useState("");
   const [times, setTimes] = useState({ asOf: "", effectiveAt: "" });
+  const configuredPhases = useConfigurations("skill");
+  const board = useResource(scoped("/api/kanban", auditId));
   const resource = useResource(
     scoped("/api/graph/context", auditId, { findingId, ...times })
   );
@@ -44,6 +92,82 @@ export function Graph({
   const edges = rows(resource.data, "edges", "relationships");
   const events = rows(resource.data, "temporalEvents", "events");
   const pending = payload(resource.data).pendingPromotion as Row | undefined;
+  const phaseGuide = configuredPhases.data.find(
+    envelope => id(envelope) === "audit-phases"
+  );
+  const guidePayload = phaseGuide ? payload(phaseGuide) : null;
+  const controlledPhases: Row[] =
+    guidePayload &&
+    typeof guidePayload === "object" &&
+    !Array.isArray(guidePayload)
+      ? Object.entries(guidePayload)
+          .filter(
+            ([key, value]) =>
+              /^\d+$/.test(key) && value && typeof value === "object"
+          )
+          .sort(([a], [b]) => Number(a) - Number(b))
+          .map(([, value]) => value as Row)
+      : [];
+  const phases: Row[] = controlledPhases.length
+    ? controlledPhases
+    : guidePayload
+      ? rows(guidePayload.phases, "phases")
+      : [];
+  const baselineCards = rows(board.data, "items").filter(item =>
+    String(item.sourceRecordId ?? "").startsWith("AUDIT-BASELINE:")
+  );
+  const cardsByPhase = new Map<string, Row>();
+  for (const card of baselineCards) {
+    const source = String(card.sourceRecordId ?? "");
+    const sourcePhase = source.startsWith("AUDIT-BASELINE:")
+      ? source.slice("AUDIT-BASELINE:".length)
+      : "";
+    const key = String(card.baselinePhase ?? "").trim() || sourcePhase;
+    if (!key) continue;
+    const existing = cardsByPhase.get(key);
+    if (
+      !existing ||
+      String(card.updatedAt ?? "") >= String(existing.updatedAt ?? "")
+    )
+      cardsByPhase.set(key, card);
+  }
+  const phaseStates = phases.map(phase => {
+    const key = String(phase.id ?? phase.phase ?? "");
+    return phasePosition(cardsByPhase.get(key));
+  });
+  const greenCount = phaseStates.filter(item => item.tone === "green").length;
+  const amberCount = phaseStates.filter(item => item.tone === "amber").length;
+  const redCount = phaseStates.filter(item => item.tone === "red").length;
+  const grayCount = phaseStates.filter(item => item.tone === "gray").length;
+  const firstUnfinished = phaseStates.findIndex(
+    item => item.tone === "red" || item.tone === "amber"
+  );
+  const firstBlocked = phaseStates.findIndex(item => item.tone === "red");
+  const firstHumanGate = phaseStates.findIndex(item => item.humanGate);
+  const firstNotStarted = phaseStates.findIndex(item => item.tone === "gray");
+  const currentIndex =
+    firstBlocked >= 0
+      ? firstBlocked
+      : firstHumanGate >= 0
+        ? firstHumanGate
+        : firstUnfinished >= 0
+          ? firstUnfinished
+          : firstNotStarted >= 0
+            ? firstNotStarted
+            : phaseStates.length - 1;
+  const currentPhase = phases[currentIndex];
+  const currentPosition = phaseStates[currentIndex];
+  const currentNarrative = !currentPhase
+    ? ""
+    : currentPosition.tone === "red"
+      ? `${label(currentPhase)} is blocked in the persisted audit board. Resolve the blocking condition before this phase can advance.`
+      : currentPosition.humanGate
+        ? `${label(currentPhase)} is skill-complete at 100% and is waiting at the recorded human gate. ${greenCount} of ${phases.length} phases are skill-complete; ${amberCount} ${amberCount === 1 ? "phase remains" : "phases remain"} active.`
+      : currentPosition.tone === "amber"
+        ? `${label(currentPhase)} is the first unfinished phase with recorded activity. Its governed skill is active and the audit has not yet reached a completed human gate for this phase.`
+        : currentPosition.tone === "green"
+          ? `All ${phases.length} controlled phases have recorded skill completion. The recorded human gates still govern whether the audit can close.`
+          : `No phase activity is recorded for ${auditId} yet. The five controlled phases are loaded, but none has a persisted Kanban status beyond not started.`;
   const quantity = (value: unknown, singular: string, plural = `${singular}s`) => {
     const count = Number(value ?? 0);
     return `${count} ${count === 1 ? singular : plural}`;
@@ -72,7 +196,174 @@ export function Graph({
   return (
     <div className="view-stack">
       <Panel
-        title="Audit-bounded genealogy graph"
+        title="Audit process graph · where this audit is now"
+        subtitle={`Audit ${auditId} · controlled five-phase flow from the active audit-phases configuration, with status from this audit's persisted Kanban cards. This process view is available before any entity genealogy is promoted.`}
+        actions={
+          <Badge
+            tone={
+              redCount
+                ? "danger"
+                : amberCount
+                  ? "warn"
+                  : phases.length && greenCount === phases.length
+                    ? "ok"
+                    : "muted"
+            }
+          >
+            {currentPhase
+              ? `Phase ${currentIndex + 1} of ${phases.length}`
+              : "Phase flow loading"}
+          </Badge>
+        }
+      >
+        <ResourceState resource={configuredPhases} />
+        <ResourceState resource={board} />
+        {!configuredPhases.loading &&
+          !configuredPhases.error &&
+          !board.loading &&
+          !board.error &&
+          phases.length > 0 && (
+            <>
+              <div
+                className={`process-position ${currentPosition?.tone ?? "gray"}`}
+              >
+                <div className="process-position-pin">
+                  <MapPin size={14} />
+                  Current position
+                </div>
+                <div className="process-position-copy">
+                  <h3>{label(currentPhase)}</h3>
+                  <p>{currentNarrative}</p>
+                  <div className="process-position-meta">
+                    <span>
+                      Phase {currentIndex + 1} of {phases.length}
+                    </span>
+                    <span>{greenCount} skill-complete</span>
+                    <span>{amberCount} active</span>
+                    <span>{redCount} blocked</span>
+                    <span>{grayCount} not started</span>
+                  </div>
+                </div>
+              </div>
+              <div className="process-graph-scroll">
+                <div
+                  className="process-graph"
+                  role="list"
+                  aria-label={`Five-phase audit process for ${auditId}`}
+                >
+                  {phases.map((phase, index) => {
+                    const state = phaseStates[index];
+                    const isCurrent = index === currentIndex;
+                    return (
+                      <div
+                        className="process-node-wrap"
+                        key={id(phase) || index}
+                        role="listitem"
+                      >
+                        {isCurrent && (
+                          <span className="process-you-are-here">
+                            <MapPin size={11} />
+                            You are here
+                          </span>
+                        )}
+                        <button
+                          type="button"
+                          className={`process-node ${state.tone} ${isCurrent ? "current" : ""}`}
+                          aria-current={isCurrent ? "step" : undefined}
+                          aria-label={`${label(phase)}. ${state.label}. Open Audit skills.`}
+                          title={`Open ${label(phase)} in Audit skills`}
+                          onClick={() => onNavigate?.("skills")}
+                        >
+                          <span className="process-node-top">
+                            <span className="process-node-number">
+                              {index + 1}
+                            </span>
+                            <Workflow size={14} />
+                          </span>
+                          <strong>{label(phase)}</strong>
+                          <small className="process-node-description">
+                            {text(
+                              phase.description,
+                              "No phase description recorded."
+                            )}
+                          </small>
+                          <span
+                            className={`process-node-status ${state.tone}`}
+                          >
+                            {state.label}
+                          </span>
+                          <small className="process-node-skill">
+                            {state.skill
+                              ? `Governed skill · ${state.skill}`
+                              : "No governed skill recorded"}
+                          </small>
+                        </button>
+                        {index < phases.length - 1 && (
+                          <span
+                            className={`process-edge ${state.tone}`}
+                            aria-hidden="true"
+                          />
+                        )}
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+              <div className="process-graph-footer">
+                <div className="process-graph-legend">
+                  <span>
+                    <i className="process-dot green" />
+                    Skill complete
+                  </span>
+                  <span>
+                    <i className="process-dot amber" />
+                    Active
+                  </span>
+                  <span>
+                    <i className="process-dot red" />
+                    Blocked
+                  </span>
+                  <span>
+                    <i className="process-dot gray" />
+                    Not started
+                  </span>
+                </div>
+                <div className="process-graph-actions">
+                  {onNavigate && (
+                    <>
+                      <button
+                        className="ghost-button"
+                        onClick={() => onNavigate("skills")}
+                      >
+                        <Workflow size={13} />
+                        Open Audit skills
+                      </button>
+                      <button
+                        className="ghost-button"
+                        onClick={() => onNavigate("board")}
+                      >
+                        Open audit board
+                      </button>
+                    </>
+                  )}
+                </div>
+              </div>
+            </>
+          )}
+        {!configuredPhases.loading &&
+          !configuredPhases.error &&
+          !board.loading &&
+          !board.error &&
+          !phases.length && (
+            <Empty>
+              No controlled five-phase flow is active. Activate an
+              <b> audit-phases </b> configuration before using the process
+              graph.
+            </Empty>
+          )}
+      </Panel>
+      <Panel
+        title="Entity genealogy graph · promoted projection"
         subtitle={`Audit ${auditId} · finding ${findingId || "Whole authorized audit"} · exact temporal query, no fixture projection`}
         actions={
           <button
@@ -277,23 +568,31 @@ export function Graph({
               <Empty>
                 <div className="graph-empty">
                   <strong>
-                    No approved graph projection exists for {auditId}
+                    No entity genealogy projection has been promoted for{" "}
+                    {auditId}
                     {findingId ? ` / ${findingId}` : ""} yet.
                   </strong>
                   <p>
-                    The genealogy graph is populated from persisted audit
-                    records only after a qualified report approval promotes
-                    them. This audit has no promoted projection for the
-                    selected time window, so no nodes, relationships, or
-                    temporal events are loaded. The system does not fabricate
-                    a graph from narrative records.
+                    The live five-phase process graph above is available now
+                    and is not waiting on report approval. It shows the
+                    audit&apos;s real position from the active controlled phase
+                    configuration and the persisted Kanban cards.
                   </p>
                   <p>
-                    To populate it, open <b>Audit reports</b>, route the final
-                    report to a qualified approver, and complete approval. That
-                    approval writes the immutable snapshot and promotes the
-                    audit&apos;s findings, evidence, products, suppliers,
-                    changes, and controls into the graph.
+                    This lower graph is the entity-level genealogy. It is
+                    populated from persisted audit records only after a
+                    qualified report approval promotes them. No entity
+                    projection exists for the selected time window, so no
+                    genealogy nodes, relationships, or temporal events are
+                    loaded. The system does not fabricate entity nodes from
+                    narrative records.
+                  </p>
+                  <p>
+                    To populate the entity genealogy, open <b>Audit reports</b>,
+                    route the final report to a qualified approver, and
+                    complete approval. That approval writes the immutable
+                    snapshot and promotes the audit&apos;s findings, evidence,
+                    products, suppliers, changes, and controls into the graph.
                   </p>
                   {pending && (
                     <p>
