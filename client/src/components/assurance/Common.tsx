@@ -380,18 +380,20 @@ export function HumanDetail({
   );
 }
 export function Panel({
+  id,
   title,
   subtitle,
   children,
   actions,
 }: {
+  id?: string;
   title: string;
   subtitle?: string;
   children: ReactNode;
   actions?: ReactNode;
 }) {
   return (
-    <section className="panel assurance-panel">
+    <section className="panel assurance-panel" id={id}>
       <div className="panel-head">
         <div>
           <h2>{title}</h2>

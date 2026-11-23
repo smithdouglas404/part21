@@ -168,7 +168,7 @@ const navigation = [
   },
   {
     id: "graph",
-    label: "Genealogy graph",
+    label: "Knowledge graph",
     icon: Network,
     group: "Traceability",
   },

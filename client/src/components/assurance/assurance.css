@@ -298,6 +298,15 @@
   color: #7e95a9;
   font-size: 12.5px;
 }
+.assurance-panel-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+#entity-knowledge-graph {
+  scroll-margin-top: 92px;
+}
 .assurance-record-list {
   display: flex;
   flex-direction: column;

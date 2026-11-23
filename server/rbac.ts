@@ -26,7 +26,7 @@ export const RBAC_AREAS: RbacArea[] = [
   { id: "skills", label: "Audit skills", description: "Governed skill library and guided execution.", actions: ["read", "execute"] },
   { id: "governance", label: "Human governance", description: "Human gates, decisions and routed approvals.", actions: ["read", "decide"] },
   { id: "clocks", label: "Case clocks", description: "Part 21 evaluation and notification clocks.", actions: ["read", "write"] },
-  { id: "graph", label: "Genealogy graph", description: "Bitemporal graph traversal and export.", actions: ["read", "export"] },
+  { id: "graph", label: "Knowledge graph", description: "Bitemporal graph traversal and export.", actions: ["read", "export"] },
   { id: "controls", label: "Control coverage", description: "Appendix B control mapping and coverage.", actions: ["read"] },
   { id: "kanban", label: "Field Kanban", description: "Field observations, attachments and stage moves.", actions: ["read", "write"] },
   { id: "evidence", label: "Evidence register", description: "Evidence intake, custody and verification.", actions: ["read", "write", "verify"] },

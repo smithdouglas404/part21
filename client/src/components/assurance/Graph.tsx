@@ -68,6 +68,22 @@ function phasePosition(card: Row | undefined): PhasePosition {
   return { tone: "gray", label: "Not started", skill, card };
 }
 
+function wrapGraphLabel(value: string, width = 30) {
+  const lines: string[] = [];
+  let line = "";
+  for (const word of value.trim().split(/\s+/)) {
+    const candidate = line ? `${line} ${word}` : word;
+    if (candidate.length > width && line) {
+      lines.push(line);
+      line = word;
+    } else {
+      line = candidate;
+    }
+  }
+  if (line) lines.push(line);
+  return lines.slice(0, 3);
+}
+
 export function Graph({
   auditId,
   findingId,
@@ -173,14 +189,17 @@ export function Graph({
     return `${count} ${count === 1 ? singular : plural}`;
   };
   // Position only real nodes. Layout coordinates are presentation, not database facts.
-  const columns = Math.max(1, Math.ceil(Math.sqrt(nodes.length)));
-  const height = Math.max(320, Math.ceil(nodes.length / columns) * 125 + 80);
+  const columns = Math.min(
+    4,
+    Math.max(1, Math.ceil(Math.sqrt(nodes.length)))
+  );
+  const height = Math.max(320, Math.ceil(nodes.length / columns) * 140 + 80);
   const positions = new Map(
     nodes.map((node, index) => [
       id(node),
       {
-        x: 80 + (index % columns) * (660 / Math.max(1, columns - 1)),
-        y: 70 + Math.floor(index / columns) * 125,
+        x: 100 + (index % columns) * (620 / Math.max(1, columns - 1)),
+        y: 70 + Math.floor(index / columns) * 140,
       },
     ])
   );
@@ -196,24 +215,37 @@ export function Graph({
   return (
     <div className="view-stack">
       <Panel
-        title="Audit process graph · where this audit is now"
-        subtitle={`Audit ${auditId} · controlled five-phase flow from the active audit-phases configuration, with status from this audit's persisted Kanban cards. This process view is available before any entity genealogy is promoted.`}
+        title="Audit position · where this audit is now"
+        subtitle={`Audit ${auditId} · controlled five-phase flow from the active audit-phases configuration, with status from this audit's persisted Kanban cards. This position view is available before any entity graph is promoted.`}
         actions={
-          <Badge
-            tone={
-              redCount
-                ? "danger"
-                : amberCount
-                  ? "warn"
-                  : phases.length && greenCount === phases.length
-                    ? "ok"
-                    : "muted"
-            }
-          >
-            {currentPhase
-              ? `Phase ${currentIndex + 1} of ${phases.length}`
-              : "Phase flow loading"}
-          </Badge>
+          <div className="assurance-panel-actions">
+            <Badge
+              tone={
+                redCount
+                  ? "danger"
+                  : amberCount
+                    ? "warn"
+                    : phases.length && greenCount === phases.length
+                      ? "ok"
+                      : "muted"
+              }
+            >
+              {currentPhase
+                ? `Phase ${currentIndex + 1} of ${phases.length}`
+                : "Phase flow loading"}
+            </Badge>
+            <button
+              className="ghost-button"
+              onClick={() =>
+                document
+                  .getElementById("entity-knowledge-graph")
+                  ?.scrollIntoView({ behavior: "smooth", block: "start" })
+              }
+            >
+              <Network size={13} />
+              Go to entity graph
+            </button>
+          </div>
         }
       >
         <ResourceState resource={configuredPhases} />
@@ -363,8 +395,9 @@ export function Graph({
           )}
       </Panel>
       <Panel
-        title="Entity genealogy graph · promoted projection"
-        subtitle={`Audit ${auditId} · finding ${findingId || "Whole authorized audit"} · exact temporal query, no fixture projection`}
+        id="entity-knowledge-graph"
+        title="Entity knowledge graph · real node-and-edge projection"
+        subtitle={`Audit ${auditId} · finding ${findingId || "Whole authorized audit"} · click any node or relationship to inspect its persisted record and provenance.`}
         actions={
           <button
             className="ghost-button"
@@ -509,6 +542,8 @@ export function Graph({
                     const active =
                       selected?.kind === "node" &&
                       id(selected.row) === id(node);
+                    const nodeLabel = label(node);
+                    const labelLines = wrapGraphLabel(nodeLabel);
                     return (
                       <g
                         key={id(node)}
@@ -522,6 +557,7 @@ export function Graph({
                             select("node", node);
                         }}
                       >
+                        <title>{nodeLabel}</title>
                         <circle
                           cx={pos.x}
                           cy={pos.y}
@@ -543,21 +579,38 @@ export function Graph({
                         </text>
                         <text
                           x={pos.x}
-                          y={pos.y + 38}
+                          y={pos.y + 34}
                           fill="#b8c8dc"
                           textAnchor="middle"
                           fontSize="11"
                         >
-                          {label(node).slice(0, 35)}
+                          {labelLines[0]}
                         </text>
+                        {labelLines.slice(1).map((line, lineIndex) => (
+                          <text
+                            key={lineIndex}
+                            x={pos.x}
+                            y={pos.y + 46 + lineIndex * 12}
+                            fill="#b8c8dc"
+                            textAnchor="middle"
+                            fontSize="11"
+                          >
+                            {line}
+                          </text>
+                        ))}
                         <text
                           x={pos.x}
-                          y={pos.y + 52}
+                          y={
+                            pos.y +
+                            34 +
+                            (labelLines.length - 1) * 12 +
+                            14
+                          }
                           fill="#71839c"
                           textAnchor="middle"
                           fontSize="8"
                         >
-                          {id(node).slice(0, 35)}
+                          {id(node).slice(0, 22)}
                         </text>
                       </g>
                     );
@@ -568,18 +621,18 @@ export function Graph({
               <Empty>
                 <div className="graph-empty">
                   <strong>
-                    No entity genealogy projection has been promoted for{" "}
+                    No entity knowledge graph projection has been promoted for{" "}
                     {auditId}
                     {findingId ? ` / ${findingId}` : ""} yet.
                   </strong>
                   <p>
-                    The live five-phase process graph above is available now
+                    The live five-phase audit position above is available now
                     and is not waiting on report approval. It shows the
                     audit&apos;s real position from the active controlled phase
                     configuration and the persisted Kanban cards.
                   </p>
                   <p>
-                    This lower graph is the entity-level genealogy. It is
+                    This lower graph is the entity-level knowledge graph. It is
                     populated from persisted audit records only after a
                     qualified report approval promotes them. No entity
                     projection exists for the selected time window, so no
