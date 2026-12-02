@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import XLSX from "xlsx";
+import XLSX from "@e965/xlsx";
 
 const writeDomainRecord = vi.fn(async () => ({ ok: true }));
 const createHitlItem = vi.fn(async (input: any) => ({ itemId: `HITL-TEST-${createHitlItem.mock.calls.length}`, ...input }));

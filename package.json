@@ -55,6 +55,7 @@
     "@radix-ui/react-toggle": "^1.1.10",
     "@radix-ui/react-toggle-group": "^1.1.11",
     "@radix-ui/react-tooltip": "^1.2.8",
+    "@e965/xlsx": "0.20.3",
     "@tanstack/react-query": "^5.90.2",
     "@temporalio/client": "1.26.0",
     "@temporalio/worker": "1.26.0",
@@ -96,7 +97,6 @@
     "tailwindcss-animate": "^1.0.7",
     "vaul": "^1.1.2",
     "wouter": "^3.3.5",
-    "xlsx": "^0.18.5",
     "zod": "^4.6.7"
   },
   "devDependencies": {
@@ -117,7 +117,7 @@
     "drizzle-kit": "^0.31.11",
     "esbuild": "^0.25.0",
     "pnpm": "10.18.0",
-    "postcss": "^8.4.47",
+    "postcss": "^8.5.34",
     "prettier": "^3.6.2",
     "tailwindcss": "^4.1.14",
     "tsx": "^4.19.1",

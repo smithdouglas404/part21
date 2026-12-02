@@ -1,7 +1,7 @@
 import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
-import XLSX from "xlsx";
+import XLSX from "@e965/xlsx";
 import { appendAssuranceEvent, listAssuranceEvents, type AssuranceEvent } from "./event-store";
 
 export type WorkbookSnapshot = { id: string; name: string; source: string; actor: string; importedAt: string; sha256: string; sizeBytes: number; sheets: Array<{ name: string; rows: number; columns: number; sample: Record<string, unknown>[] }>; status: "parsed" | "pending_human_import" };

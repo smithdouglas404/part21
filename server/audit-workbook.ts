@@ -1,5 +1,5 @@
 import crypto from "node:crypto";
-import XLSX from "xlsx";
+import XLSX from "@e965/xlsx";
 import { getPart21Method } from "./part21-method";
 import { part21ClockBrief } from "./part21-case";
 import { listDomainRecords, writeDomainRecord } from "./domain-store";

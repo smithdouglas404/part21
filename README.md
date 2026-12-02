@@ -207,6 +207,16 @@ See [.env.example](.env.example). The variables that matter:
 No credential is stored in this repository. Bearer tokens for the connector are validated
 against the issuing service and are not persisted.
 
+### Workbook dependency provenance
+
+The public npm release `xlsx@0.18.5` is affected by GHSA-4r6h-8v6p-xvw6 (prototype pollution)
+and GHSA-5pgg-2g8v-p4x9 (regular-expression denial of service). SheetJS does not publish a
+patched build to the public npm registry. This project therefore depends on
+`@e965/xlsx@0.20.3`, a registry-published repackaging whose `xlsx.js`, `xlsx.mjs` and
+`types/index.d.ts` were verified byte-for-byte against the official SheetJS 0.20.3 distribution
+from `cdn.sheetjs.com`. The lockfile pins the package integrity. Workbook generation, parsing
+and round-tripping are covered by `server/audit-workbook.test.ts`.
+
 ## Known limits
 
 Stated plainly, because the alternative is discovering them in a review.

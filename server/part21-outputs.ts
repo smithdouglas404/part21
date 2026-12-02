@@ -1,5 +1,5 @@
 import { Document, HeadingLevel, Packer, Paragraph, TextRun } from "docx";
-import * as XLSX from "xlsx";
+import * as XLSX from "@e965/xlsx";
 import { getOperation, listOperations } from "./part21-operations";
 import { listDomainRecords } from "./domain-store";
 
