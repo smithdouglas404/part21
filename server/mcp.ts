@@ -9,7 +9,7 @@ import { getDomainPortfolio, upsertDomainRecord } from "./domain-store";
 import { attachKanbanAsset, createKanbanItem, listKanbanItems, moveKanbanItem } from "./kanban-store";
 import { buildLiveAuditBriefAgent, runFindingIntakeDialogue } from "./ai";
 import { AssuranceAccessError, assertAuditPermission, currentPrincipal, requireAdministrator, type AssurancePrincipal } from "./access-control";
-import { administratorTools, auditIdFromToolArgs, writeTools } from "./tool-policy";
+import { administratorTools, auditIdFromToolArgs, auditScopedTools, writeTools } from "./tool-policy";
 
 function activePrincipal(): AssurancePrincipal | undefined {
   // Identity is established by the HTTP authentication boundary. A tool argument
@@ -18,15 +18,22 @@ function activePrincipal(): AssurancePrincipal | undefined {
 }
 function authorizeTool(name: string, args: Record<string, unknown>): AssurancePrincipal | undefined {
   const principal = activePrincipal();
-  if (!writeTools.has(name)) return principal;
-  if (!principal) throw new AssuranceAccessError("An authenticated principal with make-changes access is required for this tool.", 401);
+  if (!principal) throw new AssuranceAccessError("An authenticated principal is required for every MCP tool.", 401);
   if (administratorTools.has(name)) {
     requireAdministrator(principal);
     return principal;
   }
-  const auditId = auditIdFromToolArgs(args);
-  if (!auditId) throw new AssuranceAccessError("auditId is required for this write tool.", 400);
-  assertAuditPermission(principal, auditId, true);
+  if (writeTools.has(name)) {
+    const auditId = auditIdFromToolArgs(args);
+    if (!auditId) throw new AssuranceAccessError("auditId is required for this write tool.", 400);
+    assertAuditPermission(principal, auditId, true);
+    return principal;
+  }
+  if (auditScopedTools.has(name)) {
+    const auditId = auditIdFromToolArgs(args);
+    if (!auditId) throw new AssuranceAccessError("auditId is required for this audit-scoped read tool.", 400);
+    assertAuditPermission(principal, auditId, false);
+  }
   return principal;
 }
 export async function getMcpManifest() {

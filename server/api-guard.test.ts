@@ -1,16 +1,13 @@
-import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import express from "express";
 import { createServer, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
-import { installApiBoundary, installApiErrorHandler } from "./api-guard";
-
-vi.mock("./domain-store", async importOriginal => {
-  const actual = await importOriginal<typeof import("./domain-store")>();
-  return { ...actual, listAudits: vi.fn(async () => [{ id: "AUD-001" }, { id: "AUD-002" }]) };
-});
+import { installApiBoundary, installApiErrorHandler, installCsrfBoundary } from "./api-guard";
 
 const app = express();
 app.use(express.json());
+app.use(express.urlencoded({ extended: true }));
+installCsrfBoundary(app);
 installApiBoundary(app);
 app.get("/api/domain/audits", (req, res) => res.json({ principal: (req as any).assurancePrincipal?.id, audits: (req as any).assurancePrincipal?.auditIds }));
 app.get("/api/alerts", (req, res) => res.json({ alerts: [], auditId: req.query.auditId }));
@@ -26,6 +23,12 @@ app.use(installApiErrorHandler);
 
 let server: Server;
 let baseUrl = "";
+function sameOriginHeaders(extra: Record<string, string> = {}) {
+  return { "content-type": "application/json", origin: baseUrl, ...extra };
+}
+async function post(path: string, body: unknown, headers: Record<string, string> = sameOriginHeaders()) {
+  return fetch(`${baseUrl}${path}`, { method: "POST", headers, body: JSON.stringify(body) });
+}
 
 beforeAll(async () => {
   server = createServer(app);
@@ -38,15 +41,14 @@ afterAll(async () => {
 });
 
 describe("API boundary", () => {
-  it("allows anonymous reads with the explicit read-only principal", async () => {
+  it("rejects anonymous reads of the audit register", async () => {
     const response = await fetch(`${baseUrl}/api/domain/audits`);
-    expect(response.status).toBe(200);
-    await expect(response.json()).resolves.toEqual({ principal: "read-only-visitor", audits: ["AUD-001", "AUD-002"] });
+    expect(response.status).toBe(401);
   });
 
-  it("allows anonymous operational reads inside the published scope", async () => {
+  it("rejects anonymous operational reads", async () => {
     const response = await fetch(`${baseUrl}/api/alerts?auditId=AUD-001`);
-    expect(response.status).toBe(200);
+    expect(response.status).toBe(401);
   });
 
   it("keeps the health endpoint public", async () => {
@@ -55,29 +57,46 @@ describe("API boundary", () => {
   });
 
   it("rejects an anonymous MCP tool write", async () => {
-    const response = await fetch(`${baseUrl}/api/mcp/call`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ name: "create_finding", arguments: { auditId: "AUD-001" } }) });
+    const response = await post("/api/mcp/call", { name: "create_finding", arguments: { auditId: "AUD-001" } });
     expect(response.status).toBe(401);
   });
 
   it("rejects an anonymous workbook approval", async () => {
-    const response = await fetch(`${baseUrl}/api/approvals/workbooks/WB-1`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ auditId: "AUD-001" }) });
+    const response = await post("/api/approvals/workbooks/WB-1", { auditId: "AUD-001" });
     expect(response.status).toBe(401);
   });
 
   it("rejects an anonymous alert acknowledgement", async () => {
-    const response = await fetch(`${baseUrl}/api/alerts/A-1/acknowledge`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ auditId: "AUD-001", rationale: "test" }) });
+    const response = await post("/api/alerts/A-1/acknowledge", { auditId: "AUD-001", rationale: "test" });
     expect(response.status).toBe(401);
   });
 
   it("rejects anonymous workbook upload, report finalization, and warning acknowledgement", async () => {
     for (const path of ["/api/admin/excel/upload", "/api/reports/finalize", "/api/ai/warnings/W-1/acknowledge"]) {
-      const response = await fetch(`${baseUrl}${path}`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ auditId: "AUD-001", actor: "forged", rationale: "test" }) });
+      const response = await post(path, { auditId: "AUD-001", actor: "forged", rationale: "test" });
       expect(response.status, path).toBe(401);
     }
   });
 
   it("does not grant the anonymous principal administrator access", async () => {
     const response = await fetch(`${baseUrl}/api/admin/status`);
+    expect(response.status).toBe(401);
+  });
+});
+
+describe("CSRF boundary", () => {
+  it("rejects a cross-origin cookie-authenticated mutation", async () => {
+    const response = await post("/api/approvals/workbooks/WB-1", { auditId: "AUD-001" }, { "content-type": "application/json", origin: "https://attacker.example" });
     expect(response.status).toBe(403);
+  });
+
+  it("rejects a mutation with no origin or referer", async () => {
+    const response = await post("/api/approvals/workbooks/WB-1", { auditId: "AUD-001" }, { "content-type": "application/json" });
+    expect(response.status).toBe(403);
+  });
+
+  it("allows a bearer request to reach authentication without an origin", async () => {
+    const response = await post("/api/mcp/call", { name: "get_findings", arguments: { auditId: "AUD-001" } }, { "content-type": "application/json", authorization: "Bearer invalid-token" });
+    expect(response.status).toBe(401);
   });
 });

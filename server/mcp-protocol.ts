@@ -1,5 +1,6 @@
 import { callMcpTool, getMcpManifest } from "./mcp";
 import { getEventStoreStatus, listAssuranceEvents } from "./event-store";
+import { currentPrincipal, requireAdministrator } from "./access-control";
 
 const excelSchemas: Record<string, Record<string, unknown>> = {
   excel_list_workbooks: { type: "object", properties: {}, additionalProperties: false },
@@ -34,8 +35,13 @@ export async function handleMcpJsonRpc(message: any) {
   if (method === "tools/list") return { jsonrpc: "2.0", id, result: { tools: await standardTools() } };
   if (method === "resources/list") return { jsonrpc: "2.0", id, result: { resources: [{ uri: "part21://event-store/status", name: "Assurance event store status", description: "Durable workbook and MCP event-store status", mimeType: "application/json" }, { uri: "part21://mcp/manifest", name: "Part 21 MCP manifest", description: "Application MCP tool and connector manifest", mimeType: "application/json" }] } };
   if (method === "resources/read") {
+    const principal = currentPrincipal();
     const uri = String(message?.params?.uri ?? "");
-    const value = uri === "part21://event-store/status" ? { ...(await getEventStoreStatus()), recentEvents: (await listAssuranceEvents()).slice(-20) } : await getMcpManifest();
+    if (uri !== "part21://event-store/status") requireAdministrator(principal);
+    const events = principal.isAdmin
+      ? await listAssuranceEvents()
+      : (await listAssuranceEvents()).filter((event: any) => event.auditId && principal.auditIds.includes(String(event.auditId)));
+    const value = uri === "part21://event-store/status" ? { ...(await getEventStoreStatus()), recentEvents: events.slice(-20) } : await getMcpManifest();
     return { jsonrpc: "2.0", id, result: { contents: [{ uri, mimeType: "application/json", text: JSON.stringify(value, null, 2) }] } };
   }
   if (method === "tools/call") {

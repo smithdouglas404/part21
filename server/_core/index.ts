@@ -43,7 +43,7 @@ import { getConfigurationStoreStatus, getControlledConfiguration, listControlled
 import { getMergedStudioOpenApi, getStudioGatewayStatus, studioProxyMiddleware } from "../studio-gateway";
 import { resolveRequestPrincipal, AssuranceAccessError, runAsPrincipal, currentPrincipal, assertAuditPermission, requireAdministrator, revokeAccessGrant } from "../access-control";
 import { configurationGovernanceConfigured, configurePart21ConfigurationGovernance } from "../config-governance-bootstrap";
-import { installApiBoundary } from "../api-guard";
+import { installApiBoundary, installCsrfBoundary } from "../api-guard";
 import { createNamedPerson, effectivePermissions, permissionGranted, requireAreaPermission, rbacSnapshot, upsertRbacRole } from "../rbac";
 import { configureEvidenceRuntime as configureVaultRuntime } from "../evidence-vault";
 import { resolveCitations } from "../citation-resolver";
@@ -160,6 +160,7 @@ async function startServer() {
   // Configure body parser with larger size limit for file uploads
   app.use(express.json({ limit: "50mb" }));
   app.use(express.urlencoded({ limit: "50mb", extended: true }));
+  installCsrfBoundary(app);
   installApiBoundary(app);
   for (const method of ["get", "post", "put", "patch", "delete"] as const) {
     const register = (app as any)[method].bind(app);
@@ -181,12 +182,6 @@ async function startServer() {
       let principal: any;
       try { principal = await principalOrReadOnly(req, ""); }
       catch { return next(); }
-      // The visitor may read the demonstration estate but never write. Scope is derived from the
-      // audits that actually exist, so a look-only principal can traverse what the UI lists.
-      if (principal.id === "read-only-visitor") {
-        try { principal = { ...principal, auditIds: (await listAudits()).map((audit: any) => audit.id) }; }
-        catch { /* leave scope empty if the audit list is unavailable */ }
-      }
       (req as any).assurancePrincipal = principal;
       return runAsPrincipal(principal, () => next());
     };
@@ -537,12 +532,14 @@ async function startServer() {
     if (!["approved", "changes_requested", "closed"].includes(decision)) throw new Error("decision must be approved, changes_requested or closed.");
     return decideHitlItem({ itemId: req.params.itemId, auditId, decision: decision as any, rationale: String(req.body?.rationale ?? ""), responses: req.body?.responses, actor: principal.actor ?? principal.id, actorRole: principal.roleIds?.[0] ?? null });
   }));
-  app.get("/api/health/services", async (req, res) => withPrincipal(req, res, async getPrincipal => {
-    const principal = await getPrincipal();
+  app.get("/api/health/services", async (req, res) => {
+    // The platform readiness probe is deliberately unauthenticated. It receives a
+    // non-operational health principal with no write authority and no directory access;
+    // the response is service status only, never audit records.
     const auditId = String(req.query.auditId ?? "").trim();
-    assertAuditPermission(principal, auditId, false);
-    return getServiceHealth(auditId, principal);
-  }));
+    const healthPrincipal = { id: "health-probe", actor: "Platform health probe", roleIds: [], auditIds: auditId ? [auditId] : [], auditWriteIds: [], qualifiedAuditIds: [], access: "look_only" as const, isAdmin: false, qualified: false };
+    return res.json(await getServiceHealth(auditId, healthPrincipal as any));
+  });
   app.get("/api/agentkit/manifest", async (_req, res) => {
     res.json(await getAgentKitManifest());
   });
@@ -658,6 +655,8 @@ async function startServer() {
   app.post("/api/reports/:auditId/approval-route", async (req, res) => {
     try {
       const principal = currentPrincipal();
+      assertAuditPermission(principal, req.params.auditId, true);
+      await requireAreaPermission(principal, "reports", "write");
       res.json(await routeFinalReportApproval(
         req.params.auditId,
         String(req.body?.personaId ?? ""),
@@ -665,16 +664,23 @@ async function startServer() {
         String(req.body?.note ?? "Final report requires qualified human disposition."),
         { id: String(req.body?.personId ?? ""), name: String(req.body?.personName ?? ""), email: String(req.body?.personEmail ?? "") },
       ));
-    } catch (error) { res.status(409).json({ ok: false, error: error instanceof Error ? error.message : "Report routing failed" }); }
+    } catch (error) {
+      if (error instanceof AssuranceAccessError) return respondWithError(res, error);
+      res.status(409).json({ ok: false, error: error instanceof Error ? error.message : "Report routing failed" });
+    }
   });
   app.get("/api/reports/approvals", async (req, res) => {
     const auditId = String(req.query.auditId ?? "").trim();
     if (!auditId) return res.status(400).json({ ok: false, error: "auditId is required to list report approvals." });
+    assertAuditPermission(currentPrincipal(), auditId, false);
     res.json(await listReportApprovalTasks(auditId));
   });
   app.post("/api/reports/approvals/:approvalId/approve", async (req, res) => {
     try {
       const principal = currentPrincipal();
+      const auditId = String(req.body?.auditId ?? "").trim();
+      if (!auditId) return res.status(400).json({ ok: false, error: "auditId is required to approve a scoped report task." });
+      assertAuditPermission(principal, auditId, true);
       res.json(await approveRoutedFinalReport(req.params.approvalId, String(principal.actor ?? principal.id), String(req.body?.note ?? ""), principal.personId, String(req.body?.auditId ?? "")));
     } catch (error) {
       if (error instanceof AssuranceAccessError) return respondWithError(res, error);
@@ -879,17 +885,10 @@ async function startServer() {
       res.status(status).json({ ok: false, error: message, databaseGroundingRequired: true });
     }
   }
-  async function principalOrReadOnly(req: Request, auditId: string) {
-    try { return await resolveRequestPrincipal(req); }
-    catch (error) {
-      // A caller who presents a credential is asserting an identity. If that credential is
-      // invalid we must say so (401) rather than silently downgrade them to the anonymous
-      // visitor, which would mask a broken token and misstate the audit trail. Only a request
-      // with no credential at all, and only a read, receives the published inspection scope.
-      if (String(req.headers.authorization ?? "").trim()) throw error;
-      if (req.method !== "GET" && req.method !== "HEAD" && req.method !== "OPTIONS") throw error;
-      return { id: "read-only-visitor", actor: "Read-only visitor (no session)", roleIds: [], isAdmin: false, qualified: false, access: "look_only" as const, auditIds: auditId ? [auditId] : [], auditWriteIds: [], qualifiedAuditIds: [] } as any;
-    }
+  async function principalOrReadOnly(req: Request, _auditId: string) {
+    // Retained as a named boundary for the existing route table, but there is no anonymous
+    // fallback. Every operational read resolves a real session or connector identity.
+    return resolveRequestPrincipal(req);
   }
   const calendarFrom = (req: Request) => ({
     timezone: typeof req.query.timezone === "string" ? req.query.timezone : undefined,
@@ -902,24 +901,7 @@ async function startServer() {
       const permissions = await effectivePermissions(principal);
       res.json({ authenticated: true, principal: { ...principal, permissions }, permissions, auditIds: principal.auditIds ?? [] });
     } catch (error) {
-      // A supplied credential that fails is a rejected identity, not an anonymous visitor.
-      if (String(req.headers.authorization ?? "").trim()) return respondWithError(res, error);
-      try {
-        const audits = await listAudits();
-        const auditIds = (audits as any[]).map(audit => String(audit.id));
-        const visitor = { id: "read-only-visitor", actor: "Read-only visitor", roleIds: [], isAdmin: false, qualified: false, access: "look_only" as const, auditIds, auditWriteIds: [], qualifiedAuditIds: [] };
-        const permissions = await effectivePermissions(visitor as any);
-        res.json({
-          authenticated: false,
-          demoMode: "read-only-visitor",
-          principal: { ...visitor, permissions },
-          permissions,
-          auditIds,
-          notice: "No application session. Inspection is read-only; every write requires a signed-in identity with an audit grant.",
-        });
-      } catch (error) {
-        res.status(503).json({ ok: false, error: error instanceof Error ? error.message : "Session unavailable" });
-      }
+      return respondWithError(res, error);
     }
   });
   app.get("/api/nuclear/status", async (req, res) => {

@@ -1,6 +1,5 @@
 import type { Express, Request, Response, NextFunction, RequestHandler } from "express";
-import { authenticateApiRequest, assertAuditPermission, requireAdministrator, requestPrincipal, runAsPrincipal, AssuranceAccessError, type AssurancePrincipal } from "./access-control";
-import { listAudits } from "./domain-store";
+import { authenticateApiRequest, assertAuditPermission, requireAdministrator, requestPrincipal, AssuranceAccessError, type AssurancePrincipal } from "./access-control";
 
 const publicPaths = new Set(["/api/health", "/api/platform/config.js", "/api/v1/openapi.json", "/api/v1/studio/merge-status"]);
 const publicPrefixes = ["/api/health", "/api/oauth/", "/api/trpc", "/api/v1/connect/"];
@@ -10,9 +9,6 @@ const operationalPaths = ["/api/domain/portfolio", "/api/kanban", "/api/evidence
 function pathUnder(path: string, prefix: string) { return path === prefix || path.startsWith(`${prefix.endsWith("/") ? prefix : prefix + "/"}`); }
 function isPublicPath(path: string) { return publicPaths.has(path) || publicPrefixes.some(prefix => pathUnder(path, prefix)); }
 function isReadMethod(method: string) { return method === "GET" || method === "HEAD" || method === "OPTIONS"; }
-function readOnlyPrincipal(auditIds: string[]): AssurancePrincipal {
-  return { id: "read-only-visitor", actor: "Read-only visitor (no session)", roleIds: [], isAdmin: false, qualified: false, access: "look_only", auditIds, auditWriteIds: [], qualifiedAuditIds: [] };
-}
 export function auditIdFromRequest(req: Request): string {
   const fromPath = req.params.auditId;
   const value = fromPath ?? req.body?.auditId ?? req.query.auditId;
@@ -28,18 +24,9 @@ export function installApiBoundary(app: Express) {
     if ((!path.startsWith("/api/") && !isMcp) || isPublicPath(path)) return next();
     // Socra's original operations keep Socra's original authentication. Only local Part 21 operations use this boundary.
     if (path.startsWith("/api/v1/") && !localConnectorPaths.some(prefix => path.startsWith(prefix))) return next();
-    const credentialPresent = Boolean(String(req.headers.authorization ?? "").trim() || String(req.headers.cookie ?? "").trim());
-    // The published demonstration supports anonymous inspection, but never an anonymous write.
-    // A safe request receives the explicit read-only principal; every other method must authenticate.
-    if (!credentialPresent && isReadMethod(req.method)) {
-      void (async () => {
-        const principal = readOnlyPrincipal((await listAudits()).map((audit: any) => String(audit.id)));
-        (req as Request & { assurancePrincipal?: AssurancePrincipal }).assurancePrincipal = principal;
-        enforcePathPolicy(req, principal);
-        return runAsPrincipal(principal, () => next());
-      })().catch(next);
-      return;
-    }
+    // Every local API request is authenticated. There is no anonymous inspection principal:
+    // the audit register, findings, evidence metadata, people directory and reports are all
+    // scoped records, and an unauthenticated caller has no legitimate audit scope.
     authenticateApiRequest(req, res, error => {
       if (error) return next(error);
       try {
@@ -60,6 +47,30 @@ function enforcePathPolicy(req: Request, principal: AssurancePrincipal) {
     // validation and the authenticated principal remain in force.
     if (auditId) assertAuditPermission(principal, auditId, !isReadMethod(req.method));
   }
+}
+function requestHost(req: Request) {
+  const forwarded = String(req.headers["x-forwarded-host"] ?? "").split(",")[0].trim();
+  return (forwarded || String(req.get("host") ?? "")).toLowerCase();
+}
+function sameHost(value: string, host: string) {
+  try { return new URL(value).host.toLowerCase() === host; } catch { return false; }
+}
+/**
+ * Cookie-authenticated mutations need a same-origin proof. SameSite=None is required for
+ * the embedded Preview, so the cookie alone cannot distinguish a same-origin request from
+ * a cross-site form post. Bearer and connector-admin requests are not browser-ambient and
+ * therefore cannot be driven by a malicious page; they carry their own credential.
+ */
+export function installCsrfBoundary(app: Express) {
+  app.use((req: Request, res: Response, next: NextFunction) => {
+    if (isReadMethod(req.method)) return next();
+    if (req.path.startsWith("/api/oauth/")) return next();
+    if (String(req.headers.authorization ?? "").trim() || String(req.headers["x-connect-admin-key"] ?? "").trim()) return next();
+    const host = requestHost(req);
+    const source = String(req.headers.origin ?? req.headers.referer ?? "");
+    if (host && source && sameHost(source, host)) return next();
+    return res.status(403).json({ ok: false, error: "A same-origin request is required for this cookie-authenticated change. Sign in through the application and retry from the application origin." });
+  });
 }
 export function installApiErrorHandler(app: Express) {
   app.use((error: unknown, _req: Request, res: Response, _next: NextFunction) => {
