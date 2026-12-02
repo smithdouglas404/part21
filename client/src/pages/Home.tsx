@@ -33,7 +33,7 @@ function AuthenticatedHome({
 }: {
   principal: Principal;
   onLogout: () => void;
-  refreshSession: () => void;
+  refreshSession: () => Promise<boolean>;
 }) {
   const audits = useResource("/api/domain/audits");
   const personas = useConfigurations("persona");
@@ -44,6 +44,10 @@ function AuthenticatedHome({
     () => storageGet(`${prefix}:entered`) === "true"
   );
   const [admin, setAdmin] = useState(false);
+  const [refreshState, setRefreshState] = useState<
+    "idle" | "refreshing" | "done" | "failed"
+  >("idle");
+  const [refreshAt, setRefreshAt] = useState("");
   // The server filters the register by the caller's persisted grants on every request. Filtering
   // again from the session snapshot hid audits granted after the page loaded.
   const list = rows(audits.data, "audits");
@@ -60,6 +64,32 @@ function AuthenticatedHome({
   const onCreated = (audit: Row) => {
     onAudit(id(audit));
     audits.refresh();
+  };
+  const refreshScope = async () => {
+    if (refreshState === "refreshing") return false;
+    setRefreshState("refreshing");
+    const sessionOk = await refreshSession();
+    if (!sessionOk) {
+      setRefreshState("failed");
+      return false;
+    }
+    const [nextAudits, nextPersonas] = await Promise.all([
+      audits.refresh(),
+      personas.refresh(),
+    ]);
+    if (nextAudits === null || nextPersonas === null) {
+      setRefreshState("failed");
+      return false;
+    }
+    setRefreshAt(
+      new Intl.DateTimeFormat("en-GB", {
+        hour: "2-digit",
+        minute: "2-digit",
+        second: "2-digit",
+      }).format(new Date())
+    );
+    setRefreshState("done");
+    return true;
   };
   if (
     entered &&
@@ -103,15 +133,24 @@ function AuthenticatedHome({
         onAudit={onAudit}
         onCreated={onCreated}
         onLogout={onLogout}
-        refreshSession={refreshSession}
+        refreshSession={refreshScope}
       />
     );
   return (
     <>
       <div className="assurance-launch-actions">
-        <button className="ghost-button" onClick={refreshSession}>
-          <RefreshCw size={13} />
-          Refresh session / scope
+        <button
+          className="ghost-button"
+          onClick={() => void refreshScope()}
+          disabled={refreshState === "refreshing"}
+        >
+          <RefreshCw
+            size={13}
+            className={refreshState === "refreshing" ? "spin" : undefined}
+          />
+          {refreshState === "refreshing"
+            ? "Refreshing session / scope…"
+            : "Refresh session / scope"}
         </button>
         {principal.isAdmin && (
           <button className="ghost-button" onClick={() => setAdmin(true)}>
@@ -121,6 +160,19 @@ function AuthenticatedHome({
         <button className="ghost-button" onClick={onLogout}>
           Sign out
         </button>
+        {refreshState !== "idle" && (
+          <span
+            role="status"
+            aria-live="polite"
+            className={`session-refresh-note is-${refreshState}`}
+          >
+            {refreshState === "refreshing"
+              ? "Checking the server for updated identity, grants, audits and lenses…"
+              : refreshState === "done"
+                ? `Session and audit scope refreshed at ${refreshAt}.`
+                : "Session refresh failed. Sign in again or check the server."}
+          </span>
+        )}
       </div>
       {auditId && entered && <AuditAlerts auditId={auditId} />}
       <Launch
@@ -187,9 +239,10 @@ export default function Home() {
     return () =>
       window.removeEventListener("assurance-session-expired", expire);
   }, []);
-  const refresh = () => {
+  const refresh = async (): Promise<boolean> => {
     setExpired(false);
-    session.refresh();
+    const refreshed = await session.refresh();
+    return refreshed !== null;
   };
   const signOut = async () => {
     try {

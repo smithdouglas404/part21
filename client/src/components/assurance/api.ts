@@ -217,38 +217,52 @@ export function storageSet(key: string, value: string) {
 }
 
 export function useResource<T = any>(path: string | null) {
-  const [version, setVersion] = useState(0);
   const [state, setState] = useState<{
     path: string | null;
     data: T | null;
     error: Error | null;
     loading: boolean;
   }>({ path, data: null, error: null, loading: Boolean(path) });
-  const refresh = useCallback(() => setVersion(v => v + 1), []);
-  useEffect(() => {
+  const controllerRef = useRef<AbortController | null>(null);
+  const requestRef = useRef(0);
+  const load = useCallback(async (targetPath: string | null): Promise<T | null> => {
+    controllerRef.current?.abort();
+    const requestId = ++requestRef.current;
+    if (!targetPath) {
+      setState({ path: targetPath, data: null, error: null, loading: false });
+      return null;
+    }
     const abort = new AbortController();
+    controllerRef.current = abort;
     setState(previous =>
-      previous.path === path
-        ? { ...previous, error: null, loading: Boolean(path) }
-        : { path, data: null, error: null, loading: Boolean(path) }
+      previous.path === targetPath
+        ? { ...previous, error: null, loading: true }
+        : { path: targetPath, data: null, error: null, loading: true }
     );
-    if (path)
-      request<T>(path, undefined, abort.signal)
-        .then(data => {
-          if (!abort.signal.aborted)
-            setState({ path, data, error: null, loading: false });
-        })
-        .catch(error => {
-          if (!abort.signal.aborted)
-            setState({
-              path,
-              data: null,
-              error: error instanceof Error ? error : new Error(String(error)),
-              loading: false,
-            });
+    try {
+      const data = await request<T>(targetPath, undefined, abort.signal);
+      if (requestId === requestRef.current && !abort.signal.aborted)
+        setState({ path: targetPath, data, error: null, loading: false });
+      return data;
+    } catch (error) {
+      if (requestId === requestRef.current && !abort.signal.aborted)
+        setState({
+          path: targetPath,
+          data: null,
+          error: error instanceof Error ? error : new Error(String(error)),
+          loading: false,
         });
-    return () => abort.abort();
-  }, [path, version]);
+      return null;
+    }
+  }, []);
+  useEffect(() => {
+    void load(path);
+    return () => {
+      requestRef.current += 1;
+      controllerRef.current?.abort();
+    };
+  }, [path, load]);
+  const refresh = useCallback(() => load(path), [load, path]);
   return {
     ...(state.path === path
       ? state
@@ -332,25 +346,40 @@ export async function activeConfigurations(
   );
 }
 export function useConfigurations(kind: string) {
-  const [version, setVersion] = useState(0);
-  const [data, setData] = useState<Row[]>([]);
-  const [error, setError] = useState<Error | null>(null);
-  const [loading, setLoading] = useState(true);
-  useEffect(() => {
+  const [state, setState] = useState<{
+    data: Row[];
+    error: Error | null;
+    loading: boolean;
+  }>({ data: [], error: null, loading: true });
+  const controllerRef = useRef<AbortController | null>(null);
+  const requestRef = useRef(0);
+  const load = useCallback(async (): Promise<Row[] | null> => {
+    controllerRef.current?.abort();
+    const requestId = ++requestRef.current;
     const abort = new AbortController();
-    setLoading(true);
-    setError(null);
-    activeConfigurations(kind, abort.signal)
-      .then(value => {
-        if (!abort.signal.aborted) setData(value);
-      })
-      .catch(e => {
-        if (!abort.signal.aborted) setError(e);
-      })
-      .finally(() => {
-        if (!abort.signal.aborted) setLoading(false);
-      });
-    return () => abort.abort();
-  }, [kind, version]);
-  return { data, error, loading, refresh: () => setVersion(v => v + 1) };
+    controllerRef.current = abort;
+    setState(previous => ({ ...previous, error: null, loading: true }));
+    try {
+      const value = await activeConfigurations(kind, abort.signal);
+      if (requestId === requestRef.current && !abort.signal.aborted)
+        setState({ data: value, error: null, loading: false });
+      return value;
+    } catch (error) {
+      if (requestId === requestRef.current && !abort.signal.aborted)
+        setState(previous => ({
+          ...previous,
+          error: error instanceof Error ? error : new Error(String(error)),
+          loading: false,
+        }));
+      return null;
+    }
+  }, [kind]);
+  useEffect(() => {
+    void load();
+    return () => {
+      requestRef.current += 1;
+      controllerRef.current?.abort();
+    };
+  }, [load]);
+  return { ...state, refresh: load };
 }

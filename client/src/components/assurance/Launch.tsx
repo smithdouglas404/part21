@@ -340,8 +340,14 @@ export function Launch({
                 access from an administrator.
               </Empty>
             )}
-            <button className="text-button" onClick={refreshAudits}>
-              Refresh audit register
+            <button
+              className="text-button"
+              onClick={refreshAudits}
+              disabled={audits.loading}
+            >
+              {audits.loading
+                ? "Refreshing audit register…"
+                : "Refresh audit register"}
             </button>
           </div>
         </section>

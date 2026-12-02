@@ -592,7 +592,7 @@ export function Workspace({
   onAudit: (id: string) => void;
   onCreated: (audit: Row) => void;
   onLogout: () => void;
-  refreshSession: () => void;
+  refreshSession: () => Promise<boolean>;
 }) {
   const lens = payload(personas.find(p => id(p) === lensId));
   const canSee = (item: { id: string }) => {
@@ -608,7 +608,28 @@ export function Workspace({
       ? saved
       : "overview";
   });
+  const [permissionRefresh, setPermissionRefresh] = useState<
+    "idle" | "refreshing" | "done" | "failed"
+  >("idle");
+  const [permissionRefreshAt, setPermissionRefreshAt] = useState("");
   const [skillFocus, setSkillFocus] = useState("");
+  const refreshPermissions = async () => {
+    if (permissionRefresh === "refreshing") return;
+    setPermissionRefresh("refreshing");
+    const ok = await refreshSession();
+    if (!ok) {
+      setPermissionRefresh("failed");
+      return;
+    }
+    setPermissionRefreshAt(
+      new Intl.DateTimeFormat("en-GB", {
+        hour: "2-digit",
+        minute: "2-digit",
+        second: "2-digit",
+      }).format(new Date())
+    );
+    setPermissionRefresh("done");
+  };
   const navigate = (next: string) => {
     if (
       navigation.some(n => n.id === next && canSee(n))
@@ -818,9 +839,34 @@ export function Workspace({
         <Identity principal={principal} />
         <Panel title="Governed perspective, unchanged permissions">
           <HumanDetail value={personas.find(p => id(p) === lensId)} />
-          <button className="ghost-button" onClick={refreshSession}>
-            Refresh actual permissions
+          <button
+            className="ghost-button"
+            onClick={() => void refreshPermissions()}
+            disabled={permissionRefresh === "refreshing"}
+          >
+            <RefreshCw
+              size={13}
+              className={
+                permissionRefresh === "refreshing" ? "spin" : undefined
+              }
+            />
+            {permissionRefresh === "refreshing"
+              ? "Refreshing actual permissions…"
+              : "Refresh actual permissions"}
           </button>
+          {permissionRefresh !== "idle" && (
+            <small
+              role="status"
+              aria-live="polite"
+              className={`session-refresh-note is-${permissionRefresh}`}
+            >
+              {permissionRefresh === "refreshing"
+                ? "Reloading identity, grants, audits and lenses from the server…"
+                : permissionRefresh === "done"
+                  ? `Actual permissions and audit scope refreshed at ${permissionRefreshAt}.`
+                  : "Refresh failed. Sign in again or check the server."}
+            </small>
+          )}
         </Panel>
       </div>
     );

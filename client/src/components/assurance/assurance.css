@@ -906,6 +906,29 @@
   flex-wrap: wrap;
   justify-content: flex-end;
 }
+.assurance-launch-actions .session-refresh-note {
+  flex-basis: 100%;
+  max-width: 360px;
+  margin-left: auto;
+  text-align: right;
+  font-size: 12px;
+  line-height: 1.45;
+  color: #8ea5b9;
+}
+.session-refresh-note.is-done {
+  color: #7fe0c3;
+}
+.session-refresh-note.is-failed {
+  color: #f0a3a3;
+}
+.session-refresh-note.is-refreshing {
+  color: #9dc6d8;
+}
+.ghost-button:disabled,
+.text-button:disabled {
+  cursor: wait;
+  opacity: 0.62;
+}
 .assurance-scope-notice {
   max-width: 900px;
   margin: 12px auto;
