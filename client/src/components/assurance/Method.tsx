@@ -275,11 +275,11 @@ export function GovernanceHeader({
         </div>
         <div className="governance-fact">
           <span>Human gate</span>
-          <strong>{gate ? gate.label : "Method-wide review"}</strong>
+          <strong>{gate ? gate.label : "No stage gate selected"}</strong>
           <small>
             {gate
               ? `Eligible roles: ${(gate.eligibleRoles ?? []).join(", ")} · segregation of duties ${gate.segregationOfDuties ? "required" : "not stated"}`
-              : "Gate decisions are recorded on their governed work surface, not here."}
+              : "The method page is method-wide. Gate decisions are recorded on the stage work surface, not here."}
           </small>
         </div>
         <div className="governance-fact">

@@ -2574,13 +2574,13 @@
 }
 .governance-fact strong {
   display: block;
-  overflow: hidden;
   margin-top: 4px;
   color: #dcebf5;
-  font-size: 12px;
+  font-size: 11.5px;
   font-weight: 600;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  line-height: 1.35;
+  overflow-wrap: anywhere;
+  white-space: normal;
 }
 .governance-fact small {
   display: block;
