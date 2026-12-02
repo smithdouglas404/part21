@@ -166,4 +166,32 @@ python3 /home/ubuntu/skills/part21-governed-method-builder/scripts/verify-method
   --audit-id AUD-026
 ```
 
+## 9. Application support required by the skill
+
+The skill is broader than the read-only method map. The method map describes the eleven-stage audit; the skill supplies eleven task modes and the outputs those tasks need. The application currently supports the method view and several surrounding records, but it does not persist most mode-specific outputs.
+
+Do not add a card or a button for a mode until its record type and write path exist. A disabled control with a truthful "not configured" explanation is acceptable; a control that opens an empty shell is not.
+
+| Skill capability | What exists now | What must be built | Priority |
+|---|---|---|---|
+| 1. Program audit | Audit workspace, findings, evidence register, controlled-document register, readiness report | Audit-program record, checklist instance, sampling plan, completed checklist, A10 report template, linkage from findings to checklist lines | P1 |
+| 2. Deviation evaluation | `part21_cases`, case facts, case events, deadlines, findings and graph context | G1–G10 evaluation record, determination, substantial-safety-hazard rationale, evaluation memo, evaluator and reviewer signatures | P0 |
+| 3. Clock / timeline | Case, deadline, outbox and notice tables; a computed-on-read method view | A live durable clock binding for the displayed case, calendar approval, escalation, and proof that a worker actually fires the notice | P0 |
+| 4. NRC notification draft | No notification package record | 21.21(d)(4) element-completeness record, draft notification, responsible-officer approval, submission evidence, purchaser-notification record | P0 |
+| 5. Procurement flowdown review | Supplier and product graph nodes; supplier exposure views | Procurement-review record, PO clause matrix, sample plan, sub-tier flowdown evidence, CFSI and CoC checks | P1 |
+| 6. CGD package review | Product and supplier graph; Appendix B citations | CGD package record, safety function, critical characteristics, acceptance methods, sampling basis, dedicating-entity responsibility | P1 |
+| 7. Inspection readiness | Readiness dashboard, findings, evidence, documents | IP 36100 area model, document-request log, interview record, scored heat map, mock-inspection report | P2 |
+| 8. Design-change screen | Change nodes, graph events, affected products | Design-change record, affected SSC list, safety-classification check, Part 21 impact determination | P2 |
+| 9. Independent review | Finding-challenger agent and human gates | Reviewer assignment, verdict, comment log, two-round disposition, segregation-of-duties enforcement, reviewer qualification | P1 |
+| 10. Compliance dashboard | Command-center widgets and readiness reporting | Program-level dashboard sourced from evaluations, clocks, notifications, procurement, CGD and findings; every tile drillable to its records | P1 |
+| 11. Rules reference | 119 Part 21 provisions and 42 Appendix B provisions; citation coverage API | Rules tab, clause-to-checklist mapping, pending-rule watch, paragraph-level citation display, source-as-of provenance | P1 |
+| Cross-cutting: skill execution | Skill contracts, five agent routes, grounded context packet | Generic mode runner, per-run skill and stage binding, tool permissions, output record, run log, human-gate handoff | P0 |
+| Cross-cutting: stage execution | Read-only method map; no stage-run or gate-decision tables | Stage instance, stage evidence acceptance, gate decision, stage status, audit-wide rollup | P0 |
+| Cross-cutting: regulation graph | Regulatory snapshots and citation resolver | `Regulation`, `Provision`, `Requirement` and `Obligation` nodes with edges to findings, evaluations and controls | P1 |
+| Cross-cutting: evidence attribution | Audit-wide evidence register with `stageAttribution: not-recorded` | Stage and gate attribution, acceptance decision, sufficiency test, evidence-to-checklist-line link | P0 |
+| Cross-cutting: output generation | Readiness report, document register, evidence download | Checklist .xlsx generation, evaluation memo, notification package, audit report .docx/PDF, review log | P1 |
+| Cross-cutting: access and records | RBAC, named people, audit events, evidence custody | Responsible-officer and independent-reviewer roles, e-signature, retention schedule enforcement, legal hold | P1 |
+
+The shortest honest path is not eleven new pages. It is six new record types (audit program and checklist, evaluation, notification, procurement review, CGD package, independent review), three cross-cutting capabilities (stage execution and gating, paragraph-level regulation graph, durable clocks), and output generation that writes those records into the existing document and report surfaces.
+
 This reference is a scope and method description, not legal advice.

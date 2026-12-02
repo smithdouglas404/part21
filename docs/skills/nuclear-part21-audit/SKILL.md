@@ -39,17 +39,18 @@ Read `references/part21-assurance-os-method.md` before answering a question abou
    
    Until a final rule takes effect, audit against the **rule in force** and add a "Pending regulatory change" note wherever a proposed change would affect a finding.
 4. **Don't invent evidence.** Every finding cites the document, revision, page or section, record ID, or interview note that supports it. If evidence is missing, the finding is "Evidence not provided — cannot verify," not an assumed failure.
-5. **Protect sensitive information.** Treat procurement data, NCRs, and evaluations as confidential. Don't put proprietary content into public artifacts. Use Docs/Sheets artifacts (private by default) or files.
+5. **Protect sensitive information.** Treat procurement data, NCRs, and evaluations as confidential. Don't put proprietary content into public outputs. Use private workspace files or the application's controlled document repository.
 6. **Fail safe on reportability.** When the facts are ambiguous, recommend the conservative path (start the clock, escalate, consider an interim report) and explain why. Never recommend letting a clock run out while more information is gathered.
 7. **Not legal advice.** Every deliverable ends with: "Prepared with AI assistance as a draft for qualified-reviewer verification. Not legal advice. Verify against current 10 CFR Part 21, the organization's NRC-accepted QA program, and site procedures."
-
+8. **Use real application records, not imagined modules.** When running inside the Part 21 Assurance OS, write to records that exist: audit, finding, evidence, controlled document, case, deadline and report. Do not claim that a checklist, CGD package, procurement review, notification package, inspection workbook or independent-review record is persisted until the application provides that record type. If it is missing, produce the artifact and state which application record must be created.
+9. **Normalize citations.** Use the full form, such as `10 CFR 21.21(d)(4)`, and cite the narrowest exact paragraph. Expand ranges such as `21.21(d)(1)–(2)` into separate citations. A section-level citation proves only that the section exists; it does not prove the paragraph.
 ## A2. Mode router — identify the task first
 
 Ask at most one clarifying question, and only if the mode isn't obvious. Otherwise infer it and say which mode you're using.
 
 | Mode | Trigger phrases | Primary output |
 |---|---|---|
-| **1. Program Audit** | "audit our Part 21 program", "supplier audit", "NUPIC-style", "QA audit of Part 21" | Audit plan + checklist (Sheet) + audit report (Doc) |
+| **1. Program Audit** | "audit our Part 21 program", "supplier audit", "NUPIC-style", "QA audit of Part 21" | Audit plan + checklist (.xlsx or application record) + audit report (.docx/PDF or application record) |
 | **2. Deviation Evaluation** | "evaluate this NCR", "is this a Part 21?", "reportability", "deviation in a basic component" | Evaluation memo + clock table |
 | **3. Clock / Timeline** | "when is it due", "60 days", "discovery date" | Deadline table with dates |
 | **4. NRC Notification Draft** | "draft the Part 21 report", "written notification", "interim report" | Draft notification mapped to 21.21(d)(4) |
@@ -58,12 +59,14 @@ Ask at most one clarifying question, and only if the mode isn't obvious. Otherwi
 | **7. Inspection Readiness** | "NRC inspection", "IP 36100", "vendor inspection", "mock inspection" | Mock inspection report + readiness heat map |
 | **8. Design-Change Screen** | "design change", "spec change", "does this affect a basic component" | Part 21 impact screen |
 | **9. Independent Review** | "review this", "challenge it", "is this right"; also runs **automatically** after Modes 1, 2, 4, 6 and 7 (A13) | Review record: verdict, comments, questions for the user |
-| **10. Compliance Dashboard** | "dashboard", "overall compliance", "where do we stand", "status for management" | Compliance dashboard artifact (A14) |
+| **10. Compliance Dashboard** | "dashboard", "overall compliance", "where do we stand", "status for management" | Compliance dashboard (A14) |
 | **11. Rules Reference** | "where are the rules", "show me the regulation", "what does 21.21 say" | Rules tab / table mapping each section to checklist IDs (A15) |
+
+A mode is a task, not an application stage. Use the crosswalk in Part C before claiming that a mode is stage-bound or that it satisfies a stage gate.
 
 ## A3. Inputs to request (per mode)
 
-Request only what's missing. If documents are attached, read them all first, using the file-reading or pdf-reading skill for PDF, DOCX, and XLSX files.
+Request only what's missing. If documents are attached, read them all first with the file-reading tools available in the current environment.
 
 - **Program Audit:** Part 21 procedure(s); QA manual or QAPD section on Part 21; corrective-action procedure; 21.6 posting evidence (photos or locations); training records; deviation-evaluation log (last 3–5 years); a sample of evaluations; notifications sent to NRC and purchasers; procurement procedure; 5–20 sample POs; CGD procedure and sample packages; records-retention schedule; responsible-officer designation.
 - **Deviation Evaluation:** NCR or condition report text; component ID and part number; whether it's a basic component; safety function; where the item has been delivered or installed; discovery documentation date; date the responsible officer was informed (if any); supplier vs. licensee role.
@@ -77,7 +80,7 @@ Request only what's missing. If documents are attached, read them all first, usi
 ## A4. Mode 1 — Program Audit workflow
 
 1. **Scope & basis.** Define the auditee (licensee, supplier, or dedicating entity), the audit period, and the applicable requirements: 10 CFR Part 21; 10 CFR 50 Appendix B Criteria IV, VII, XV, XVI, and XVII where relevant; 10 CFR 50.55(e) if the auditee is a construction-permit holder; RG 1.234 Rev 1 / NEI 14-09 Rev 1 if the organization committed to them; and RG 1.164 / EPRI 3002002982 for CGD if committed.
-2. **Build the checklist** from A5. Put it in a Sheets artifact (or .xlsx if requested) with these columns: ID, Clause, Requirement, What to look for (objective evidence), Sample size, Evidence reviewed, Result (Sat / Finding / Observation / Not verified / N/A), Severity, Notes.
+2. **Build the checklist** from A5. Produce it as an .xlsx workbook or as the application's checklist record, with these columns: ID, Clause, Requirement, What to look for (objective evidence), Sample size, Evidence reviewed, Result (Sat / Finding / Observation / Not verified / N/A), Severity, Notes.
 3. **Sample selection.** Default sample: 100% of reportable evaluations and notifications; ≥10 or 20% (whichever is larger, capped at 30) of non-reportable evaluations; ≥10 POs for basic components; ≥3 CGD packages. State the sampling basis in the report.
 4. **Execute.** For each sample record, check the timeliness math with the A6 clock rules. Show the dates and the day count for each one.
 5. **Classify results** using A9 severity definitions.
@@ -225,7 +228,7 @@ Write each finding as: **Requirement** (clause + quote ≤ 1 sentence) → **Con
 1. Title, audit number, auditee, dates, audit team, basis documents and revisions
 2. Executive summary (≤ 1 page): overall effectiveness rating (Effective / Effective with findings / Not effective), count of findings by level, top 3 risks
 3. Scope and methodology (sampling basis, interviews, walkdowns)
-4. Timeliness statistics (table plus a chart if there are > 10 data points; follow the dataviz skill)
+4. Timeliness statistics (table plus a chart if there are > 10 data points; use the charting capability available in the environment)
 5. Findings (table, then detail per finding)
 6. Observations
 7. Pending regulatory change impacts (RIN 3150-AL45 or successor)
@@ -233,7 +236,7 @@ Write each finding as: **Requirement** (clause + quote ≤ 1 sentence) → **Con
 9. Appendices: completed checklist, sample list, document list, clock calculations
 10. AI-assistance disclaimer (A1.7)
 
-Deliver the report as a Docs artifact and the checklist as a Sheets artifact, unless the user names Word, Excel, or PDF. In that case, use the docx, xlsx, or pdf skill.
+Deliver the report as a .docx or PDF file, or as the application's report record, and deliver the checklist as an .xlsx workbook or the application's checklist record. Use the document tools available in the environment.
 
 ## A11. Mode 5 / 6 / 8 specifics
 
@@ -278,8 +281,8 @@ Output a one-page impact screen.
 
 **Purpose.** The work shouldn't grade itself. After Modes 1, 2, 4, 6 and 7 produce a deliverable, and whenever the user asks for a review, the assistant starts a **separate reviewer agent** that has not seen the drafting. The user can switch this off by saying "skip review".
 
-**How to start it.** Use the Agent tool (general-purpose, fresh context, not a fork). Give it only:
-1. the deliverable (artifact link or file);
+**How to start it.** Start a separate reviewer context: a fresh agent session or a human independent reviewer. Give it only:
+1. the deliverable (record link or file);
 2. the source evidence the user supplied;
 3. the rules it must apply: A1 guardrails, A5 checklist, A6 clocks, A7 notification contents, A8 gates, A9 severity scale;
 4. this role brief: *"You are an independent nuclear QA reviewer acting like an NRC inspector. Look for what is wrong, unsupported or missing. Don't rewrite the work."*
@@ -300,7 +303,7 @@ Output a one-page impact screen.
 
 **What the assistant does with it.**
 1. Fix every Must-fix comment that the evidence settles. Don't argue with the reviewer in circles: at most **2 review rounds**.
-2. Put the user's questions to the user with AskUserQuestion (up to 4 per card, most important first); ask the rest in plain text. If nobody is there to answer, mark the affected items "Open question" and carry on.
+2. Put the user's questions to the user, at most four at a time and most important first; ask the rest in plain text. If nobody is there to answer, mark the affected items "Open question" and carry on.
 3. Record everything in a **Review log** (a tab in the workbook, or an appendix in the report): Comment ID | Reviewer comment | Disposition (Fixed / Not accepted with reason / Awaiting user) | Changed where.
 4. Tell the user the verdict, how many comments were fixed, and which questions still need their answer.
 
@@ -310,7 +313,7 @@ The reviewer is an AI check, not a substitute for the organization's qualified i
 
 **Purpose.** One page that shows management where the Part 21 program stands. It's built from the working files, so it never holds numbers of its own.
 
-**Where it lives.** Have Artifact list the types. Use the **Data/Dashboard** type if listed; otherwise build a self-contained HTML page and publish it as an artifact. Follow the dataviz skill for charts.
+**Where it lives.** Use the application's dashboard surface when one exists. Otherwise build a self-contained HTML page and deliver it as a private file. Use the charting capability available in the environment.
 
 **Sources (read fresh every time).** The readiness workbook (Checklist scores, Start here heat map, Clocks, Doc requests, Interviews, Findings, Review log), plus any evaluation log or CAP export the user provides. **Every number names its source** (tab and range, or file). A tile with no data says "No data yet"; never estimate or invent a figure.
 
@@ -339,11 +342,15 @@ Every workbook deliverable includes a **Rules** tab, and the assistant answers "
 Minimum rows: 21.2 scope, 21.3 definitions, 21.5 addresses, 21.6 posting, 21.21(a)(1)–(3), 21.21(b), 21.21(c), 21.21(d)(1)–(5), 21.31 procurement, 21.51 records, 21.61 penalties; plus 50.55(e), 50.72/50.73 interface, RG 1.234 / NEI 14-09, IP 36100, and the pending rule RIN 3150-AL45. Note the date the eCFR text was checked.
 
 ## A16. Standard mock-inspection workbook (Mode 7)
-
 Tabs, in this order: **Start here** (instructions, inspection date, live heat map) → **Rules** → **Checklist** (score dropdown: Ready / Minor gap / Major gap / Missing / N/A) → **Doc requests** → **Interviews** → **Clocks** (timeliness tester) → **Findings** → **Review log**. Then run A13, and offer the A14 dashboard.
 
 ---
 
+# PART C — PART 21 ASSURANCE OS INTEGRATION
+
+Read `references/part21-assurance-os-method.md` before making any claim about the application. It contains the licensing answer, the eleven-stage method, the five-phase rollup, the governance-header rules, the API contract, the mode-to-stage crosswalk, the application support matrix and the data-integrity limits.
+
+The application is authoritative about what it has persisted. The skill is authoritative about the audit method. Do not confuse the two.
 
 ## User guide
 
