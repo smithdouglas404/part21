@@ -39,6 +39,8 @@ const people: SeedPerson[] = [
   { id: "P-015", name: "Liam Foster", title: "Receiving Inspection Supervisor", roleId: "receiving_inspection", email: "liam.foster@nextera.example", organization: "Nextera Nuclear — demonstration directory" },
   { id: "P-016", name: "Catherine Doyle", title: "VP, Nuclear Assurance", roleId: "executive", email: "catherine.doyle@nextera.example", organization: "Nextera Nuclear — demonstration directory" },
   { id: "P-017", name: "Tessa Morgan", title: "Part 21 Compliance Analyst", roleId: "auditor", email: "tessa.morgan@nextera.example", organization: "Nextera Nuclear — demonstration directory" },
+  { id: "P-018", name: "Diane Mercer", title: "Independent Nuclear Quality Reviewer", roleId: "independent_reviewer", email: "diane.mercer@nextera.example", organization: "Nextera Nuclear — demonstration directory" },
+  { id: "P-019", name: "Robert Hayes", title: "Responsible Officer, Part 21", roleId: "responsible_officer", email: "robert.hayes@nextera.example", organization: "Nextera Nuclear — demonstration directory" },
 ];
 
 const customRoles = [

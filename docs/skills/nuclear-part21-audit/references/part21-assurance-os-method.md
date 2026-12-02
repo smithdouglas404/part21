@@ -1,6 +1,6 @@
 # Part 21 Assurance OS method integration
 
-**Status as of 2 December 2026.** The read-only method map and governance header are implemented. The method pack is a draft. Stage execution, stage gate decisions and stage-level evidence acceptance are not implemented.
+**Status as of 2 December 2026.** The method map, governance header, stage execution, stage gate decisions and stage-level evidence acceptance are implemented against persisted records. The method pack itself remains a draft. Three stage governors and the paragraph ontology remain draft because qualified configuration approval is not configured.
 
 This reference tells the assistant how to use the Part 21 audit skill with the Part 21 Assurance OS. It is not a replacement for the application's database records, the stage governors or the qualified human gate.
 
@@ -39,15 +39,15 @@ The controlled method pack is `part21-audit-method@1.0.0`, status `draft`. It co
 | # | Stage | Expected phase | Governing skill | Governor status | Gate |
 |---|---|---|---|---|---|
 | 1 | Applicability and scope | scope | `part21-applicability` | active | G01-scope |
-| 2 | Regulatory basis and obligations | scope | `p21-stage-02-regulatory-basis` | **missing** | G02-regulatory-basis |
-| 3 | Audit design and independence | scope | `p21-stage-03-audit-design` | **missing** | G03-audit-design |
-| 4 | Control and process mapping | evidence | `p21-stage-04-control-mapping` | **missing** | G04-control-map |
+| 2 | Regulatory basis and obligations | scope | `p21-stage-02-regulatory-basis` | **draft — activation required** | G02-regulatory-basis |
+| 3 | Audit design and independence | scope | `p21-stage-03-audit-design` | **draft — activation required** | G03-audit-design |
+| 4 | Control and process mapping | evidence | `p21-stage-04-control-mapping` | **draft — activation required** | G04-control-map |
 | 5 | Evidence acquisition and sufficiency | evidence | `evidence-intake` | active | G05-evidence-sufficiency |
 | 6 | Traceability and genealogy | traceability | `trace-chain` | active | G06-trace-boundary |
-| 7 | Supplier and external change oversight | traceability | `supplier-evaluation-transfer` | active, **phase mismatch** | G07-supplier-transfer |
-| 8 | Records, data integrity and retention | traceability | `appendix-b-records-audit` | active, **phase mismatch** | G08-records-retention |
+| 7 | Supplier and external change oversight | traceability | `supplier-evaluation-transfer` | active; phase card differs, stage instance binds the governor | G07-supplier-transfer |
+| 8 | Records, data integrity and retention | traceability | `appendix-b-records-audit` | active; phase card differs, stage instance binds the governor | G08-records-retention |
 | 9 | Nonconformance evaluation and findings | findings | `finding-challenge` | active | G09-finding-approval |
-| 10 | Reportability, notification and clocks | findings | `part21-notification` | active, **phase mismatch** | G10-reportability |
+| 10 | Reportability, notification and clocks | findings | `part21-notification` | active; phase card differs, stage instance binds the governor | G10-reportability |
 | 11 | Corrective action, report, approval and closure | closure | `readiness-close` | active | G11-closure |
 
 The five-phase rollup is:
@@ -60,7 +60,7 @@ The five-phase rollup is:
 | Findings | 9–10 | Finding approval, reportability and clocks |
 | Closure | 11 | Corrective action, report, approval, closure |
 
-The strongest design choice is the separation of Stage 9 from Stage 10. A finding can be real without being reportable. The weakest point is Stage 2: no governor exists for the regulatory basis, yet every later citation, control and evidence test depends on it.
+The strongest design choice is the separation of Stage 9 from Stage 10. A finding can be real without being reportable. Stage 2 now has a governed draft, but the stage is blocked until a qualified reviewer activates it. The stage instance, not the five-phase card, is the authoritative governor binding.
 
 ## 3. Migration gaps
 
@@ -68,13 +68,13 @@ For the live `AUD-026` review:
 
 - **17 active skill rows** = 8 stage governors + 8 sub-capabilities + 1 phase guide (`audit-phases`)
 - **8 of 11 governors active**
-- **3 governors missing:** `p21-stage-02-regulatory-basis`, `p21-stage-03-audit-design`, `p21-stage-04-control-mapping`
-- **3 phase mismatches:** `supplier-evaluation-transfer` (Stage 7), `appendix-b-records-audit` (Stage 8), `part21-notification` (Stage 10)
+- **3 governors are governed drafts, not active:** `p21-stage-02-regulatory-basis`, `p21-stage-03-audit-design`, `p21-stage-04-control-mapping`
+- **0 unresolved phase-card mismatches:** the three phase-card differences at Stages 7, 8 and 10 are resolved by persisted stage instances that bind the actual governor. A phase card is a phase-level work surface, not a stage record.
 - The parent method is a controlled method pack, not an active skill row
 - The phase guide is still an active skill row
-- Only **Stage 1** has a phase card bound to its actual stage governor; the other four phase cards bind a sub-capability or a governor from another stage
+- All **11 stage instances** exist for `AUD-026`; Stage 1 is complete, the other ten are `not_started`. Stage instances bind the actual governor and gate.
 
-Do not count the three missing governors as active rows. Do not substitute a sub-capability for a missing governor. Show the gap.
+Do not count the three draft governors as active rows. Do not substitute a sub-capability for a draft governor. Show the activation gap and disable the stage start.
 
 ## 4. Governance header rules
 
@@ -84,9 +84,9 @@ The governance header appears on every workspace screen. It must show:
 - the current stage and stage title, or `No stage gate selected` on the method-wide page
 - the governing skill and version
 - the human gate, eligible roles and segregation-of-duties requirement
-- the clock state and whether it is computed on read or supervised
+- the clock state and whether it is computed on read, supervised or written by the durable worker
 - the graph node, edge and temporal-event counts
-- the evidence count and whether stage attribution is recorded
+- the evidence count and whether stage evidence decisions are recorded
 - a next action and a link to the method map
 
 Rules:
@@ -95,7 +95,7 @@ Rules:
 2. **Never present a phase card as a stage record.** A phase card at 100% is `gate_pending`, not stage completion.
 3. **Never present a persona as permission.** A persona lens is not an approval role.
 4. **Never hide a missing governor.** Show `Not configured` and disable the governing-skill action.
-5. **Never claim stage completion** when stage attribution is `not-recorded`.
+5. **Never claim stage completion** from a phase card. Read the stage instance and the gate record.
 6. **Do not truncate the governing skill or gate label.** Let the header values wrap; the gate wording is part of the control.
 
 ## 5. API contract
@@ -120,7 +120,30 @@ The response is read-only and database-backed. It includes:
 - `clock` cases and open branches
 - `currentStage` with `humanGate` and `gate`
 
-Do not infer stage completion from `currentStage`. It is a derived stage from the furthest active phase, not a persisted stage run.
+Do not infer stage completion from `currentStage`. The current stage is derived from persisted stage instances and their gate decisions, not from a phase percentage. A phase card at 100% is `gate_pending`, not a completed stage.
+
+The operations workspace adds these database-backed endpoints:
+
+```text
+GET  /api/part21/operations?auditId=AUD-026&type=evaluation
+GET  /api/part21/operations/:type/:id?auditId=AUD-026
+POST /api/part21/operations
+POST /api/part21/operations/:type/:id/transition
+GET  /api/part21/operations/:type/:id/export?auditId=AUD-026
+GET  /api/part21/stages?auditId=AUD-026
+POST /api/part21/stages/initialize
+POST /api/part21/stages/:stage/start
+POST /api/part21/stages/:stage/evidence
+POST /api/part21/stages/:stage/gate
+GET  /api/part21/program-dashboard?auditId=AUD-026
+GET  /api/part21/rules?auditId=AUD-026
+GET  /api/part21/citations?auditId=AUD-026
+GET  /api/part21/regulatory-graph
+GET  /api/part21/clock-worker
+POST /api/part21/clock-worker/run
+```
+
+`POST /api/part21/operations` writes a revisioned domain record and an immutable assurance event. `POST /api/part21/stages/:stage/gate` requires an eligible role, a written rationale and segregation of duties; an administrator override is recorded explicitly. `GET /api/part21/operations/:type/:id/export` returns an `.xlsx` checklist, inspection-readiness workbook or `.docx` evaluation memo, notification package, independent-review log, audit report or generic controlled record summary generated from the persisted record. It never adds a signature or approval.
 
 ## 6. Crosswalk: skill modes to application stages
 
@@ -144,19 +167,24 @@ This crosswalk is guidance for using the audit skill with the application. The s
 
 - All operational data must come from the database or the controlled method pack. Do not use fixtures, demo records, hard-coded counts or a local fallback.
 - The method pack is a draft. The UI must label it as draft and must not show an approval that does not exist.
-- The graph currently has evidence, control, finding, audit, change, product and supplier nodes. It does not yet have `Regulation`, `Provision`, `Requirement` or `Obligation` nodes. Do not claim that an agent traverses from a finding to a provision.
+- The active ontology (`0.1-demo`) does not admit `Provision` or `Obligation`, and it has no `Finding→Provision` relation. A draft `0.3` ontology adds those classes and relations, but it is not active. The projection code is Provision-aware: when a governed revision admits `Finding→Provision` and `Provision→Regulation`, it writes `Provision` nodes, root `Regulation` nodes and `partOf` edges, and links finding citations to the Provision. `GET /api/part21/regulatory-graph` still reports `canProject: false` on the active 0.1 ontology until a qualified configuration reviewer activates 0.3. Do not claim that an agent traverses from a finding to a provision before that gate is cleared.
 - Agents are event- and phase-oriented facilitators. They do not yet carry `stageBindings`, `stageId`, `capabilityId` or `gateId`. Do not claim stage-bound agent execution.
-- The citation resolver proves exact provision existence in the ingested snapshot. It does not prove applicability, interpretation, implementation or reportability. The live card-activation path does not yet call the fail-closed assertion.
-- Evidence is audit-wide; stage attribution is not recorded. Do not fabricate a per-stage evidence count.
+- The citation normalizer resolves exact paragraphs, maps a narrower unpublished paragraph to its published ancestor, labels external rules and guidance, and leaves unresolved claims unresolved. It does not prove applicability, interpretation, implementation or reportability.
+- Evidence is registered audit-wide. Stage instances record evidence decisions with the evidence ID, revision, decision, rationale and actor; the dashboard does not convert those decisions into a stage-level evidence percentage.
+- The durable clock worker scans the latest immutable deadline revision, writes idempotent reminder and overdue notices, and records a heartbeat in `part21_clock_worker_heartbeats`. A notice is not a notification to the NRC.
+- The business calendar is read from the controlled `clock_policy` configuration `part21-business-calendar`. The seeded 1.0.0 policy is a draft and is labelled `not-approved-for-reliance`; working-day deadlines remain provisional until the client supplies its site calendar and a qualified reviewer activates the policy.
+- The rules reference serves an exhaustive 21.1–21.62 appendix from the controlled `regulatory_baseline` configuration `part21-coverage-appendix`. The appendix has 62 rows: 2 audited, 9 referenced, 1 not applicable, 1 out of scope, 48 no-section and 1 not covered. It is a draft reference baseline.
+- The configuration review service is configured at server startup with database-backed authorization, qualification and evidence validators. It does not qualify anyone. A reviewer must be a named, non-synthetic person with a current access grant that references retained qualification evidence; a synthetic directory person is rejected by design.
+- Independent-review assignment is limited to active people whose directory role is `independent_reviewer`, `quality`, `manager`, `legal` or `responsible_officer`. The server rejects a role mismatch and rejects the author, owner or assignee as reviewer.
 
 ## 8. Verification baseline
 
 At the time of this integration:
 
-- 234 tests pass across 29 files
+- 248 tests pass across 30 files
 - 11 method-specific tests pass
 - 21 API contract probes pass; none return the SPA shell
-- Live `AUD-026` contract: 11 stages, 8/11 governors, 3 missing, 3 phase mismatches, 26/26 citations, graph 20/9/26, 9 audit-wide evidence records, current stage 9 `gate_pending`
+- Live `AUD-026` contract: 11 stage instances, 8/11 active governors, 3 governed drafts, 0 unresolved phase-card mismatches, 34/36 exact + 2 external citations (0 unresolved), 1 completed stage, 10 not started, 9 audit-wide evidence records, durable clock worker healthy, business calendar draft and not approved for reliance
 
 Re-run the live verifier after any method or catalog change:
 
@@ -168,30 +196,30 @@ python3 /home/ubuntu/skills/part21-governed-method-builder/scripts/verify-method
 
 ## 9. Application support required by the skill
 
-The skill is broader than the read-only method map. The method map describes the eleven-stage audit; the skill supplies eleven task modes and the outputs those tasks need. The application currently supports the method view and several surrounding records, but it does not persist most mode-specific outputs.
+The skill is broader than the method map. The method map describes the eleven-stage audit; the skill supplies eleven task modes and the outputs those tasks need. The application now persists the mode-specific records and controlled outputs. The table records what is verified and what remains a named external dependency.
 
-Do not add a card or a button for a mode until its record type and write path exist. A disabled control with a truthful "not configured" explanation is acceptable; a control that opens an empty shell is not.
+Do not add a card or a button for a mode unless its record type and write path exist. A disabled control with a truthful "not configured" explanation is acceptable; a control that opens an empty shell is not.
 
-| Skill capability | What exists now | What must be built | Priority |
-|---|---|---|---|
-| 1. Program audit | Audit workspace, findings, evidence register, controlled-document register, readiness report | Audit-program record, checklist instance, sampling plan, completed checklist, A10 report template, linkage from findings to checklist lines | P1 |
-| 2. Deviation evaluation | `part21_cases`, case facts, case events, deadlines, findings and graph context | G1–G10 evaluation record, determination, substantial-safety-hazard rationale, evaluation memo, evaluator and reviewer signatures | P0 |
-| 3. Clock / timeline | Case, deadline, outbox and notice tables; a computed-on-read method view | A live durable clock binding for the displayed case, calendar approval, escalation, and proof that a worker actually fires the notice | P0 |
-| 4. NRC notification draft | No notification package record | 21.21(d)(4) element-completeness record, draft notification, responsible-officer approval, submission evidence, purchaser-notification record | P0 |
-| 5. Procurement flowdown review | Supplier and product graph nodes; supplier exposure views | Procurement-review record, PO clause matrix, sample plan, sub-tier flowdown evidence, CFSI and CoC checks | P1 |
-| 6. CGD package review | Product and supplier graph; Appendix B citations | CGD package record, safety function, critical characteristics, acceptance methods, sampling basis, dedicating-entity responsibility | P1 |
-| 7. Inspection readiness | Readiness dashboard, findings, evidence, documents | IP 36100 area model, document-request log, interview record, scored heat map, mock-inspection report | P2 |
-| 8. Design-change screen | Change nodes, graph events, affected products | Design-change record, affected SSC list, safety-classification check, Part 21 impact determination | P2 |
-| 9. Independent review | Finding-challenger agent and human gates | Reviewer assignment, verdict, comment log, two-round disposition, segregation-of-duties enforcement, reviewer qualification | P1 |
-| 10. Compliance dashboard | Command-center widgets and readiness reporting | Program-level dashboard sourced from evaluations, clocks, notifications, procurement, CGD and findings; every tile drillable to its records | P1 |
-| 11. Rules reference | 119 Part 21 provisions and 42 Appendix B provisions; citation coverage API | Rules tab, clause-to-checklist mapping, pending-rule watch, paragraph-level citation display, source-as-of provenance | P1 |
-| Cross-cutting: skill execution | Skill contracts, five agent routes, grounded context packet | Generic mode runner, per-run skill and stage binding, tool permissions, output record, run log, human-gate handoff | P0 |
-| Cross-cutting: stage execution | Read-only method map; no stage-run or gate-decision tables | Stage instance, stage evidence acceptance, gate decision, stage status, audit-wide rollup | P0 |
-| Cross-cutting: regulation graph | Regulatory snapshots and citation resolver | `Regulation`, `Provision`, `Requirement` and `Obligation` nodes with edges to findings, evaluations and controls | P1 |
-| Cross-cutting: evidence attribution | Audit-wide evidence register with `stageAttribution: not-recorded` | Stage and gate attribution, acceptance decision, sufficiency test, evidence-to-checklist-line link | P0 |
-| Cross-cutting: output generation | Readiness report, document register, evidence download | Checklist .xlsx generation, evaluation memo, notification package, audit report .docx/PDF, review log | P1 |
-| Cross-cutting: access and records | RBAC, named people, audit events, evidence custody | Responsible-officer and independent-reviewer roles, e-signature, retention schedule enforcement, legal hold | P1 |
+| Skill capability | Verified implementation | Remaining dependency |
+|---|---|---|
+| 1. Program audit | `audit_program` record, scope, sampling plan, `checklist` record with lines and completion, audit report `.docx` export | None for the record path. A10 branding is a client template decision. |
+| 2. Deviation evaluation | `evaluation` record with G1–G10 gates, determination, SSH rationale, evaluator and reviewer, memo export with blank signature lines | Qualified e-signature is a deployment control; the application does not fabricate signatures. |
+| 3. Clock / timeline | Durable worker, heartbeat, idempotent notices, deadline revisions, manual pass, persisted calendar policy | Calendar activation requires the client’s site timezone, working weekdays and holidays plus a qualified reviewer. |
+| 4. NRC notification draft | `notification` record, 21.21(d)(4) completeness, responsible-officer approval with named approver and rationale, submission evidence, purchaser notification, package export | Final reportability and submission remain qualified human decisions. |
+| 5. Procurement flowdown review | `procurement_review` record with PO clause matrix, sample and flowdown evidence | Supplier ERP/Salesforce connection remains `configure_later`. |
+| 6. CGD package review | `cgd_package` record with safety function, critical characteristics and acceptance methods | Supplier data connection remains `configure_later`. |
+| 7. Inspection readiness | `inspection_readiness` record, IP 36100 area model, document-request and interview fields, scored heat map, workbook export | None for the record path. |
+| 8. Design-change screen | `design_change` record with affected SSCs, safety classification and Part 21 impact determination | None for the record path. |
+| 9. Independent review | `independent_review` record, reviewer queue, named active reviewer, segregation check, round and two-round disposition, review log export | Reviewer qualification evidence must exist in the directory; the application rejects an unqualified or author-reviewer assignment. |
+| 10. Compliance dashboard | Program dashboard with source lineage and drill targets for every tile | None. It is deliberately separate from audit readiness. |
+| 11. Rules reference | Rules tab, 119 Part 21 provisions and 42 Appendix B provisions, 62-section coverage appendix, 18 Appendix B criteria, external guidance metadata, source-as-of provenance | None for the reference. It is not a legal interpretation. |
+| Cross-cutting: skill execution | Skill contracts, agent routes, grounded context packet, per-run logs and human-gate handoff | A production LLM endpoint must be approved and configured. |
+| Cross-cutting: stage execution | `stage_instance`, `stage_gate`, stage evidence decisions, start blocked on an inactive governor, audit-wide rollup, 11 instances for `AUD-026` | Three governors await qualified activation. |
+| Cross-cutting: regulation graph | Regulatory snapshots, citation resolver, draft `Provision`/`Obligation` ontology 0.3, honest `canProject:false` | Active ontology activation requires a qualified configuration reviewer. |
+| Cross-cutting: evidence attribution | Stage evidence decisions with evidence ID, revision, decision, rationale and actor; audit-wide evidence register | None for the record path. |
+| Cross-cutting: output generation | Checklist `.xlsx`, evaluation memo `.docx`, notification package `.docx`, audit report `.docx`, review log `.docx`, inspection workbook `.xlsx`, generic record summary `.docx` | PDF rendering is available through the existing report/print path. |
+| Cross-cutting: access and records | RBAC with `responsible_officer` and `independent_reviewer`, named people, immutable audit events, evidence custody | Retention enforcement and legal hold are deployment records controls, not yet enforced by a scheduler. |
 
-The shortest honest path is not eleven new pages. It is six new record types (audit program and checklist, evaluation, notification, procurement review, CGD package, independent review), three cross-cutting capabilities (stage execution and gating, paragraph-level regulation graph, durable clocks), and output generation that writes those records into the existing document and report surfaces.
+The shortest honest path was not eleven new pages. It was six new record types (audit program and checklist, evaluation, notification, procurement review, CGD package, independent review), three cross-cutting capabilities (stage execution and gating, paragraph-level regulation graph, durable clocks), and output generation that writes those records into the existing document and report surfaces. All six record types and two of the three cross-cutting capabilities are implemented and verified; the paragraph-level regulation graph is implemented but cannot be activated without qualified configuration approval.
 
 This reference is a scope and method description, not legal advice.

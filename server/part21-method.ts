@@ -1,7 +1,7 @@
-import { getLatestControlledConfiguration, listControlledConfigurationPayloads } from "./config-store";
+import { getLatestControlledConfiguration, listControlledConfigurationPayloads, listControlledConfigurations } from "./config-store";
 import { listKanbanItems } from "./kanban-store";
 import { listAuditGraphProjection } from "./graph-store";
-import { getDomainPortfolio } from "./domain-store";
+import { getDomainPortfolio, listDomainRecords } from "./domain-store";
 import { listSourceSnapshots } from "./regulatory-source";
 import { part21ClockBrief } from "./part21-case";
 
@@ -49,6 +49,24 @@ type MethodPayload = {
 };
 
 type WorkState = "complete" | "gate_pending" | "in_progress" | "blocked" | "not_started";
+
+function executionMethodState(status: string): WorkState {
+  if (status === "complete") return "complete";
+  if (status === "gate_pending") return "gate_pending";
+  if (status === "blocked") return "blocked";
+  if (status === "in_progress" || status === "evidence_pending" || status === "returned") return "in_progress";
+  return "not_started";
+}
+
+function executionLabel(status: string) {
+  if (status === "complete") return "Stage complete";
+  if (status === "gate_pending") return "Stage gate pending";
+  if (status === "blocked") return "Stage blocked";
+  if (status === "evidence_pending") return "Evidence pending";
+  if (status === "returned") return "Returned for rework";
+  if (status === "in_progress") return "Stage in progress";
+  return "Stage not started";
+}
 
 /**
  * Citations are compared by their normalized form, never by fuzzy matching.
@@ -171,13 +189,18 @@ export async function getPart21Method(auditId: string) {
     throw new Error("The controlled Part 21 method pack does not contain eleven stages; the method map is blocked.");
   }
 
-  const [skills, kanban, portfolio, snapshots, clockBrief] = await Promise.all([
+  const [skills, skillHeaders, kanban, portfolio, snapshots, clockBrief, stageInstances] = await Promise.all([
     listControlledConfigurationPayloads<any>("skill"),
+    listControlledConfigurations("skill"),
     listKanbanItems(scopedAuditId),
     getDomainPortfolio(scopedAuditId),
     listSourceSnapshots(),
     part21ClockBrief(scopedAuditId).catch(() => null),
+    listDomainRecords<Record<string, unknown>>("stage_instance", scopedAuditId).catch(() => []),
   ]);
+  const stageInstanceByStage = new Map<number, Record<string, unknown>>();
+  for (const instance of stageInstances) stageInstanceByStage.set(Number(instance.stage), instance);
+  const draftSkillIds = new Set(skillHeaders.filter(row => row.status === "draft").map(row => String(row.configId)));
 
   const catalog = new Map<string, any>();
   for (const row of skills) catalog.set(String(row.configId), row);
@@ -240,6 +263,9 @@ export async function getPart21Method(auditId: string) {
       const phaseCard = cardByPhase.get(stage.phase);
       const work = derivePhaseWorkState(phaseCard);
       const governor = skillSummary(stage.governorSkillId, catalog);
+      const stageInstance = stageInstanceByStage.get(stage.stage) ?? null;
+      const stageGovernorId = stageInstance ? String(stageInstance.governorSkillId ?? "") : "";
+      const stageGovernorBound = Boolean(stageGovernorId) && stageGovernorId === stage.governorSkillId;
       const subCapabilities = (stage.subCapabilities ?? []).map(id => skillSummary(id, catalog));
       const citations = (stage.regulatoryRefs ?? []).map(citation => {
         const match = provisionIndex.get(normalizeCitation(citation));
@@ -277,11 +303,32 @@ export async function getPart21Method(auditId: string) {
             Boolean(phaseCard?.activeSkillId) &&
             String(phaseCard.activeSkillId) === stage.governorSkillId,
         },
+        stageBinding: {
+          instanceId: stageInstance ? String(stageInstance.id ?? "") : null,
+          status: stageInstance ? String(stageInstance.status ?? "not_started") : "not_initialized",
+          governorSkillId: stageGovernorId || null,
+          governorMatchesMethod: stageGovernorBound,
+          governorActive: governor.configured,
+          bindingSource: stageGovernorBound ? "stage_instance" : "method_only",
+          resolution: stageGovernorBound
+            ? "The phase card is a phase-level work surface. The stage instance binds this stage's actual governor, so the phase-card skill label does not gate the stage."
+            : "No stage instance binds this governor yet. Initialize the stage record before treating the stage as executable.",
+        },
         workState: work.state,
         workLabel: work.label,
         workDetail: work.detail,
-        methodState: governor.configured ? work.state : "governor_missing",
-        methodLabel: governor.configured ? work.label : "Governor not configured",
+        phaseState: work.state,
+        phaseLabel: work.label,
+        methodState: !governor.configured
+          ? "governor_missing"
+          : stageInstance
+            ? executionMethodState(String(stageInstance.status ?? "not_started"))
+            : work.state,
+        methodLabel: !governor.configured
+          ? "Governor not configured"
+          : stageInstance
+            ? executionLabel(String(stageInstance.status ?? "not_started"))
+            : work.label,
         nextAction: governor.configured
           ? work.state === "not_started"
             ? stage.nextAction
@@ -296,7 +343,7 @@ export async function getPart21Method(auditId: string) {
   const phaseRollup = (method.phaseRollup ?? []).map(phase => {
     const phaseStages = phase.stages.map(number => stageByNumber.get(number)).filter(Boolean) as typeof stages;
     const counts = phaseStages.reduce<Record<string, number>>((accumulator, stage) => {
-      accumulator[stage.methodState] = (accumulator[stage.methodState] ?? 0) + 1;
+      accumulator[stage.phaseState] = (accumulator[stage.phaseState] ?? 0) + 1;
       return accumulator;
     }, {});
     return {
@@ -308,7 +355,17 @@ export async function getPart21Method(auditId: string) {
     };
   });
 
-  const currentStage = deriveCurrentStage(stages, phaseRollup);
+  const phaseCurrentStage = deriveCurrentStage(stages, phaseRollup);
+  const executionCurrentStage =
+    stageInstances.length > 0
+      ? stages.find(stage => stage.stageBinding.status !== "complete") ?? stages[stages.length - 1]
+      : null;
+  const currentStage = executionCurrentStage ?? phaseCurrentStage;
+  const stageExecutionCounts = stages.reduce<Record<string, number>>((accumulator, stage) => {
+    const status = String(stage.stageBinding.status ?? "not_initialized");
+    accumulator[status] = (accumulator[status] ?? 0) + 1;
+    return accumulator;
+  }, {});
 
   const governors = (method.migration?.governors ?? []).map(entry => {
     const skill = skillSummary(entry.skillId, catalog);
@@ -377,12 +434,15 @@ export async function getPart21Method(auditId: string) {
       governorCount: governors.length,
       governorConfiguredCount: governors.filter(governor => governor.configured).length,
       missingGovernorIds: governors.filter(governor => !governor.configured).map(governor => governor.skillId),
+      draftGovernorIds: governors.filter(governor => !governor.configured && draftSkillIds.has(governor.skillId)).map(governor => governor.skillId),
       phaseMisalignedGovernors: governors.filter(governor => governor.configured && !governor.phaseAligned).map(governor => ({
         skillId: governor.skillId,
         expectedPhase: governor.expectedPhase,
         actualPhase: governor.phase,
         stage: governor.stage,
+        resolvedByStageInstance: Boolean(stageInstanceByStage.get(governor.stage) && String(stageInstanceByStage.get(governor.stage)?.governorSkillId ?? "") === governor.skillId),
       })),
+      phaseMisalignedUnresolved: governors.filter(governor => governor.configured && !governor.phaseAligned && !(stageInstanceByStage.get(governor.stage) && String(stageInstanceByStage.get(governor.stage)?.governorSkillId ?? "") === governor.skillId)).length,
       subCapabilityCount: subCapabilities.length,
       subCapabilityConfiguredCount: subCapabilities.filter(skill => skill.configured).length,
       phaseGuide,
@@ -391,8 +451,13 @@ export async function getPart21Method(auditId: string) {
       citationResolvedCount: citationResolution.filter(citation => citation.resolved).length,
       citationUnresolved: citationResolution.filter(citation => !citation.resolved).map(citation => citation.citation),
       auditEvidenceCount: evidence.length,
-      stageAttribution: "not-recorded",
-      derivation: "Stage status is derived from the existing five-phase baseline cards, not from 11 stage-level records.",
+      stageAttribution: stageInstances.length === 11 ? "recorded" : stageInstances.length > 0 ? "partial" : "not-recorded",
+      stageInstanceCount: stageInstances.length,
+      stageExecutionCounts,
+      derivation:
+        stageInstances.length === 11
+          ? "Stage execution status comes from the eleven persisted stage records. The five-phase cards remain a separate phase-level work surface and do not determine stage completion."
+          : "Stage status falls back to the five-phase baseline cards because not all eleven stage records exist.",
     },
     stages,
     phaseRollup,
@@ -407,10 +472,25 @@ export async function getPart21Method(auditId: string) {
           gate: currentStage.humanGate,
           humanGate: currentStage.humanGate,
           nextAction: currentStage.nextAction,
-          derivation: currentStage.workDetail,
+          derivation:
+            executionCurrentStage && currentStage === executionCurrentStage
+              ? "Derived from the persisted eleven-stage record set: the first stage that is not complete."
+              : currentStage.workDetail,
           phaseCardId: currentStage.phaseCard.id,
           phaseCardActiveSkillId: currentStage.phaseCard.activeSkillId,
           phaseCardSkillAligned: currentStage.phaseCard.skillAligned,
+          stageBinding: currentStage.stageBinding,
+          phaseState: currentStage.phaseState,
+          phaseLabel: currentStage.phaseLabel,
+        }
+      : null,
+    phaseCurrentStage: phaseCurrentStage
+      ? {
+          stage: phaseCurrentStage.stage,
+          title: phaseCurrentStage.title,
+          methodState: phaseCurrentStage.phaseState,
+          methodLabel: phaseCurrentStage.phaseLabel,
+          derivation: phaseCurrentStage.workDetail,
         }
       : null,
     governors,
@@ -429,7 +509,9 @@ export async function getPart21Method(auditId: string) {
       nextDueLabel: nextBranch?.label ?? null,
       nextDueCitation: nextBranch?.citation ?? null,
       daysRemaining: nextBranch?.daysRemaining ?? null,
-      note: "Statutory clocks are computed on read. No durable Temporal timer is asserted by this view.",
+      note: clockBrief?.calendarApproval === "approved-governed"
+        ? "Statutory clocks are computed from recorded facts; the durable worker writes reminder and overdue notices against the approved business calendar."
+        : "Statutory clocks are computed from recorded facts; the durable worker writes reminder and overdue notices. The declared business calendar is not approved for reliance, so working-day deadlines remain provisional.",
     },
     evidence: {
       auditWideRegistered: evidence.length,

@@ -4,6 +4,7 @@ import {
   Bot,
   CalendarClock,
   ClipboardCheck,
+  ClipboardList,
   DatabaseZap,
   FileCheck2,
   FileSearch,
@@ -39,6 +40,7 @@ import { GovernanceHeader, Method } from "./Method";
 import { AuditCreation, Brand } from "./Launch";
 import { Documents, Evidence, Reports } from "./Records";
 import { GroundedChat, Skills } from "./Skills";
+import { Operations } from "./Operations";
 import {
   id,
   label,
@@ -157,6 +159,12 @@ const navigation = [
     group: "Audit execution",
   },
   {
+    id: "operations",
+    label: "Part 21 operations",
+    icon: ClipboardList,
+    group: "Audit execution",
+  },
+  {
     id: "skills",
     label: "Audit skills",
     icon: Workflow,
@@ -251,6 +259,7 @@ const NAV_AREA: Record<string, string> = {
   overview: "command_center",
   audit: "audit",
   method: "audit",
+  operations: "audit",
   skills: "skills",
   governance: "governance",
   clocks: "clocks",
@@ -709,6 +718,15 @@ export function Workspace({
         resource={method}
         onOpenSkill={openSkill}
         onOpenPhaseCard={openPhaseCard}
+        onNavigate={navigate}
+      />
+    );
+  else if (view === "operations")
+    page = (
+      <Operations
+        auditId={auditId}
+        canWrite={canWrite}
+        portfolio={data}
         onNavigate={navigate}
       />
     );

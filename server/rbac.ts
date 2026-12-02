@@ -80,6 +80,22 @@ const DEFAULT_ROLES: RbacRole[] = [
     system: true,
   },
   {
+    id: "responsible_officer",
+    name: "Part 21 responsible officer",
+    description: "Approves a notification package after element-completeness review and owns the submission decision. This role does not author the underlying evaluation.",
+    permissions: [...readAll, "governance.decide", "evidence.verify", "reports.approve", "clocks.write", "documents.write"],
+    active: true,
+    system: true,
+  },
+  {
+    id: "independent_reviewer",
+    name: "Independent reviewer",
+    description: "Reviews a finding, evaluation or report independently and records a verdict and comment log. The reviewer cannot also author the subject record.",
+    permissions: [...readAll, "governance.decide", "evidence.verify"],
+    active: true,
+    system: true,
+  },
+  {
     id: "auditor",
     name: "Lead auditor",
     description: "Executes audits, records findings, preserves evidence and drafts reports for approval.",
@@ -154,9 +170,10 @@ export function assertPermissionList(permissions: string[]) {
 
 async function seedDefaultRoles() {
   const existing = await listDomainRecords<RbacRole>("rbac_role");
-  if (existing.length) return existing;
-  const seeded: RbacRole[] = [];
+  const byId = new Map(existing.map(role => [role.id, role]));
+  const seeded: RbacRole[] = [...existing];
   for (const role of DEFAULT_ROLES) {
+    if (byId.has(role.id)) continue;
     const record = { ...role, updatedBy: "system:bootstrap", updatedAt: new Date().toISOString() };
     await upsertDomainRecord({ recordType: "rbac_role", recordId: role.id, payload: record });
     seeded.push(record);

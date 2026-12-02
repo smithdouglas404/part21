@@ -30,7 +30,7 @@ import { buildControlledPolicyGraph, compileControlledDocumentToPolicy, evaluate
 import { approveWorkbookImport, compareSnapshots, getExcelAdapterStatus, importWorkbookPayload, listPendingWorkbookApprovals, listSampleWorkbooks, readWorkbookSample } from "../xlsx-adapter";
 import { handleMcpJsonRpc } from "../mcp-protocol";
 import { getEventStoreStatus, listAssuranceEvents } from "../event-store";
-import { runWeeklySourceSync } from "../weekly-sync";
+import { connectorStatus, runWeeklySourceSync } from "../weekly-sync";
 import { callConnectedTool, createConnectToken, listConnectTokens, revokeConnectToken } from "../connect-api";
 import { generateSyntheticPart21Decision, getDocumentControlStatus, listControlledDocuments, notarizeDocumentWithHederaDemo, registerControlledDocument, reviewDocumentCybersecurity } from "../document-control";
 import { getGroundedGraphContext, getGraphStoreStatus, listAuditGraphProjection, validateGraphOntology } from "../graph-store";
@@ -38,6 +38,7 @@ import { getDomainPortfolio, getDomainStoreStatus, listAudits, writeDomainRecord
 import { getConfigurationStoreStatus, getControlledConfiguration, listControlledConfigurations, listControlledConfigurationPayloads } from "../config-store";
 import { getMergedStudioOpenApi, getStudioGatewayStatus, studioProxyMiddleware } from "../studio-gateway";
 import { resolveRequestPrincipal, AssuranceAccessError, runAsPrincipal, currentPrincipal, assertAuditPermission, requireAdministrator, revokeAccessGrant } from "../access-control";
+import { configurationGovernanceConfigured, configurePart21ConfigurationGovernance } from "../config-governance-bootstrap";
 import { createNamedPerson, effectivePermissions, requireAreaPermission, rbacSnapshot, upsertRbacRole } from "../rbac";
 import { configureEvidenceRuntime as configureVaultRuntime } from "../evidence-vault";
 import { resolveCitations } from "../citation-resolver";
@@ -47,6 +48,10 @@ import { supervisePart21Case, supervisionStatus, temporalIsConfigured } from "..
 import { deleteUserConnector, getMuseSettings, getUserConnectorStatus, museReadiness, setMuseSettings, setUserConnector } from "../muse-settings";
 import { createPart21CaseRecord, getPart21Case, listPart21Cases, part21ClockBrief, part21ProcessReference, recordPart21Fact } from "../part21-case";
 import { getPart21Method } from "../part21-method";
+import { decideStageGate, getOperation, initializeStages, listOperations, listStages, programDashboard, recordStageEvidence, requireOperationRecordType, rulesReference, saveOperation, startStage, transitionOperation } from "../part21-operations";
+import { clockWorkerStatus, runClockWorkerOnce, startClockWorker } from "../part21-clock-worker";
+import { normalizePart21Citations } from "../part21-citation-normalize";
+import { generateOperationDocument } from "../part21-outputs";
 import { listDomainRecords } from "../domain-store";
 import { verifyProcessCitations, verifyProcessModelCoverage } from "../part21-citation-verify";
 import { ingestEcfrSource, listSourceSnapshots, getRegulatorySnapshot } from "../regulatory-source";
@@ -136,6 +141,7 @@ function respondWithError(res: any, error: unknown) {
 async function startServer() {
   const app = express();
   const server = createServer(app);
+  configurePart21ConfigurationGovernance();
   // Configure body parser with larger size limit for file uploads
   app.use(express.json({ limit: "50mb" }));
   app.use(express.urlencoded({ limit: "50mb", extended: true }));
@@ -373,6 +379,7 @@ async function startServer() {
   app.get("/api/events", async (req, res) => res.json(await listAssuranceEvents({ type: typeof req.query.type === "string" ? req.query.type : undefined, entityId: typeof req.query.entityId === "string" ? req.query.entityId : undefined, auditId: typeof req.query.auditId === "string" ? req.query.auditId : undefined })));
   app.get("/api/graph/projection-events", async (req, res) => res.json(await listAssuranceEvents({ type: "graph_projection_completed", auditId: typeof req.query.auditId === "string" ? req.query.auditId : undefined, entityId: typeof req.query.entityId === "string" ? req.query.entityId : undefined })));
   app.post("/api/sync/weekly", async (req, res) => res.json(await runWeeklySourceSync(String(req.body?.actor ?? "Application weekly scheduler"))));
+  app.get("/api/connectors", async (_req, res) => res.json(connectorStatus()));
   app.get("/api/approvals/pending", async (_req, res) => res.json({ approvalStatus: "pending_human_review", items: await listPendingWorkbookApprovals(), humanGate: "Qualified reviewer must inspect source provenance and revision diff before approval." }));
   app.post("/api/approvals/workbooks/:workbookId", async (req, res) => res.json(await approveWorkbookImport(req.params.workbookId, String(req.body?.actor ?? "Quality approver"), String(req.body?.note ?? "Approved after human review"))));
   app.get("/api/document-control/status", async (req, res) => {
@@ -773,6 +780,67 @@ async function startServer() {
       res.status(503).json({ ok: false, error: error instanceof Error ? error.message : "Part 21 method map unavailable." });
     }
   });
+  app.get("/api/part21/operations", async (req, res) => withPrincipal(req, res, async () => {
+    const auditId = String(req.query.auditId ?? "").trim();
+    const type = req.query.type ? requireOperationRecordType(req.query.type) : undefined;
+    return listOperations(auditId, type);
+  }));
+  app.get("/api/part21/operations/:type/:id", async (req, res) => withPrincipal(req, res, async () => getOperation(String(req.query.auditId ?? ""), requireOperationRecordType(req.params.type), req.params.id)));
+  app.get("/api/part21/operations/:type/:id/export", async (req, res) => {
+    try {
+      const auditId = String(req.query.auditId ?? "").trim();
+      const principal = await principalOrReadOnly(req, auditId);
+      assertAuditPermission(principal as any, auditId, false);
+      const type = requireOperationRecordType(req.params.type);
+      const file = await generateOperationDocument(auditId, type, req.params.id);
+      res.setHeader("Content-Type", file.contentType);
+      res.setHeader("Content-Disposition", `attachment; filename="${file.filename}"`);
+      res.send(file.buffer);
+    } catch (error) {
+      res.status(409).json({ ok: false, error: error instanceof Error ? error.message : "Controlled output generation failed." });
+    }
+  });
+  app.post("/api/part21/operations", async (req, res) => withPrincipal(req, res, async getPrincipal => saveOperation(req.body ?? {}, await getPrincipal())));
+  app.post("/api/part21/operations/:type/:id/transition", async (req, res) => withPrincipal(req, res, async getPrincipal => transitionOperation({ ...(req.body ?? {}), recordType: req.params.type, recordId: req.params.id }, await getPrincipal())));
+  app.get("/api/part21/stages", async (req, res) => withPrincipal(req, res, async () => listStages(String(req.query.auditId ?? ""))));
+  app.post("/api/part21/stages/initialize", async (req, res) => withPrincipal(req, res, async getPrincipal => initializeStages(String(req.body?.auditId ?? ""), await getPrincipal())));
+  app.post("/api/part21/stages/:stage/start", async (req, res) => withPrincipal(req, res, async getPrincipal => startStage(String(req.body?.auditId ?? ""), Number(req.params.stage), await getPrincipal())));
+  app.post("/api/part21/stages/:stage/evidence", async (req, res) => withPrincipal(req, res, async getPrincipal => recordStageEvidence({ ...(req.body ?? {}), auditId: String(req.body?.auditId ?? ""), stage: Number(req.params.stage) }, await getPrincipal())));
+  app.post("/api/part21/stages/:stage/gate", async (req, res) => withPrincipal(req, res, async getPrincipal => decideStageGate({ ...(req.body ?? {}), auditId: String(req.body?.auditId ?? ""), stage: Number(req.params.stage) }, await getPrincipal())));
+  app.get("/api/part21/program-dashboard", async (req, res) => withPrincipal(req, res, async () => programDashboard(String(req.query.auditId ?? ""))));
+  app.get("/api/part21/rules", async (req, res) => withPrincipal(req, res, async () => rulesReference(String(req.query.auditId ?? ""))));
+  app.get("/api/part21/citations", async (req, res) => withPrincipal(req, res, async () => normalizePart21Citations(String(req.query.auditId ?? ""))));
+  app.get("/api/part21/regulatory-graph", async (_req, res) => {
+    try {
+      const [headers, snapshots] = await Promise.all([listControlledConfigurations("ontology"), listSourceSnapshots()]);
+      const active = headers.find(row => row.status === "active") ?? null;
+      const draft = headers.filter(row => row.status === "draft").sort((a, b) => String(a.version).localeCompare(String(b.version))).at(-1) ?? null;
+      const draftConfig = draft ? await getControlledConfiguration("ontology", draft.configId, draft.version) : null;
+      const classes = ((draftConfig?.payload as any)?.classes ?? []).map((item: any) => String(item.id));
+      const relations = ((draftConfig?.payload as any)?.relations ?? []).map((item: any) => `${item.from}->${item.to}:${item.id}`);
+      const requiredClasses = ["Regulation", "Provision", "Requirement", "Obligation"];
+      const requiredRelations = ["Finding->Provision:cites", "Provision->Regulation:partOf", "Requirement->Provision:derivedFrom", "Obligation->Provision:implements"];
+      const activeConfig = active ? await getControlledConfiguration("ontology", active.configId, active.version) : null;
+      const activeClasses = ((activeConfig?.payload as any)?.classes ?? []).map((item: any) => String(item.id));
+      const activeRelations = ((activeConfig?.payload as any)?.relations ?? []).map((item: any) => `${item.from}->${item.to}:${item.id}`);
+      res.json({
+        source: "mysql-database-controlled-configuration+ingested-ecfr-snapshots",
+        activeOntology: active ? { configId: active.configId, version: active.version, status: active.status, classes: activeClasses.length, relations: activeRelations.length } : null,
+        draftOntology: draft ? { configId: draft.configId, version: draft.version, status: draft.status, classes: classes.length, relations: relations.length, sourceSha256: draft.sourceSha256 } : null,
+        requiredClasses: requiredClasses.map(id => ({ id, presentInDraft: classes.includes(id), presentInActive: activeClasses.includes(id) })),
+        requiredRelations: requiredRelations.map(id => ({ id, presentInDraft: relations.includes(id), presentInActive: activeRelations.includes(id) })),
+        canProject: requiredClasses.every(id => activeClasses.includes(id)) && requiredRelations.every(id => activeRelations.includes(id)),
+        provisions: snapshots.map(snapshot => ({ sourceId: snapshot.sourceId, snapshotId: snapshot.id, sourceAsOf: snapshot.sourceAsOf, count: (snapshot.provisions ?? []).length })),
+        reason: "Paragraph-level projection is blocked until a qualified configuration reviewer activates an ontology revision that admits Provision, Obligation, Finding→Provision and Provision→Regulation. The draft revision is visible but is not active.",
+        note: "The application does not write a regulatory graph against an ontology that does not admit the nodes and edges. A draft ontology is not an approval.",
+        humanReviewRequired: true,
+      });
+    } catch (error) {
+      res.status(503).json({ ok: false, error: error instanceof Error ? error.message : "Regulatory graph readiness unavailable." });
+    }
+  });
+  app.get("/api/part21/clock-worker", async (_req, res) => res.json(await clockWorkerStatus()));
+  app.post("/api/part21/clock-worker/run", async (req, res) => withPrincipal(req, res, async () => runClockWorkerOnce("manual")));
   app.get("/api/part21/cases", async (req, res) => withPrincipal(req, res, async () => { const auditId = String(req.query.auditId ?? ""); const principal = await principalOrReadOnly(req, auditId); return listPart21Cases(auditId, principal); }));
   app.get("/api/part21/cases/:caseId", async (req, res) => withPrincipal(req, res, async () => { const auditId = String(req.query.auditId ?? ""); const principal = await principalOrReadOnly(req, auditId); const view = await getPart21Case(auditId, req.params.caseId, principal, calendarFrom(req));
       let supervision: any = null;
@@ -910,7 +978,12 @@ async function startServer() {
     // separation-of-duties and qualification gates on writes; listing drafts needs only the rows.
     const rows = await listControlledConfigurations(kind as any);
     const drafts = rows.filter((row: any) => row.status === "draft");
-    return res.json({ source: "mysql-database-controlled-configuration", drafts, governanceReviewConfigured: false });
+    return res.json({
+      source: "mysql-database-controlled-configuration",
+      drafts,
+      governanceReviewConfigured: configurationGovernanceConfigured(),
+      reviewerRequirement: "A named, non-synthetic person with a current audit access grant that references retained qualification evidence.",
+    });
   }));
 
   app.post("/api/configuration/drafts", jsonRoute(async (req: any, res: any) => {
@@ -925,13 +998,15 @@ async function startServer() {
   }));
 
   app.post("/api/configuration/:operation(review|activate|retire)", jsonRoute(async (req: any, res: any) => {
-    requireAdministrator(currentPrincipal());
+    // The governance service re-authorizes the principal, verifies the named qualification and
+    // evidence, and enforces separation of duties. A qualified responsible officer or quality
+    // reviewer must not be blocked merely because they are not an application administrator.
+    const principal = currentPrincipal() as any;
     const body = req.body ?? {};
     const kind = String(body.kind ?? "").trim();
     const configId = String(body.configId ?? "").trim();
     const version = String(body.version ?? "").trim();
     if (!kind || !configId || !version) return res.status(400).json({ ok: false, error: "kind, configId and version are required" });
-    const principal = currentPrincipal() as any;
     const operation = req.params.operation;
     if (operation === "review") {
       const missing = ["expectedSha256", "action", "disposition", "rationale", "acceptanceEvidenceIds"].filter(key => body[key] === undefined || (Array.isArray(body[key]) && !body[key].length));
@@ -1007,6 +1082,7 @@ async function startServer() {
   if (!Number.isInteger(port) || port < 1 || port > 65535) throw new Error("Invalid PORT");
   server.on("error", error => { console.error("Server failed:", error.message); process.exit(1); });
   server.listen(port, "0.0.0.0", () => console.log(`Server listening on port ${port}`));
+  startClockWorker();
 }
 
 // A single failing request must not terminate the assurance service. Log it, keep serving,

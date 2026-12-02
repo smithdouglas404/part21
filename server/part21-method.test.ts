@@ -10,11 +10,19 @@ const state = vi.hoisted(() => ({
   snapshots: [] as any[],
   graph: null as any,
   clock: null as any,
+  stageInstances: [] as any[],
 }));
 
 vi.mock("./config-store", () => ({
   getLatestControlledConfiguration: vi.fn(async () => state.pack),
   listControlledConfigurationPayloads: vi.fn(async () => state.skills),
+  listControlledConfigurations: vi.fn(async () =>
+    state.skills.map((entry: any) => ({
+      configId: entry.configId,
+      version: entry.version,
+      status: "active",
+    }))
+  ),
 }));
 vi.mock("./kanban-store", () => ({
   listKanbanItems: vi.fn(async () => ({ items: state.cards })),
@@ -24,6 +32,7 @@ vi.mock("./graph-store", () => ({
 }));
 vi.mock("./domain-store", () => ({
   getDomainPortfolio: vi.fn(async () => ({ evidence: state.evidence })),
+  listDomainRecords: vi.fn(async () => state.stageInstances),
 }));
 vi.mock("./regulatory-source", () => ({
   listSourceSnapshots: vi.fn(async () => state.snapshots),

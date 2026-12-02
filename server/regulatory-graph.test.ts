@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { regulatoryGraphStatus, assertRegulatoryProjectionAllowed, regulationNodeId } from "./regulatory-graph";
+import { regulatoryGraphStatus, assertRegulatoryProjectionAllowed, regulationNodeId, provisionNodeId } from "./regulatory-graph";
 import type { ControlledOntology } from "./ontology-store";
 
 function ontology(relations: any[], classes = ["Finding", "Regulation"]): ControlledOntology {
@@ -30,5 +30,28 @@ describe("regulatory graph gate", () => {
   });
   it("names regulation nodes deterministically", () => {
     expect(regulationNodeId("s21", "10-cfr:part-21:21.21:a:1")).toBe("regulation:s21:10-cfr:part-21:21.21:a:1");
+  });
+  it("permits paragraph-level projection only when Finding→Provision and Provision→Regulation both exist", () => {
+    const paragraph = ontology(
+      [
+        { id: "cites", from: "Finding", to: "Provision" },
+        { id: "partOf", from: "Provision", to: "Regulation" },
+      ],
+      ["Finding", "Regulation", "Provision"],
+    );
+    expect(regulatoryGraphStatus(paragraph)).toMatchObject({
+      provisionClass: true,
+      projectionMode: "provision",
+      citationRelation: "cites",
+      parentRelation: "partOf",
+      canProject: true,
+    });
+    const missingParent = ontology([{ id: "cites", from: "Finding", to: "Provision" }], ["Finding", "Regulation", "Provision"]);
+    expect(regulatoryGraphStatus(missingParent).canProject).toBe(false);
+    expect(regulatoryGraphStatus(missingParent).reason).toContain("Provision→Regulation");
+  });
+  it("names provision nodes deterministically and keeps them distinct from regulation nodes", () => {
+    expect(provisionNodeId("s21", "10-cfr:21.21(a)(3)")).toBe("provision:s21:10-cfr:21.21(a)(3)");
+    expect(provisionNodeId("s21", "p")).not.toBe(regulationNodeId("s21", "p"));
   });
 });

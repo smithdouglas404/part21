@@ -14,13 +14,17 @@ import type { CitationResolution } from "./citation-resolver";
 type SqlRunner = { execute: (sql: string, values?: any[]) => Promise<any> };
 
 export const REGULATION_NODE_PREFIX = "regulation:";
+export const PROVISION_NODE_PREFIX = "provision:";
 export const REGULATORY_RELATION_CANDIDATES = ["cites", "governedBy", "regulatedBy"] as const;
 
 export type RegulatoryGraphStatus = {
   ontologyConfigId: string;
   ontologyVersion: string;
   regulationClass: boolean;
+  provisionClass: boolean;
   citationRelation: string | null;
+  parentRelation: string | null;
+  projectionMode: "regulation" | "provision" | "blocked";
   canProject: boolean;
   reason?: string;
 };
@@ -39,22 +43,42 @@ function provisionCitation(provision: RegulatoryProvision): string {
 
 export function regulatoryGraphStatus(ontology: ControlledOntology): RegulatoryGraphStatus {
   const classes = (ontology.payload.classes ?? []).map(item => item.id.toLowerCase());
-  const relation = (ontology.payload.relations ?? []).find(item =>
+  const relations = ontology.payload.relations ?? [];
+  const regulationRelation = relations.find(item =>
     item.from.toLowerCase() === "finding" &&
     item.to.toLowerCase() === "regulation" &&
     REGULATORY_RELATION_CANDIDATES.includes(item.id as any));
+  const provisionRelation = relations.find(item =>
+    item.from.toLowerCase() === "finding" &&
+    item.to.toLowerCase() === "provision" &&
+    REGULATORY_RELATION_CANDIDATES.includes(item.id as any));
+  const parentRelation = relations.find(item =>
+    item.from.toLowerCase() === "provision" &&
+    item.to.toLowerCase() === "regulation" &&
+    ["partOf", "inRegulation", "belongsTo"].includes(item.id));
   const regulationClass = classes.includes("regulation");
+  const provisionClass = classes.includes("provision");
+  const provisionMode = provisionClass && Boolean(provisionRelation) && Boolean(parentRelation);
+  const citationRelation = provisionMode ? provisionRelation?.id ?? null : regulationRelation?.id ?? null;
+  const canProject = provisionMode || (regulationClass && Boolean(regulationRelation));
   return {
     ontologyConfigId: ontology.configId,
     ontologyVersion: ontology.version,
     regulationClass,
-    citationRelation: relation?.id ?? null,
-    canProject: regulationClass && Boolean(relation),
+    provisionClass,
+    citationRelation,
+    parentRelation: parentRelation?.id ?? null,
+    projectionMode: provisionMode ? "provision" : canProject ? "regulation" : "blocked",
+    canProject,
     reason: !regulationClass
       ? "The active ontology does not declare a Regulation class."
-      : !relation
-        ? "The active ontology declares Regulation but no Finding→Regulation relation; a governed ontology revision is required before citations can be projected."
-        : undefined,
+      : provisionClass && !provisionRelation
+        ? "The active ontology declares Provision but no Finding→Provision citation relation."
+        : provisionClass && !parentRelation
+          ? "The active ontology declares Provision but no Provision→Regulation parent relation."
+          : !provisionMode && !regulationRelation
+            ? "The active ontology declares Regulation but no Finding→Regulation or Finding→Provision relation; a governed ontology revision is required before citations can be projected."
+            : undefined,
   };
 }
 
@@ -68,17 +92,39 @@ export function regulationNodeId(snapshotId: string, provisionId: string) {
   return `${REGULATION_NODE_PREFIX}${snapshotId}:${provisionId}`;
 }
 
+export function provisionNodeId(snapshotId: string, provisionId: string) {
+  return `${PROVISION_NODE_PREFIX}${snapshotId}:${provisionId}`;
+}
+
 /** Insert Regulation nodes for every provision in a snapshot. Idempotent. */
 export async function projectRegulatoryProvisions(db: SqlRunner, snapshot: RegulatorySnapshot, ontology: ControlledOntology) {
   const status = assertRegulatoryProjectionAllowed(ontology);
+  const upsertNode = async (node: { id: string; type: string; label: string; subtitle: string; payload: Record<string, unknown> }) => {
+    validateOntologyNode(ontology, node as any);
+    await db.execute(
+      "INSERT INTO part21_graph_nodes (id,node_type,label,subtitle,status,payload,updated_at) VALUES (?,?,?,?,?,?,?) ON DUPLICATE KEY UPDATE node_type=VALUES(node_type),label=VALUES(label),subtitle=VALUES(subtitle),payload=VALUES(payload),updated_at=VALUES(updated_at)",
+      [node.id, node.type, node.label, node.subtitle, "ingested", JSON.stringify(node.payload), new Date()],
+    );
+  };
   let written = 0;
+  let edges = 0;
+  const provisions = (snapshot.provisions ?? []) as any[];
+  const byId = new Map(provisions.map(provision => [String(provision.provisionId ?? provision.id ?? ""), provision]));
+  const rootProvision = (provisionId: string) => {
+    let current = byId.get(provisionId);
+    const seen = new Set<string>();
+    while (current?.parentId && byId.has(String(current.parentId)) && !seen.has(String(current.parentId))) {
+      seen.add(String(current.parentId));
+      current = byId.get(String(current.parentId));
+    }
+    return current;
+  };
   for (const provision of snapshot.provisions ?? []) {
     const provisionId = String((provision as any).provisionId ?? provision.id ?? "");
     if (!provisionId) continue;
     const citation = provisionCitation(provision);
     const text = String(provision.text ?? "");
-    const payload = {
-      sourceRecordType: "regulation",
+    const commonPayload = {
       sourceRecordId: provisionId,
       citation,
       heading: String(provision.heading ?? ""),
@@ -91,15 +137,60 @@ export async function projectRegulatoryProvisions(db: SqlRunner, snapshot: Regul
       validFrom: `${snapshot.sourceAsOf}T00:00:00.000Z`,
       text: text.length > 2000 ? `${text.slice(0, 2000)}…` : text,
     };
-    const node = { id: regulationNodeId(snapshot.id, provisionId), type: "Regulation", payload };
-    validateOntologyNode(ontology, node as any);
+    if (status.projectionMode === "regulation" || !(provision as any).parentId) {
+      await upsertNode({
+        id: regulationNodeId(snapshot.id, provisionId),
+        type: "Regulation",
+        label: citation,
+        subtitle: snapshot.sourceAsOf,
+        payload: { ...commonPayload, sourceRecordType: "regulation" },
+      });
+      written += 1;
+      continue;
+    }
+    const root = rootProvision(provisionId) ?? provision;
+    const rootId = String(root.provisionId ?? root.id ?? provisionId);
+    const rootCitation = provisionCitation(root);
+    await upsertNode({
+      id: regulationNodeId(snapshot.id, rootId),
+      type: "Regulation",
+      label: rootCitation,
+      subtitle: snapshot.sourceAsOf,
+      payload: {
+        ...commonPayload,
+        sourceRecordType: "regulation",
+        sourceRecordId: rootId,
+        citation: rootCitation,
+        heading: String(root.heading ?? ""),
+        kind: String(root.kind ?? ""),
+      },
+    });
+    await upsertNode({
+      id: provisionNodeId(snapshot.id, provisionId),
+      type: "Provision",
+      label: citation,
+      subtitle: snapshot.sourceAsOf,
+      payload: { ...commonPayload, sourceRecordType: "provision", provisionId, parentProvisionId: String((provision as any).parentId ?? "") },
+    });
+    const edge = {
+      id: `${status.parentRelation}:${provisionNodeId(snapshot.id, provisionId)}:${regulationNodeId(snapshot.id, rootId)}`,
+      from: provisionNodeId(snapshot.id, provisionId),
+      to: regulationNodeId(snapshot.id, rootId),
+      relation: status.parentRelation as string,
+    };
+    const endpoints = new Map<string, any>([
+      [edge.from, { id: edge.from, type: "Provision", payload: {} }],
+      [edge.to, { id: edge.to, type: "Regulation", payload: {} }],
+    ]);
+    validateOntologyEdge(ontology, edge as any, endpoints);
     await db.execute(
-      "INSERT INTO part21_graph_nodes (id,node_type,label,subtitle,status,payload,updated_at) VALUES (?,?,?,?,?,?,?) ON DUPLICATE KEY UPDATE node_type=VALUES(node_type),label=VALUES(label),subtitle=VALUES(subtitle),payload=VALUES(payload),updated_at=VALUES(updated_at)",
-      [node.id, "Regulation", citation, snapshot.sourceAsOf, "ingested", JSON.stringify(payload), new Date()],
+      "INSERT INTO part21_graph_edges (id,from_id,to_id,relation,label,payload,updated_at) VALUES (?,?,?,?,?,?,?) ON DUPLICATE KEY UPDATE from_id=VALUES(from_id),to_id=VALUES(to_id),relation=VALUES(relation),payload=VALUES(payload),updated_at=VALUES(updated_at)",
+      [edge.id, edge.from, edge.to, edge.relation, citation, JSON.stringify({ sourceRecordType: "provision", provisionId, snapshotId: snapshot.id, sourceAsOf: snapshot.sourceAsOf }), new Date()],
     );
+    edges += 1;
     written += 1;
   }
-  return { snapshotId: snapshot.id, sourceId: snapshot.sourceId, nodesWritten: written, relation: status.citationRelation };
+  return { snapshotId: snapshot.id, sourceId: snapshot.sourceId, nodesWritten: written, edgesWritten: edges, projectionMode: status.projectionMode, relation: status.citationRelation, parentRelation: status.parentRelation };
 }
 
 /** Link a finding to the provisions its citations resolve to. Idempotent per finding+provision. */
@@ -116,10 +207,13 @@ export async function linkFindingCitations(
       skipped.push(`${resolution.reference} (${resolution.status})`);
       continue;
     }
+    const provisionMode = status.projectionMode === "provision";
+    const targetId = provisionMode ? provisionNodeId(resolution.snapshotId, resolution.provisionId) : regulationNodeId(resolution.snapshotId, resolution.provisionId);
+    const targetType = provisionMode ? "Provision" : "Regulation";
     const edge = {
       id: `${status.citationRelation}:${input.findingId}:${resolution.provisionId}`,
       from: input.findingId,
-      to: regulationNodeId(resolution.snapshotId, resolution.provisionId),
+      to: targetId,
       relation: status.citationRelation as string,
     };
     // An edge is only meaningful when both endpoints exist in the graph. The finding must be a
@@ -129,7 +223,7 @@ export async function linkFindingCitations(
     if (!findingType) { skipped.push(`${resolution.reference} (finding ${input.findingId} is not projected in the graph)`); continue; }
     const endpoints = new Map<string, any>([
       [input.findingId, { id: input.findingId, type: String(findingType), payload: {} }],
-      [edge.to, { id: edge.to, type: "Regulation", payload: {} }],
+      [edge.to, { id: edge.to, type: targetType, payload: {} }],
     ]);
     validateOntologyEdge(input.ontology, edge as any, endpoints);
     const payload = {
@@ -155,15 +249,15 @@ export async function linkFindingCitations(
 /** Which findings cite a provision, by citation string or provision id. */
 export async function findingsCiting(db: SqlRunner, input: { citation: string; auditId?: string }) {
   const [rows] = await db.execute(
-    `SELECT e.from_id AS findingId, e.payload AS edgePayload, n.id AS regulationId, n.label AS citation, n.payload AS regulationPayload
+    `SELECT e.from_id AS findingId, e.payload AS edgePayload, n.id AS regulationId, n.node_type AS nodeType, n.label AS citation, n.payload AS regulationPayload
        FROM part21_graph_edges e JOIN part21_graph_nodes n ON n.id = e.to_id
-      WHERE n.node_type='Regulation' AND (n.label = ? OR n.id LIKE ?)`,
+      WHERE n.node_type IN ('Regulation','Provision') AND (n.label = ? OR n.id LIKE ?)`,
     [input.citation, `%${input.citation}%`],
   );
   const findings = (rows as any[])
     .map(row => {
       const edge = typeof row.edgePayload === "string" ? JSON.parse(row.edgePayload) : row.edgePayload;
-      return { findingId: row.findingId, auditId: edge?.sourceAuditId ?? null, citation: row.citation, regulationId: row.regulationId };
+      return { findingId: row.findingId, auditId: edge?.sourceAuditId ?? null, citation: row.citation, regulationId: row.regulationId, nodeType: row.nodeType };
     })
     .filter(row => !input.auditId || row.auditId === input.auditId);
   return { citation: input.citation, count: findings.length, findings };

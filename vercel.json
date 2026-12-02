@@ -10,6 +10,10 @@
       "destination": "https://part21ops-l6crvfht.manus.space/api/:path*"
     },
     {
+      "source": "/mcp",
+      "destination": "https://part21ops-l6crvfht.manus.space/mcp"
+    },
+    {
       "source": "/mcp/:path*",
       "destination": "https://part21ops-l6crvfht.manus.space/mcp/:path*"
     },

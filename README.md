@@ -22,15 +22,15 @@ date, stored with the original response bytes and a SHA-256, and split into addr
 provisions. The current snapshot is dated `2026-11-09`.
 
 **Every displayed citation is verified.** The process model cites specific paragraphs. At
-runtime each citation is resolved against the ingested provision heading; the verification
-endpoint reports `verified: 14, mismatched: 0`. A citation to a paragraph that does not exist
-fails rather than rendering.
+runtime each citation is resolved against the ingested provision heading. The current
+normalizer reports 36 references, 34 exact paragraphs, 2 declared external rules and 0
+unresolved. A citation to a paragraph that does not exist fails rather than rendering.
 
 **Skill citations are bound, not quoted.** Each nuclear skill declares `regulatoryRefs`.
 `server/citation-resolver.ts` resolves those strings to real provisions and reports coverage.
-Current state: **36 references, 34 resolved, 2 declared external, 0 unresolved**. Activation
-is refused when a reference does not resolve, so a skill cannot guide an auditor with a
-citation nobody checked.
+Current state: **36 references, 34 exact, 2 declared external, 0 unresolved**. Activation is
+refused when a reference does not resolve, so a skill cannot guide an auditor with a citation
+nobody checked.
 
 **The graph is bitemporal and typed.** Nodes and edges carry valid-from and recorded-at
 timestamps, are validated against a controlled ontology before write, and are projected per
@@ -48,6 +48,13 @@ each case is bound to a durable workflow and boundary crossings write notices.
 
 **Field capture goes through a connector.** A Muse-compatible OpenAPI surface accepts field
 observations, attachments and dialogue, with confirmation previews before any write.
+
+**The six Part 21 operating records are persisted, not mocked.** Audit program and checklist,
+deviation evaluation, NRC notification, procurement review, CGD package and independent review
+each have a revisioned database record, a transition graph, an immutable event and a controlled
+output. Eleven stage instances bind the actual governor and gate; a stage cannot start while its
+governor is a draft. A durable clock worker scans deadlines and writes idempotent notices. The
+rules reference serves an exhaustive 21.1–21.62 coverage appendix and all 18 Appendix B criteria.
 
 ## What it deliberately refuses to do
 
@@ -86,11 +93,31 @@ eCFR API ──► snapshot + originals (hashed) ──► provisions
 | Regulatory ingestion and verification | `server/regulatory-source.ts`, `server/part21-citation-verify.ts` |
 | Citation binding | `server/citation-resolver.ts`, `server/regulatory-context.ts` |
 | Part 21 case engine and clocks | `server/part21-case.ts`, `server/part21-calendar.ts` |
+| Operations records and stage execution | `server/part21-operations.ts` |
+| Controlled outputs | `server/part21-outputs.ts` |
+| Durable clock worker | `server/part21-clock-worker.ts` |
 | Durable supervision | `server/temporal/` |
 | Evidence vault | `server/evidence-vault.ts`, `server/vault/` |
 | Agent dialogue | `server/ai.ts` |
 | Connector surface | `server/connect-api.ts`, `server/studio-gateway.ts` |
 | Workspace UI | `client/src/components/assurance/` |
+
+### Why skills, MCP tools and agents are separate
+
+A **skill** is a controlled procedure: the questions to ask, the evidence required, the
+citations, the human gate and the output shape. It is versioned, hashed and activated through
+configuration governance. On its own it is a document; it cannot see an audit or call a system.
+
+An **MCP tool** is a capability boundary: a typed way to read a supplier workbook, query the
+graph, write a record or fetch a document. On its own it is an endpoint waiting for a caller. It
+does not know which skill applies, which audit scopes the request or which human must approve.
+
+An **agent** is the runtime that binds a specific skill revision to a specific principal, audit,
+finding and graph packet; selects and calls the permitted tools; records every tool call and
+source ID; evaluates required answers and evidence; raises alerts; and stops at the human gate.
+The application's agents are persisted in `part21_agent_runs` and `part21_agent_tool_calls`, not
+simulated in the UI. Removing the agent leaves skills unexecuted and MCP tools uncalled; removing
+the skill lets the agent improvise; removing MCP leaves the agent unable to reach the record.
 
 ## Quickstart
 
@@ -101,7 +128,7 @@ both work).
 pnpm install
 cp .env.example .env          # set DATABASE_URL at minimum
 pnpm check                    # TypeScript
-pnpm test                     # 203 tests, no database required
+pnpm test                     # 248 tests
 pnpm build && pnpm start
 ```
 
@@ -127,14 +154,14 @@ pnpm test:api                 # probes every documented API route for JSON (need
 ```
 
 ```bash
-# citation coverage across the skill library
-curl -s localhost:3000/api/regulatory/coverage | jq '.accountedPercent, .totals'
+# citation normalization for the live audit
+curl -s 'localhost:3000/api/part21/citations?auditId=AUD-026' | jq '.totals, .accountedPercent'
 
-# which citations resolve, and which are declared external
-curl -s localhost:3000/api/regulatory/coverage | jq '.skills[] | {skillId, resolved: .coverage.resolved}'
+# is paragraph-level regulatory graph projection currently permitted by the active ontology?
+curl -s localhost:3000/api/part21/regulatory-graph | jq '{activeOntology, draftOntology, canProject, reason}'
 
-# is regulatory graph projection currently permitted by the ontology?
-curl -s localhost:3000/api/regulatory/graph-status | jq '{canProject, reason, stagedRevisions}'
+# program dashboard with source lineage for every tile
+curl -s 'localhost:3000/api/part21/program-dashboard?auditId=AUD-026' | jq '.tiles[] | {label, value, source}'
 
 # citation verification against ingested provision headings
 curl -s localhost:3000/api/regulatory/verification | jq '{verified, mismatched}'
@@ -163,18 +190,28 @@ Stated plainly, because the alternative is discovering them in a review.
 1. **No validation package.** No IQ/OQ/PQ, no traceability matrix, no configuration
    management plan, no software quality assurance plan. See
    [docs/VALIDATION-ROADMAP.md](docs/VALIDATION-ROADMAP.md).
-2. **The ontology revision that admits `Finding → Regulation` citation edges is staged as a
-   draft**, not active. Regulation-node projection refuses to run until a qualified reviewer
-   activates it. The gate is deliberate.
-3. **Temporal runs in development mode** in the hosted demonstration. Workflow history does
+2. **The paragraph-level ontology revision is staged as a draft**, not active. Active ontology
+   `0.1-demo` has no `Finding → Provision` relation. Draft `0.3` adds `Provision` and
+   `Obligation`, `Finding → Provision`, `Provision → Regulation`, `Requirement → Provision` and
+   `Obligation → Provision`. The projection code is Provision-aware and tested, but it refuses to
+   run until a qualified configuration reviewer activates the draft. The gate is deliberate.
+3. **Three stage governors (Stages 2–4) and the business calendar are governed drafts.** The
+   stage cannot start and the calendar is labelled `not-approved-for-reliance` until a named,
+   non-synthetic qualified reviewer with retained qualification evidence approves them. The
+   configuration review service is operational; the missing input is the qualified person and
+   evidence, not a missing endpoint.
+4. **Temporal runs in development mode** in the hosted demonstration. Workflow history does
    not survive a redeploy. Production requires Temporal Cloud or a self-hosted server with
    its own persistent schemas.
-4. **Two citations are declared external**: RG 1.164 (guidance, not ingested) and
-   10 CFR 50.7 (outside the ingested snapshots). Neither is silently ignored.
-5. **ERP, supplier and document-control adapters are placeholders.** No SAP, Salesforce or
-   Veeva integration exists.
-6. **Single-tenant.** No row-level tenancy isolation, no HA evidence, no scale testing.
-7. **No SBOM, no signed releases, no CVE monitoring process.**
+5. **External guidance and external rules are labelled, not merged into Part 21.** RG 1.234,
+   NEI 14-09, RG 1.164, EPRI 3002002982 and IP 36100 are guidance or inspection references.
+   `10 CFR 50.55(e)`, `50.72`, `50.73` and `53.605` are external rules. None is silently counted
+   as a Part 21 provision.
+6. **ERP, supplier, document-control, configuration-management and HR adapters are shown as
+   `configure_later`.** The Excel/local-directory connector is connected. No SAP, Salesforce,
+   Veeva or HR integration exists without client credentials and a data contract.
+7. **Single-tenant.** No row-level tenancy isolation, no HA evidence, no scale testing.
+8. **No SBOM, no signed releases, no CVE monitoring process.**
 
 ## Disclaimer
 

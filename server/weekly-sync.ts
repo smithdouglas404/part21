@@ -11,7 +11,18 @@ const connectorRegistry = [
   { id: "salesforce-supplier", label: "Salesforce supplier relationship", status: "configure_later" },
   { id: "document-control", label: "Document control repository", status: "configure_later" },
   { id: "configuration-management", label: "Configuration management", status: "configure_later" },
+  { id: "hr-roles-qualification", label: "HR / roles and qualification", status: "configure_later" },
 ];
+
+export function connectorStatus() {
+  return {
+    source: "server-connector-registry",
+    connectors: connectorRegistry,
+    connectedCount: connectorRegistry.filter(connector => connector.status === "connected").length,
+    pendingCount: connectorRegistry.filter(connector => connector.status !== "connected").length,
+    note: "A connector marked configure_later is not connected. The application does not infer supplier, ERP, document-control or HR state from an unconnected source.",
+  };
+}
 
 export async function runWeeklySourceSync(actor = "Weekly Part 21 scheduler") {
   const workbookSync = await syncLocalWorkbooks(actor);

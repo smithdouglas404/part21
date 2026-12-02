@@ -428,7 +428,17 @@ function StageCard({
                 Phase card binds <code>{phaseCard.activeSkillId}</code>
                 {phaseCard.skillAligned
                   ? " · this is the stage governor."
-                  : " · this is not the stage governor, so the card cannot be presented as this stage's execution record."}
+                  : " · this is not the stage governor. The stage instance is the authoritative binding, not the phase card."}
+              </p>
+            )}
+            {stage.stageBinding && (
+              <p className={`method-phase-binding ${stage.stageBinding.governorMatchesMethod && stage.stageBinding.governorActive ? "aligned" : "mismatched"}`}>
+                Stage instance binds <code>{text(stage.stageBinding.governorSkillId, "no governor")}</code>
+                {stage.stageBinding.governorMatchesMethod
+                  ? stage.stageBinding.governorActive
+                    ? " · active governor, stage executable."
+                    : " · draft governor. A qualified reviewer must activate it before the stage can start."
+                  : " · the stage instance does not match the controlled method governor."}
               </p>
             )}
             <small>
@@ -584,7 +594,7 @@ export function Method({
     {
       label: "Stage governors",
       value: `${governance.governorConfiguredCount} / ${governance.governorCount}`,
-      detail: `${governance.missingGovernorIds?.length ?? 0} missing · ${governance.phaseMisalignedGovernors?.length ?? 0} phase mismatch`,
+      detail: `${governance.missingGovernorIds?.length ?? 0} not active (${governance.draftGovernorIds?.length ?? 0} draft) · ${governance.phaseMisalignedUnresolved ?? 0} unresolved phase mismatch`,
     },
     {
       label: "Sub-capabilities",

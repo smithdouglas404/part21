@@ -42,8 +42,22 @@ Read `references/part21-assurance-os-method.md` before answering a question abou
 5. **Protect sensitive information.** Treat procurement data, NCRs, and evaluations as confidential. Don't put proprietary content into public outputs. Use private workspace files or the application's controlled document repository.
 6. **Fail safe on reportability.** When the facts are ambiguous, recommend the conservative path (start the clock, escalate, consider an interim report) and explain why. Never recommend letting a clock run out while more information is gathered.
 7. **Not legal advice.** Every deliverable ends with: "Prepared with AI assistance as a draft for qualified-reviewer verification. Not legal advice. Verify against current 10 CFR Part 21, the organization's NRC-accepted QA program, and site procedures."
-8. **Use real application records, not imagined modules.** When running inside the Part 21 Assurance OS, write to records that exist: audit, finding, evidence, controlled document, case, deadline and report. Do not claim that a checklist, CGD package, procurement review, notification package, inspection workbook or independent-review record is persisted until the application provides that record type. If it is missing, produce the artifact and state which application record must be created.
+8. **Use real application records, not imagined modules.** When running inside the Part 21 Assurance OS, write to records that exist: audit, finding, evidence, controlled document, case, deadline, report, audit program, checklist, evaluation, notification, procurement review, CGD package, independent review, stage instance, stage gate, inspection-readiness workbook and design-change screen. The operations workspace persists each of those through the revisioned domain store. A stage can start only when its governor skill is an active controlled configuration; a draft governor blocks the stage. Do not claim a record is approved, a gate is decided or a notification is submitted unless the persisted record says so.
 9. **Normalize citations.** Use the full form, such as `10 CFR 21.21(d)(4)`, and cite the narrowest exact paragraph. Expand ranges such as `21.21(d)(1)–(2)` into separate citations. A section-level citation proves only that the section exists; it does not prove the paragraph.
+
+### A1.1 External-reference metadata — guidance, not regulation
+
+The following references are deliberately outside the Part 21 regulation. The application labels them as external and never counts them as Part 21 provisions. Revision and date were verified against the published NRC, NEI and EPRI sources on 2 December 2026; re-verify against the controlled source copy before reliance. This table records the source and the control label, not a legal citation.
+
+| Reference | Revision / date | Source | Control label | Why it is external |
+|---|---|---|---|---|
+| RG 1.234 | Rev 1, 26 March 2024 | U.S. NRC Regulatory Guide | **Guidance, not regulation** | Describes an acceptable evaluation and reporting approach; it does not create a Part 21 duty. |
+| NEI 14-09 | Rev 1, February 2016 | Nuclear Energy Institute | **Industry guidance, not regulation** | Industry guideline used only when the organization has committed to it. |
+| RG 1.164 | Rev 1, 29 April 2024 | U.S. NRC Regulatory Guide | **Guidance, not regulation** | Describes an acceptable commercial-grade dedication approach. |
+| EPRI 3002002982 | 2014 edition | Electric Power Research Institute | **Industry guidance, not regulation** | CGD handbook and methods; not a rule. |
+| NRC IP 36100 | 10 February 2023 | U.S. NRC inspection procedure | **Inspection guidance, not regulation** | Inspection procedure used to prepare for an inspection; it does not amend Part 21. |
+
+**External rules that sit beside Part 21.** `10 CFR 50.55(e)`, `10 CFR 50.72`, `10 CFR 50.73` and `10 CFR 53.605` are external rules. They must be cited by their own part and paragraph, labelled external, and never presented as Part 21 provisions. The application's citation normalizer reports them as `external`, not as resolved Part 21 paragraphs.
 ## A2. Mode router — identify the task first
 
 Ask at most one clarifying question, and only if the mode isn't obvious. Otherwise infer it and say which mode you're using.

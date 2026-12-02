@@ -479,6 +479,24 @@ function WorkbookOperations({ auditId }: { auditId?: string }) {
     </Panel>
   );
 }
+function ConnectorStatus() {
+  const resource = useResource("/api/connectors");
+  const connectors = rows(resource.data?.connectors);
+  return (
+    <Panel title="Source connectors" subtitle="Only a connector that is actually connected can supply operational data. A configure-later adapter is shown as pending, not simulated.">
+      <ResourceState resource={resource} />
+      <div className="assurance-record-list">
+        {connectors.map(connector => (
+          <div className="assurance-record-row" key={text(connector.id)}>
+            <span><strong>{text(connector.label)}</strong><small>{text(connector.id)} · {text(resource.data?.note)}</small></span>
+            <Badge>{text(connector.status).replaceAll("_", " ")}</Badge>
+          </div>
+        ))}
+        {!connectors.length && !resource.loading && <Empty>No connector registry entry was returned.</Empty>}
+      </div>
+    </Panel>
+  );
+}
 function WeeklySync({ auditId }: { auditId?: string }) {
   const action = useAction();
   return (
@@ -544,6 +562,7 @@ export function Admin({
         path="/api/ai/status"
         subtitle="Existing LLM retained. No Ollama dispatch or alternate provider is introduced."
       />
+      <ConnectorStatus />
       <WeeklySync auditId={auditId} />
       <AdapterOperations auditId={auditId} isAdmin />
       <WorkbookOperations auditId={auditId} />

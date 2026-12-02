@@ -4,6 +4,7 @@ import { getDomainRecordScoped, listDomainRecords, upsertDomainRecord, writeDoma
 import { appendAssuranceEvent } from "./event-store";
 import { assertAuditPermission, requireQualifiedReviewer, AssuranceAccessError, type AssurancePrincipal } from "./access-control";
 import { computeDueAt, DEFAULT_WORKING_WEEKDAYS, type DeclaredCalendar } from "./part21-calendar";
+import { getLatestControlledConfiguration } from "./config-store";
 import { PART21_BRANCHES, PART21_GATES, PART21_SEPARATION_NOTE, part21Gate, type Part21GateId } from "../shared/part21-process";
 
 export const PART21_CASE_RECORD = "part21_case";
@@ -87,6 +88,38 @@ export function defaultCalendar(overrides: Partial<DeclaredCalendar> = {}): Decl
   };
 }
 
+/**
+ * Reads the declared business calendar from the controlled clock policy. A draft policy is
+ * returned as not approved for reliance; the application never upgrades it silently.
+ */
+export async function loadCalendarPolicy(): Promise<{
+  calendar: DeclaredCalendar;
+  policy: { configId: string; version: string; status: string; approvedBy: string | null; approvedAt: string | null; sourceSha256: string } | null;
+}> {
+  const pack = await getLatestControlledConfiguration<{ calendar?: Partial<DeclaredCalendar>; holidays?: string[]; timezone?: string }>("clock_policy", "part21-business-calendar").catch(() => null);
+  if (!pack) return { calendar: defaultCalendar(), policy: null };
+  const declared = pack.payload.calendar ?? pack.payload;
+  const approved = pack.status === "active" && Boolean(pack.approvedBy) && Boolean(pack.approvedAt);
+  return {
+    calendar: defaultCalendar({
+      ...declared,
+      approvalStatus: approved ? "approved-governed" : "not-approved-for-reliance",
+    }),
+    policy: {
+      configId: pack.configId,
+      version: pack.version,
+      status: pack.status,
+      approvedBy: pack.approvedBy ?? null,
+      approvedAt: pack.approvedAt ?? null,
+      sourceSha256: pack.sourceSha256,
+    },
+  };
+}
+
+function hasCalendarOverride(calendar: Partial<DeclaredCalendar>) {
+  return Object.values(calendar).some(value => value !== undefined);
+}
+
 /** Pure projection: no writes, no implied approval. */
 export function computePart21Schedule(facts: Part21CaseFacts, calendar: DeclaredCalendar, asOf: string = new Date().toISOString()): ScheduleRow[] {
   const now = Date.parse(asOf);
@@ -165,7 +198,7 @@ export function computeGateStates(facts: Part21CaseFacts): Part21GateRow[] {
 export async function listPart21Cases(auditId: string, principal: AssurancePrincipal) {
   assertAuditPermission(principal, auditId, false);
   const rows = await listDomainRecords<Part21CaseFacts>(PART21_CASE_RECORD, auditId);
-  const calendar = defaultCalendar();
+  const { calendar } = await loadCalendarPolicy();
   const asOf = new Date().toISOString();
   return rows.map(row => {
     const schedule = computePart21Schedule(row, calendar, asOf);
@@ -215,7 +248,7 @@ export async function getPart21Case(auditId: string, caseId: string, principal: 
   assertAuditPermission(principal, auditId, false);
   const facts = await getDomainRecordScoped<Part21CaseFacts>(PART21_CASE_RECORD, required(caseId, "caseId"), auditId);
   if (!facts) throw new Error("Part 21 case not found in this audit.");
-  const resolved = defaultCalendar(calendar);
+  const resolved = calendar && hasCalendarOverride(calendar) ? defaultCalendar(calendar) : (await loadCalendarPolicy()).calendar;
   const asOf = new Date().toISOString();
   return {
     source: "mysql-database",
@@ -312,16 +345,18 @@ export async function recordPart21Fact(input: { auditId: string; caseId: string;
   }
   const result = await writeDomainRecord({ recordType: PART21_CASE_RECORD, recordId: caseId, auditId, payload: facts as unknown as Record<string, unknown> }, { expectedRevision: input.expectedRevision ?? envelope.revision, actor: principal.actor });
   await appendAssuranceEvent({ type: `part21_gate_${gate.id}_recorded`, actor: principal.actor, auditId, entityId: caseId, payload: { gate: gate.id, citation: gate.citation, decisionId: (facts as any)[gate.id]?.decisionId ?? null, evidenceIds: computeGateStates(facts).find(row => row.id === gate.id)?.evidenceIds ?? [], clockReset: false, graphWrite: "not_performed" } });
-  return { ok: true, caseId, gate: gate.id, revision: result.revision, facts, schedule: computePart21Schedule(facts, defaultCalendar()) };
+  return { ok: true, caseId, gate: gate.id, revision: result.revision, facts, schedule: computePart21Schedule(facts, (await loadCalendarPolicy()).calendar) };
 }
 
 export async function part21ProcessReference(calendar?: Partial<DeclaredCalendar>) {
-  const resolved = defaultCalendar(calendar);
+  const policy = calendar && hasCalendarOverride(calendar) ? { calendar: defaultCalendar(calendar), policy: null } : await loadCalendarPolicy();
+  const resolved = policy.calendar;
   return {
     source: "10-cfr-part-21",
     branches: PART21_BRANCHES,
     gates: PART21_GATES,
     calendar: resolved,
+    calendarPolicy: policy.policy,
     separationNote: PART21_SEPARATION_NOTE,
     rules: [
       "Audit start, a Kanban move, a chat message and an approval click never start or restart a statutory clock.",
@@ -364,8 +399,12 @@ export async function part21ClockBrief(auditId: string, calendar: Partial<Declar
       dueSoonBranches: view.branches.filter(branch => branch.status === "due_soon").map(branch => branch.id),
     });
   }
+  const policy = hasCalendarOverride(calendar) ? { calendar: defaultCalendar(calendar), policy: null } : await loadCalendarPolicy();
   return {
-    auditId, source: "mysql-database", generatedAt: new Date().toISOString(), calendarApproval: "not-approved-for-reliance",
+    auditId, source: "mysql-database", generatedAt: new Date().toISOString(),
+    calendarApproval: policy.calendar.approvalStatus,
+    calendarPolicy: policy.policy,
+    calendar: { timezone: policy.calendar.timezone, workingWeekdays: policy.calendar.workingWeekdays, holidays: policy.calendar.holidays, validFrom: policy.calendar.validFrom ?? null, validThrough: policy.calendar.validThrough ?? null },
     cases,
     instruction: cases.length
       ? "State the next open gate, its citation, due date and days remaining from these computed values only. Ask the specific question that closes that gate. Never compute, extend or restart a statutory clock yourself."
