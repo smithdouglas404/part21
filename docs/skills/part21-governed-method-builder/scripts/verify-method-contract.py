@@ -21,7 +21,13 @@ def fail(message: str) -> None:
 
 
 def get_json(url: str) -> dict:
-    request = Request(url, headers={"Accept": "application/json"})
+    request = Request(
+        url,
+        headers={
+            "Accept": "application/json",
+            "User-Agent": "Part21MethodContractVerifier/1.0",
+        },
+    )
     try:
         with urlopen(request, timeout=30) as response:
             if response.status != 200:
