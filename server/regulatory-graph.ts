@@ -88,6 +88,10 @@ export function regulatoryProjectionReadiness(input: {
 }
 
 function provisionCitation(provision: RegulatoryProvision): string {
+  // The ingested snapshot already carries the authoritative eCFR citation, including paragraph
+  // labels. Prefer it over reconstructing a citation from an opaque database identifier.
+  const ingested = String((provision as any).citation ?? "").trim();
+  if (ingested) return ingested;
   const heading = String(provision.heading ?? "");
   const id = String((provision as any).provisionId ?? provision.id ?? "");
   const criterion = id.match(/:([IVX]+)$/)?.[1];
@@ -154,9 +158,17 @@ export function provisionNodeId(snapshotId: string, provisionId: string) {
   return `${PROVISION_NODE_PREFIX}${snapshotId}:${provisionId}`;
 }
 
-/** Insert Regulation nodes for every provision in a snapshot. Idempotent. */
-export async function projectRegulatoryProvisions(db: SqlRunner, snapshot: RegulatorySnapshot, ontology: ControlledOntology) {
+/**
+ * Insert Regulation and Provision nodes for every provision in a snapshot. Idempotent.
+ *
+ * Regulatory text is shared by every audit that applies the same snapshot, but the graph store's
+ * audit-scope contract requires explicit audit ownership on every node and edge. The caller passes
+ * the audits that apply the snapshot; each projection therefore carries `auditIds` and remains
+ * visible only inside those audits.
+ */
+export async function projectRegulatoryProvisions(db: SqlRunner, snapshot: RegulatorySnapshot, ontology: ControlledOntology, auditIds: string[] = []) {
   const status = assertRegulatoryProjectionAllowed(ontology);
+  const scopedAuditIds = [...new Set(auditIds.map(id => id.trim()).filter(Boolean))];
   const upsertNode = async (node: { id: string; type: string; label: string; subtitle: string; payload: Record<string, unknown> }) => {
     validateOntologyNode(ontology, node as any);
     await db.execute(
@@ -194,6 +206,7 @@ export async function projectRegulatoryProvisions(db: SqlRunner, snapshot: Regul
       textSha256: crypto.createHash("sha256").update(text).digest("hex"),
       validFrom: `${snapshot.sourceAsOf}T00:00:00.000Z`,
       text: text.length > 2000 ? `${text.slice(0, 2000)}…` : text,
+      ...(scopedAuditIds.length ? { auditIds: scopedAuditIds } : {}),
     };
     if (status.projectionMode === "regulation" || !(provision as any).parentId) {
       await upsertNode({
@@ -243,12 +256,162 @@ export async function projectRegulatoryProvisions(db: SqlRunner, snapshot: Regul
     validateOntologyEdge(ontology, edge as any, endpoints);
     await db.execute(
       "INSERT INTO part21_graph_edges (id,from_id,to_id,relation,label,payload,updated_at) VALUES (?,?,?,?,?,?,?) ON DUPLICATE KEY UPDATE from_id=VALUES(from_id),to_id=VALUES(to_id),relation=VALUES(relation),payload=VALUES(payload),updated_at=VALUES(updated_at)",
-      [edge.id, edge.from, edge.to, edge.relation, citation, JSON.stringify({ sourceRecordType: "provision", provisionId, snapshotId: snapshot.id, sourceAsOf: snapshot.sourceAsOf }), new Date()],
+      [edge.id, edge.from, edge.to, edge.relation, citation, JSON.stringify({ sourceRecordType: "provision", sourceRecordId: provisionId, provisionId, snapshotId: snapshot.id, sourceAsOf: snapshot.sourceAsOf, ...(scopedAuditIds.length ? { auditIds: scopedAuditIds } : {}) }), new Date()],
     );
     edges += 1;
     written += 1;
   }
   return { snapshotId: snapshot.id, sourceId: snapshot.sourceId, nodesWritten: written, edgesWritten: edges, projectionMode: status.projectionMode, relation: status.citationRelation, parentRelation: status.parentRelation };
+}
+
+type GraphEdgeInput = { id: string; from: string; to: string; relation: string; label: string; payload: Record<string, unknown> };
+
+async function upsertScopedEdge(db: SqlRunner, ontology: ControlledOntology, edge: GraphEdgeInput, endpoints: Map<string, any>) {
+  validateOntologyEdge(ontology, edge as any, endpoints);
+  await db.execute(
+    "INSERT INTO part21_graph_edges (id,from_id,to_id,relation,label,payload,updated_at) VALUES (?,?,?,?,?,?,?) ON DUPLICATE KEY UPDATE from_id=VALUES(from_id),to_id=VALUES(to_id),relation=VALUES(relation),label=VALUES(label),payload=VALUES(payload),updated_at=VALUES(updated_at)",
+    [edge.id, edge.from, edge.to, edge.relation, edge.label, JSON.stringify(edge.payload), new Date()],
+  );
+}
+
+/**
+ * Link audit requirement nodes to the exact published provision they derive from.
+ *
+ * The requirement nodes already carry labels such as 21.51 and 21.61. The snapshot is authoritative:
+ * a requirement is linked only when the snapshot contains a provision whose citation resolves to the
+ * same section. No citation is manufactured from a free-text label.
+ */
+export async function linkRequirementProvisions(
+  db: SqlRunner,
+  input: { auditId: string; auditIds?: string[]; snapshot: RegulatorySnapshot; ontology: ControlledOntology; recordedBy: string },
+) {
+  const status = assertRegulatoryProjectionAllowed(input.ontology);
+  if (status.projectionMode !== "provision") return { auditId: input.auditId, edgesWritten: 0, skipped: ["Ontology is not in provision projection mode."] };
+  const scopedAuditIds = [...new Set((input.auditIds?.length ? input.auditIds : [input.auditId]).map(id => id.trim()).filter(Boolean))];
+  const [requirementRows] = await db.execute("SELECT id,label,node_type,payload FROM part21_graph_nodes WHERE LOWER(node_type)='requirement' ORDER BY id");
+  const requirements = (requirementRows as any[]) ?? [];
+  // Requirement nodes predate the audit-scoped graph projection and may carry an empty payload.
+  // Give them the identity contract every graph node must satisfy, and scope them to the audits
+  // that apply this snapshot so the projection can hydrate them without a special-case fallback.
+  for (const requirement of requirements) {
+    const payload = typeof requirement.payload === "string" ? JSON.parse(requirement.payload) : (requirement.payload ?? {});
+    await db.execute(
+      "UPDATE part21_graph_nodes SET payload=?,updated_at=? WHERE id=?",
+      [JSON.stringify({ ...payload, sourceRecordId: String(requirement.id), sourceRecordType: "requirement", requirementId: String(requirement.id), auditIds: scopedAuditIds }), new Date(), String(requirement.id)],
+    );
+  }
+  const provisionByCitation = new Map<string, RegulatoryProvision>();
+  for (const provision of input.snapshot.provisions ?? []) provisionByCitation.set(provisionCitation(provision), provision);
+  const skipped: string[] = [];
+  let edgesWritten = 0;
+  for (const requirement of requirements) {
+    const label = String(requirement.label ?? "").trim();
+    const citation = `10 CFR ${label}`;
+    const provision = provisionByCitation.get(citation);
+    if (!provision) { skipped.push(`${requirement.id} (${citation} is not present in snapshot ${input.snapshot.id})`); continue; }
+    const provisionId = String(provision.id);
+    const targetId = provisionNodeId(input.snapshot.id, provisionId);
+    // The activation owns requirement-derived edges. Replace any earlier projection so a corrected
+    // citation (for example a section instead of its last paragraph) does not leave a stale edge.
+    await db.execute("DELETE FROM part21_graph_edges WHERE relation='derivedFrom' AND from_id=?", [String(requirement.id)]);
+    const edge: GraphEdgeInput = {
+      id: `${status.parentRelation ? "derivedFrom" : "derivedFrom"}:${requirement.id}:${provisionId}`,
+      from: String(requirement.id),
+      to: targetId,
+      relation: "derivedFrom",
+      label: "derived from",
+      payload: {
+        auditIds: scopedAuditIds,
+        sourceRecordType: "requirement",
+        sourceRecordId: String(requirement.id),
+        citation,
+        provisionId,
+        snapshotId: input.snapshot.id,
+        sourceAsOf: input.snapshot.sourceAsOf,
+        validFrom: `${input.snapshot.sourceAsOf}T00:00:00.000Z`,
+        recordedBy: input.recordedBy,
+      },
+    };
+    const endpoints = new Map<string, any>([
+      [edge.from, { id: edge.from, type: "Requirement", payload: {} }],
+      [edge.to, { id: edge.to, type: "Provision", payload: {} }],
+    ]);
+    await upsertScopedEdge(db, input.ontology, edge, endpoints);
+    edgesWritten += 1;
+  }
+  return { auditId: input.auditId, edgesWritten, skipped };
+}
+
+/**
+ * Derive finding-to-provision citations from the audited requirement chain.
+ *
+ * A finding that tests a requirement inherits the provision from which that requirement is derived.
+ * This is a graph inference over persisted edges, not a hard-coded finding citation. It is idempotent
+ * and only writes when both the finding node and the provision node exist.
+ */
+export async function linkFindingProvisionsFromRequirements(
+  db: SqlRunner,
+  input: { auditId: string; ontology: ControlledOntology; recordedBy: string },
+) {
+  const status = assertRegulatoryProjectionAllowed(input.ontology);
+  if (status.projectionMode !== "provision") return { auditId: input.auditId, edgesWritten: 0, skipped: ["Ontology is not in provision projection mode."] };
+  const [rows] = await db.execute(
+    `SELECT t.to_id AS findingId, d.to_id AS provisionNodeId, d.payload AS provisionPayload
+       FROM part21_graph_edges t
+       JOIN part21_graph_edges d ON d.from_id = t.from_id AND d.relation = 'derivedFrom'
+      WHERE t.relation = 'tests'`,
+  );
+  const skipped: string[] = [];
+  let edgesWritten = 0;
+  const seen = new Set<string>();
+  for (const row of ((rows as any[]) ?? [])) {
+    const findingId = String(row.findingId ?? "");
+    const provisionNode = String(row.provisionNodeId ?? "");
+    const payload = typeof row.provisionPayload === "string" ? JSON.parse(row.provisionPayload) : row.provisionPayload;
+    if (!findingId || !provisionNode) continue;
+    const key = `${findingId}:${provisionNode}`;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    const [findingRows] = await db.execute("SELECT node_type,payload FROM part21_graph_nodes WHERE id=? LIMIT 1", [findingId]);
+    const findingRow = (findingRows as any[])[0];
+    const findingType = String(findingRow?.node_type ?? "");
+    if (findingType.toLowerCase() !== "finding") { skipped.push(`${findingId} (finding node is not projected)`); continue; }
+    const findingPayload = typeof findingRow?.payload === "string" ? JSON.parse(findingRow.payload) : (findingRow?.payload ?? {});
+    const findingAuditId = String(findingPayload.sourceAuditId ?? findingPayload.auditId ?? input.auditId);
+    if (input.auditId && findingAuditId !== input.auditId) continue;
+    // Remove only edges created by this activation; a human-authored citation is never deleted.
+    await db.execute(
+      "DELETE FROM part21_graph_edges WHERE relation='cites' AND from_id=? AND JSON_UNQUOTE(JSON_EXTRACT(payload,'$.recordedBy'))='regulatory-graph-activation'",
+      [findingId],
+    );
+    const edge: GraphEdgeInput = {
+      id: `cites:${findingId}:${String(payload?.provisionId ?? provisionNode)}`,
+      from: findingId,
+      to: provisionNode,
+      relation: "cites",
+      label: String(payload?.citation ?? "provision"),
+      payload: {
+        sourceAuditId: findingAuditId,
+        auditIds: [findingAuditId],
+        sourceRecordType: "finding",
+        sourceRecordId: findingId,
+        citation: String(payload?.citation ?? ""),
+        provisionId: String(payload?.provisionId ?? ""),
+        snapshotId: String(payload?.snapshotId ?? ""),
+        sourceAsOf: payload?.sourceAsOf ?? null,
+        validFrom: payload?.validFrom ?? new Date().toISOString(),
+        recordedBy: input.recordedBy,
+        inference: "finding-tests-requirement-which-derives-from-provision",
+      },
+    };
+    const endpoints = new Map<string, any>([
+      [edge.from, { id: edge.from, type: "Finding", payload: {} }],
+      [edge.to, { id: edge.to, type: "Provision", payload: {} }],
+    ]);
+    await upsertScopedEdge(db, input.ontology, edge, endpoints);
+    edgesWritten += 1;
+  }
+  return { auditId: input.auditId, edgesWritten, skipped };
 }
 
 /** Link a finding to the provisions its citations resolve to. Idempotent per finding+provision. */

@@ -109,7 +109,9 @@ export function createGraphStore(dependencies: { database: () => StoreSqlDatabas
       if (!timeIncluded(storeTimestamp(row.valid_from), row.valid_to == null ? null : storeTimestamp(row.valid_to), storeTimestamp(row.recorded_at), effectiveAt, asOf)) continue;
       snapshots.set(key, { ...parseStorePayload(row.snapshot), id: row.entity_id });
     }
-    const sharedEndpointTypes = new Set(["supplier", "person"]);
+    // Requirements are published criteria shared by many audits. They become visible only when an
+    // audit-scoped edge reaches them, exactly like a supplier or person identity.
+    const sharedEndpointTypes = new Set(["supplier", "person", "requirement"]);
     const isSharedEndpointRow = (row: any, kind: "node" | "edge") => kind === "node" && sharedEndpointTypes.has(String(row.node_type ?? row.type).toLowerCase()) && endpointIds.includes(row.id);
     function selectRows(rows: any[], kind: "node" | "edge") {
       const selected = new Map<string, any>();
@@ -196,7 +198,7 @@ export function createGraphStore(dependencies: { database: () => StoreSqlDatabas
     for (const row of nodeRows) try {
       const node = hydrateNode(row);
       validateOntologyNode(ontology, node);
-      const sharedEndpoint = ["supplier", "person"].includes(node.type.toLowerCase()) && endpointIds.includes(node.id);
+      const sharedEndpoint = ["supplier", "person", "requirement"].includes(node.type.toLowerCase()) && endpointIds.includes(node.id);
       if (auditId && !graphRecordHasAuditScope(node.payload, auditId, node.type) && !sharedEndpoint) throw new Error("Mismatched audit scope.");
       nodes.set(node.id, node);
     } catch (error) { invalidNodes.push({ id: row.id, reason: error instanceof Error ? error.message : "Invalid node" }); }

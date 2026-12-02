@@ -9,6 +9,7 @@ import {
   FileCheck2,
   FileSearch,
   Gauge,
+  Inbox,
   ListOrdered,
   Network,
   RefreshCw,
@@ -41,6 +42,8 @@ import { AuditCreation, Brand } from "./Launch";
 import { Documents, Evidence, Reports } from "./Records";
 import { GroundedChat, Skills } from "./Skills";
 import { Operations } from "./Operations";
+import { Hitl } from "./Hitl";
+import { ServiceHealthBanner } from "./ServiceHealth";
 import {
   id,
   label,
@@ -177,6 +180,12 @@ const navigation = [
     group: "Audit execution",
   },
   {
+    id: "hitl",
+    label: "HITL inbox",
+    icon: Inbox,
+    group: "Audit execution",
+  },
+  {
     id: "clocks",
     label: "Case clocks",
     icon: CalendarClock,
@@ -262,6 +271,7 @@ const NAV_AREA: Record<string, string> = {
   operations: "audit",
   skills: "skills",
   governance: "governance",
+  hitl: "governance",
   clocks: "clocks",
   graph: "graph",
   controls: "controls",
@@ -792,6 +802,16 @@ export function Workspace({
     page = <Regulatory auditId={auditId} isAdmin={principal.isAdmin} />;
   else if (view === "governance")
     page = <Governance auditId={auditId} qualified={qualified} />;
+  else if (view === "hitl")
+    page = (
+      <Hitl
+        auditId={auditId}
+        canWrite={canWrite}
+        onOpenWorkbook={
+          principal.isAdmin ? () => navigate("admin") : undefined
+        }
+      />
+    );
   else if (view === "roles")
     page = (
       <div className="view-stack">
@@ -829,7 +849,14 @@ export function Workspace({
     );
   else if (view === "rbac")
     page = <RbacAdmin principal={principal} auditId={auditId} />;
-  else page = <Admin principal={principal} auditId={auditId} />;
+  else
+    page = (
+      <Admin
+        principal={principal}
+        auditId={auditId}
+        onOpenHitl={() => navigate("hitl")}
+      />
+    );
   return (
     <div className="app-shell assurance-shell">
       <aside className="sidebar">
@@ -922,6 +949,10 @@ export function Workspace({
           </div>
         </header>
         <main className="main-content">
+          <ServiceHealthBanner
+            auditId={auditId}
+            onOpenBoard={principal.isAdmin ? () => navigate("admin") : undefined}
+          />
           <GovernanceHeader
             auditId={auditId}
             view={view}

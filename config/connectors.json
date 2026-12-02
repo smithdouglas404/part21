@@ -1,0 +1,94 @@
+{
+  "connectors": [
+    {
+      "id": "excel-local-directory",
+      "label": "Excel / local directory",
+      "kind": "local-directory",
+      "status": "connected",
+      "endpoint": null,
+      "healthPath": "/health",
+      "authMode": "none",
+      "credentialEnv": null,
+      "requiredForAudit": true,
+      "config": {
+        "description": "Local XLSX parser and MCP transport used by the audit workbook intake.",
+        "adapter": "server/xlsx-adapter.ts"
+      }
+    },
+    {
+      "id": "sap-erp",
+      "label": "SAP ERP",
+      "kind": "sap",
+      "status": "configure_later",
+      "endpoint": null,
+      "healthPath": "/health",
+      "authMode": "bearer",
+      "credentialEnv": "SAP_ERP_TOKEN",
+      "requiredForAudit": false,
+      "config": {
+        "description": "Client SAP ERP adapter. Set the endpoint and SAP_ERP_TOKEN to activate the health check.",
+        "dataContract": "supplier, purchase order, goods receipt and inspection lot records"
+      }
+    },
+    {
+      "id": "salesforce-supplier",
+      "label": "Salesforce supplier relationship",
+      "kind": "salesforce",
+      "status": "configure_later",
+      "endpoint": null,
+      "healthPath": "/services/data/v60.0/",
+      "authMode": "bearer",
+      "credentialEnv": "SALESFORCE_TOKEN",
+      "requiredForAudit": false,
+      "config": {
+        "description": "Client Salesforce supplier adapter. Set the instance endpoint and SALESFORCE_TOKEN to activate the health check.",
+        "dataContract": "supplier identity, qualification status and corrective-action records"
+      }
+    },
+    {
+      "id": "document-control",
+      "label": "Document control repository",
+      "kind": "document-control",
+      "status": "configure_later",
+      "endpoint": null,
+      "healthPath": "/health",
+      "authMode": "bearer",
+      "credentialEnv": "DOCUMENT_CONTROL_TOKEN",
+      "requiredForAudit": false,
+      "config": {
+        "description": "Client document-control repository. The application already preserves controlled documents in MySQL; this adapter links the client system of record.",
+        "dataContract": "document number, revision, effective date and controlled copy status"
+      }
+    },
+    {
+      "id": "configuration-management",
+      "label": "Configuration management",
+      "kind": "configuration-management",
+      "status": "configure_later",
+      "endpoint": null,
+      "healthPath": "/health",
+      "authMode": "bearer",
+      "credentialEnv": "CONFIGURATION_MANAGEMENT_TOKEN",
+      "requiredForAudit": false,
+      "config": {
+        "description": "Client configuration-management adapter for product, baseline and change records.",
+        "dataContract": "product, baseline, change request and effectivity records"
+      }
+    },
+    {
+      "id": "hr-roles-qualification",
+      "label": "HR / roles and qualification",
+      "kind": "hr",
+      "status": "configure_later",
+      "endpoint": null,
+      "healthPath": "/health",
+      "authMode": "bearer",
+      "credentialEnv": "HR_SYSTEM_TOKEN",
+      "requiredForAudit": false,
+      "config": {
+        "description": "Client HR adapter for role, training and qualification evidence. The application keeps its own RBAC and qualification records.",
+        "dataContract": "person, role, training completion and qualification expiry"
+      }
+    }
+  ]
+}

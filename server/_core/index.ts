@@ -28,21 +28,26 @@ import { getVendoredEccLibrary } from "../ecc-library";
 import { renderEmbeddedEccDashboard } from "../ecc-dashboard";
 import { buildControlledPolicyGraph, compileControlledDocumentToPolicy, evaluateControlledPolicy, getControlledPolicyCoverage, getControlledPolicyPack } from "../policy-runtime";
 import { approveWorkbookImport, compareSnapshots, getExcelAdapterStatus, importWorkbookPayload, listPendingWorkbookApprovals, listSampleWorkbooks, readWorkbookSample } from "../xlsx-adapter";
+import { buildAuditWorkbook, ingestAuditWorkbook } from "../audit-workbook";
+import { addHitlMessage, assignHitlItem, canDecideHitl, createHitlItem, decideHitlItem, getHitlItem, hitlSummary, listHitlItems } from "../hitl-store";
+import { getServiceHealth } from "../service-health";
 import { handleMcpJsonRpc } from "../mcp-protocol";
 import { getEventStoreStatus, listAssuranceEvents } from "../event-store";
 import { connectorStatus, runWeeklySourceSync } from "../weekly-sync";
+import { checkConnector } from "../connector-registry";
 import { callConnectedTool, createConnectToken, listConnectTokens, revokeConnectToken } from "../connect-api";
 import { generateSyntheticPart21Decision, getDocumentControlStatus, listControlledDocuments, notarizeDocumentWithHederaDemo, registerControlledDocument, reviewDocumentCybersecurity } from "../document-control";
 import { getGroundedGraphContext, getGraphStoreStatus, listAuditGraphProjection, validateGraphOntology } from "../graph-store";
-import { getDomainPortfolio, getDomainStoreStatus, listAudits, writeDomainRecordWithEvent } from "../domain-store";
+import { getDomainPortfolio, getDomainStoreStatus, getStoreDatabase, listAudits, writeDomainRecordWithEvent } from "../domain-store";
 import { getConfigurationStoreStatus, getControlledConfiguration, listControlledConfigurations, listControlledConfigurationPayloads } from "../config-store";
 import { getMergedStudioOpenApi, getStudioGatewayStatus, studioProxyMiddleware } from "../studio-gateway";
 import { resolveRequestPrincipal, AssuranceAccessError, runAsPrincipal, currentPrincipal, assertAuditPermission, requireAdministrator, revokeAccessGrant } from "../access-control";
 import { configurationGovernanceConfigured, configurePart21ConfigurationGovernance } from "../config-governance-bootstrap";
-import { createNamedPerson, effectivePermissions, requireAreaPermission, rbacSnapshot, upsertRbacRole } from "../rbac";
+import { createNamedPerson, effectivePermissions, permissionGranted, requireAreaPermission, rbacSnapshot, upsertRbacRole } from "../rbac";
 import { configureEvidenceRuntime as configureVaultRuntime } from "../evidence-vault";
 import { resolveCitations } from "../citation-resolver";
-import { regulatoryGraphStatus, regulatoryProjectionReadiness } from "../regulatory-graph";
+import { findingsCiting, regulatoryGraphStatus, regulatoryProjectionReadiness } from "../regulatory-graph";
+import { activateRegulatoryGraphForAudit } from "../regulatory-activation";
 import { nuclearPart21Skills } from "../../shared/nuclear-skills";
 import { reconcilePart21Supervision, supervisePart21Case, supervisionStatus, temporalIsConfigured } from "../part21-supervision";
 import { deleteUserConnector, getMuseSettings, getUserConnectorStatus, museReadiness, setMuseSettings, setUserConnector } from "../muse-settings";
@@ -119,6 +124,12 @@ function requireWritePrincipal() {
 
 async function requireArea(area: string, action: any) {
   return requireAreaPermission(currentPrincipal(), area, action);
+}
+
+async function requireAuditOrReviewWrite(principal: ReturnType<typeof currentPrincipal>) {
+  const permissions = await effectivePermissions(principal);
+  if (permissionGranted(permissions, "audit", "write") || permissionGranted(permissions, "governance", "decide") || permissionGranted(permissions, "data", "administer")) return;
+  throw new AssuranceAccessError("This operation requires audit write access or qualified review authority.", 403);
 }
 
 function connectorAdministrationAllowed(req: any) {
@@ -382,7 +393,11 @@ async function startServer() {
   app.get("/api/events", async (req, res) => res.json(await listAssuranceEvents({ type: typeof req.query.type === "string" ? req.query.type : undefined, entityId: typeof req.query.entityId === "string" ? req.query.entityId : undefined, auditId: typeof req.query.auditId === "string" ? req.query.auditId : undefined })));
   app.get("/api/graph/projection-events", async (req, res) => res.json(await listAssuranceEvents({ type: "graph_projection_completed", auditId: typeof req.query.auditId === "string" ? req.query.auditId : undefined, entityId: typeof req.query.entityId === "string" ? req.query.entityId : undefined })));
   app.post("/api/sync/weekly", async (req, res) => res.json(await runWeeklySourceSync(String(req.body?.actor ?? "Application weekly scheduler"))));
-  app.get("/api/connectors", async (_req, res) => res.json(connectorStatus()));
+  app.get("/api/connectors", async (_req, res) => res.json(await connectorStatus()));
+  app.post("/api/connectors/:connectorId/check", async (req, res) => {
+    requireAdministrator(currentPrincipal());
+    res.json(await checkConnector(req.params.connectorId));
+  });
   app.get("/api/approvals/pending", async (_req, res) => res.json({ approvalStatus: "pending_human_review", items: await listPendingWorkbookApprovals(), humanGate: "Qualified reviewer must inspect source provenance and revision diff before approval." }));
   app.post("/api/approvals/workbooks/:workbookId", async (req, res) => res.json(await approveWorkbookImport(req.params.workbookId, String(req.body?.actor ?? "Quality approver"), String(req.body?.note ?? "Approved after human review"))));
   app.get("/api/document-control/status", async (req, res) => {
@@ -407,6 +422,102 @@ async function startServer() {
   app.get("/api/admin/excel/last", async (_req, res) => res.json(await readWorkbookSample()));
   app.post("/api/admin/excel/upload", async (req, res) => res.json(await importWorkbookPayload({ filename: req.body?.filename, base64: req.body?.base64, actor: req.body?.actor, source: req.body?.source })));
   app.get("/api/admin/excel/compare", async (_req, res) => res.json({ ...(await getExcelAdapterStatus()), comparison: compareSnapshots(null, (await readWorkbookSample() as any).snapshot ?? null) }));
+  app.get("/api/admin/excel/audit-template", async (req, res) => {
+    try {
+      const auditId = String(req.query.auditId ?? "").trim();
+      const principal = await resolveRequestPrincipal(req);
+      assertAuditPermission(principal, auditId, false);
+      const file = await buildAuditWorkbook({ auditId, stageScope: String(req.query.stage ?? "all") });
+      res.setHeader("Content-Type", "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet");
+      res.setHeader("Content-Disposition", `attachment; filename="${file.filename}"`);
+      res.setHeader("X-Workbook-Sheets", file.sheets.join(","));
+      res.setHeader("X-Workbook-Checklist-Rows", String(file.checklistRows));
+      res.send(file.buffer);
+    } catch (error) { respondWithError(res, error); }
+  });
+  app.post("/api/admin/excel/audit-upload", async (req, res) => withPrincipal(req, res, async getPrincipal => {
+    const principal = await getPrincipal();
+    const auditId = String(req.body?.auditId ?? "").trim();
+    assertAuditPermission(principal, auditId, true);
+    await requireAuditOrReviewWrite(principal);
+    return ingestAuditWorkbook({
+      auditId, filename: req.body?.filename, base64: req.body?.base64, stageScope: req.body?.stage,
+      actor: principal.actor ?? principal.id, source: req.body?.source ?? "Audit workbook intake",
+    });
+  }));
+  app.get("/api/admin/excel/audit-submissions", async (req, res) => withPrincipal(req, res, async getPrincipal => {
+    const principal = await getPrincipal();
+    const auditId = String(req.query.auditId ?? "").trim();
+    assertAuditPermission(principal, auditId, false);
+    const submissions = await listDomainRecords<any>("audit_workbook_submission", auditId);
+    return { auditId, source: "mysql-database", submissions };
+  }));
+  app.get("/api/hitl/items", async (req, res) => withPrincipal(req, res, async getPrincipal => {
+    const principal = await getPrincipal();
+    const auditId = String(req.query.auditId ?? "").trim();
+    assertAuditPermission(principal, auditId, false);
+    const [items, summary] = await Promise.all([
+      listHitlItems(auditId, { status: typeof req.query.status === "string" ? req.query.status : undefined, assignedRole: typeof req.query.assignedRole === "string" ? req.query.assignedRole : undefined }),
+      hitlSummary(auditId),
+    ]);
+    return { auditId, items, summary, humanGate: "A HITL item is a routed question, not an approval. The named reviewer must record a written disposition." };
+  }));
+  app.get("/api/hitl/summary", async (req, res) => withPrincipal(req, res, async getPrincipal => {
+    const principal = await getPrincipal();
+    const auditId = String(req.query.auditId ?? "").trim();
+    assertAuditPermission(principal, auditId, false);
+    return hitlSummary(auditId);
+  }));
+  app.post("/api/hitl/items", async (req, res) => withPrincipal(req, res, async getPrincipal => {
+    const principal = await getPrincipal();
+    const auditId = String(req.body?.auditId ?? "").trim();
+    assertAuditPermission(principal, auditId, true);
+    await requireAuditOrReviewWrite(principal);
+    return createHitlItem({
+      auditId, sourceType: String(req.body?.sourceType ?? "manual"), sourceId: String(req.body?.sourceId ?? `manual:${principal.id}`),
+      title: String(req.body?.title ?? ""), question: String(req.body?.question ?? ""), context: req.body?.context ?? {},
+      priority: req.body?.priority, assignedTo: req.body?.assignedTo ?? null, assignedRole: req.body?.assignedRole ?? null,
+      createdBy: principal.actor ?? principal.id, responses: req.body?.responses ?? {},
+    });
+  }));
+  app.get("/api/hitl/items/:itemId", async (req, res) => withPrincipal(req, res, async getPrincipal => {
+    const principal = await getPrincipal();
+    const auditId = String(req.query.auditId ?? "").trim();
+    assertAuditPermission(principal, auditId, false);
+    const item = await getHitlItem(req.params.itemId, auditId);
+    if (!item) throw new AssuranceAccessError("HITL item not found in this audit.", 404);
+    return item;
+  }));
+  app.post("/api/hitl/items/:itemId/messages", async (req, res) => withPrincipal(req, res, async getPrincipal => {
+    const principal = await getPrincipal();
+    const auditId = String(req.body?.auditId ?? "").trim();
+    assertAuditPermission(principal, auditId, true);
+    await requireAuditOrReviewWrite(principal);
+    return addHitlMessage({ itemId: req.params.itemId, auditId, actor: principal.actor ?? principal.id, actorRole: principal.roleIds?.[0] ?? null, body: String(req.body?.body ?? ""), attachments: req.body?.attachments ?? [] });
+  }));
+  app.post("/api/hitl/items/:itemId/assign", async (req, res) => withPrincipal(req, res, async getPrincipal => {
+    const principal = await getPrincipal();
+    const auditId = String(req.body?.auditId ?? "").trim();
+    assertAuditPermission(principal, auditId, true);
+    await requireAuditOrReviewWrite(principal);
+    return assignHitlItem({ itemId: req.params.itemId, auditId, assignedTo: req.body?.assignedTo ?? null, assignedRole: req.body?.assignedRole ?? null, actor: principal.actor ?? principal.id });
+  }));
+  app.post("/api/hitl/items/:itemId/decision", async (req, res) => withPrincipal(req, res, async getPrincipal => {
+    const principal = await getPrincipal();
+    const auditId = String(req.body?.auditId ?? "").trim();
+    assertAuditPermission(principal, auditId, true);
+    await requireAreaPermission(principal, "governance", "decide");
+    if (!canDecideHitl(principal)) throw new AssuranceAccessError("This decision requires make-changes authority.", 403);
+    const decision = String(req.body?.decision ?? "");
+    if (!["approved", "changes_requested", "closed"].includes(decision)) throw new Error("decision must be approved, changes_requested or closed.");
+    return decideHitlItem({ itemId: req.params.itemId, auditId, decision: decision as any, rationale: String(req.body?.rationale ?? ""), responses: req.body?.responses, actor: principal.actor ?? principal.id, actorRole: principal.roleIds?.[0] ?? null });
+  }));
+  app.get("/api/health/services", async (req, res) => withPrincipal(req, res, async getPrincipal => {
+    const principal = await getPrincipal();
+    const auditId = String(req.query.auditId ?? "").trim();
+    assertAuditPermission(principal, auditId, false);
+    return getServiceHealth(auditId, principal);
+  }));
   app.get("/api/agentkit/manifest", async (_req, res) => {
     res.json(await getAgentKitManifest());
   });
@@ -517,13 +628,32 @@ async function startServer() {
   }));
   app.post("/api/kanban/items/:itemId/attachments", jsonRoute(async (req: any, res: any) => { await requireArea("kanban", "write"); return res.json(await attachKanbanAsset({ ...(req.body ?? {}), itemId: req.params.itemId }, currentPrincipal() as any)); }));
   app.post("/api/kanban/items/:itemId/communications", jsonRoute(async (req: any, res: any) => { await requireArea("kanban", "write"); return res.json(await appendKanbanCommunication({ ...(req.body ?? {}), itemId: req.params.itemId, auditId: String(req.body?.auditId ?? ""), conversationId: String(req.body?.conversationId ?? `KANBAN-${req.params.itemId}`), role: req.body?.role === "agent" || req.body?.role === "system" ? req.body.role : "user", actor: String(req.body?.actor ?? currentPrincipal().actor), text: String(req.body?.text ?? ""), skillIds: Array.isArray(req.body?.skillIds) ? req.body.skillIds.map(String) : [] }, currentPrincipal() as any)); }));
-  app.post("/api/reports/:auditId/approval-route", async (req, res) => { try { res.json(await routeFinalReportApproval(req.params.auditId, String(req.body?.personaId ?? ""), String(req.body?.routedBy ?? "Audit workflow"), String(req.body?.note ?? "Final report requires qualified human disposition."), { id: String(req.body?.personId ?? ""), name: String(req.body?.personName ?? ""), email: String(req.body?.personEmail ?? "") })); } catch (error) { res.status(409).json({ ok: false, error: error instanceof Error ? error.message : "Report routing failed" }); } });
+  app.post("/api/reports/:auditId/approval-route", async (req, res) => {
+    try {
+      const principal = currentPrincipal();
+      res.json(await routeFinalReportApproval(
+        req.params.auditId,
+        String(req.body?.personaId ?? ""),
+        String(principal.actor ?? principal.id),
+        String(req.body?.note ?? "Final report requires qualified human disposition."),
+        { id: String(req.body?.personId ?? ""), name: String(req.body?.personName ?? ""), email: String(req.body?.personEmail ?? "") },
+      ));
+    } catch (error) { res.status(409).json({ ok: false, error: error instanceof Error ? error.message : "Report routing failed" }); }
+  });
   app.get("/api/reports/approvals", async (req, res) => {
     const auditId = String(req.query.auditId ?? "").trim();
     if (!auditId) return res.status(400).json({ ok: false, error: "auditId is required to list report approvals." });
     res.json(await listReportApprovalTasks(auditId));
   });
-  app.post("/api/reports/approvals/:approvalId/approve", async (req, res) => { try { res.json(await approveRoutedFinalReport(req.params.approvalId, String(req.body?.actor ?? ""), String(req.body?.note ?? ""))); } catch (error) { if (error instanceof AssuranceAccessError) return respondWithError(res, error); res.status(409).json({ ok: false, error: error instanceof Error ? error.message : "Report approval failed", authoritativeGraphWrite: false }); } });
+  app.post("/api/reports/approvals/:approvalId/approve", async (req, res) => {
+    try {
+      const principal = currentPrincipal();
+      res.json(await approveRoutedFinalReport(req.params.approvalId, String(principal.actor ?? principal.id), String(req.body?.note ?? ""), principal.personId, String(req.body?.auditId ?? "")));
+    } catch (error) {
+      if (error instanceof AssuranceAccessError) return respondWithError(res, error);
+      res.status(409).json({ ok: false, error: error instanceof Error ? error.message : "Report approval failed", authoritativeGraphWrite: false });
+    }
+  });
   app.get("/api/regulatory/pack", async (_req, res) => res.json(await getControlledRegulatoryPack()));
   app.get("/api/regulatory/trace", async (req, res) => {
     const auditId = String(req.query.auditId ?? "").trim();
@@ -546,10 +676,21 @@ async function startServer() {
         asOf: typeof req.query.asOf === "string" ? req.query.asOf : undefined,
         effectiveAt: typeof req.query.effectiveAt === "string" ? req.query.effectiveAt : undefined,
       };
+      // The regulatory projection is part of the audit graph, not a separate reference page.
+      // Activation is idempotent and scoped to persisted audits; an activation failure is returned
+      // with the projection so callers can distinguish an empty graph from a broken one.
+      let regulatoryActivation: unknown = null;
+      if (auditId) {
+        try { regulatoryActivation = await activateRegulatoryGraphForAudit(auditId); }
+        catch (error) { regulatoryActivation = { error: error instanceof Error ? error.message : "Regulatory graph activation failed." }; }
+      }
       if (findingId) {
-        return res.json(await getGroundedGraphContext(findingId, auditId, options));
+        const context: any = await getGroundedGraphContext(findingId, auditId, options);
+        context.regulatoryActivation = regulatoryActivation;
+        return res.json(context);
       }
       const projection: any = await listAuditGraphProjection(auditId, options);
+      projection.regulatoryActivation = regulatoryActivation;
       const portfolio = await getDomainPortfolio(auditId);
       projection.pendingPromotion = {
         findings: Array.isArray(portfolio.findings) ? portfolio.findings.length : 0,
@@ -891,6 +1032,34 @@ async function startServer() {
       res.status(503).json({ ok: false, error: error instanceof Error ? error.message : "Regulatory graph readiness unavailable." });
     }
   });
+  app.get("/api/part21/regulatory-graph/provisions", async (req, res) => withPrincipal(req, res, async () => {
+    const auditId = String(req.query.auditId ?? "").trim();
+    if (!auditId) throw new Error("auditId is required for the audit-scoped regulatory graph.");
+    const activation = await activateRegulatoryGraphForAudit(auditId);
+    const projection = await listAuditGraphProjection(auditId);
+    const regulatoryNodes = projection.nodes.filter((node: any) => ["regulation", "provision"].includes(String(node.type).toLowerCase()));
+    const regulatoryEdges = projection.edges.filter((edge: any) => ["cites", "partOf", "derivedFrom"].includes(String(edge.relation)));
+    const findingsFor2161 = await findingsCiting({ execute: (sql: string, values?: any[]) => getStoreDatabase().query(sql, values) }, { citation: "10 CFR 21.61", auditId });
+    return {
+      source: "mysql-database",
+      auditId,
+      activation,
+      counts: { regulationNodes: regulatoryNodes.filter((node: any) => String(node.type).toLowerCase() === "regulation").length, provisionNodes: regulatoryNodes.filter((node: any) => String(node.type).toLowerCase() === "provision").length, regulatoryEdges: regulatoryEdges.length },
+      nodes: regulatoryNodes.slice(0, 40),
+      edges: regulatoryEdges.slice(0, 60),
+      findingsCiting21_61: findingsFor2161,
+      traversalProof: projection.traversalProof,
+      ontologyVersion: projection.ontologyVersion,
+    };
+  }));
+  app.post("/api/part21/regulatory-graph/activate", async (req, res) => withPrincipal(req, res, async getPrincipal => {
+    const principal = await getPrincipal();
+    await requireAuditOrReviewWrite(principal);
+    const auditId = String(req.body?.auditId ?? "").trim();
+    if (!auditId) throw new Error("auditId is required for regulatory graph activation.");
+    assertAuditPermission(principal, auditId, true);
+    return activateRegulatoryGraphForAudit(auditId, { force: true });
+  }));
   app.get("/api/part21/clock-worker", async (_req, res) => res.json(await clockWorkerStatus()));
   app.post("/api/part21/clock-worker/run", async (req, res) => withPrincipal(req, res, async () => runClockWorkerOnce("manual")));
   app.get("/api/part21/cases", async (req, res) => withPrincipal(req, res, async () => { const auditId = String(req.query.auditId ?? ""); const principal = await principalOrReadOnly(req, auditId); return listPart21Cases(auditId, principal); }));

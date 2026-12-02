@@ -1,6 +1,8 @@
 import { useEffect, useState } from "react";
 import { FileUp, RefreshCw } from "lucide-react";
 import { Configuration } from "./Controlled";
+import { AuditWorkbookPanel } from "./AuditWorkbook";
+import { ServiceHealthBoard } from "./ServiceHealth";
 import {
   Badge,
   Empty,
@@ -482,18 +484,41 @@ function WorkbookOperations({ auditId }: { auditId?: string }) {
 function ConnectorStatus() {
   const resource = useResource("/api/connectors");
   const connectors = rows(resource.data?.connectors);
+  const action = useAction();
   return (
     <Panel title="Source connectors" subtitle="Only a connector that is actually connected can supply operational data. A configure-later adapter is shown as pending, not simulated.">
       <ResourceState resource={resource} />
       <div className="assurance-record-list">
         {connectors.map(connector => (
           <div className="assurance-record-row" key={text(connector.id)}>
-            <span><strong>{text(connector.label)}</strong><small>{text(connector.id)} · {text(resource.data?.note)}</small></span>
-            <Badge>{text(connector.status).replaceAll("_", " ")}</Badge>
+            <span><strong>{text(connector.label)}</strong><small>{text(connector.id)} · {connector.requiredForAudit ? "required for audit" : "optional client adapter"} · {text(resource.data?.note)}</small></span>
+            <div className="assurance-inline">
+              <Badge>{text(connector.status).replaceAll("_", " ")}</Badge>
+              <button
+                className="ghost-button"
+                disabled={action.busy}
+                onClick={() =>
+                  action.run(async () => {
+                    const result = await request(
+                      `/api/connectors/${encodeURIComponent(String(connector.id))}/check`,
+                      {}
+                    );
+                    resource.refresh();
+                    return result;
+                  })
+                }
+              >
+                Check health
+              </button>
+            </div>
           </div>
         ))}
         {!connectors.length && !resource.loading && <Empty>No connector registry entry was returned.</Empty>}
       </div>
+      <ErrorNotice error={action.error} />
+      {action.result && (
+        <p className="audit-workbook-note">{text(action.result.detail)}</p>
+      )}
     </Panel>
   );
 }
@@ -531,9 +556,11 @@ function WeeklySync({ auditId }: { auditId?: string }) {
 export function Admin({
   principal,
   auditId,
+  onOpenHitl,
 }: {
   principal: Principal;
   auditId?: string;
+  onOpenHitl?: () => void;
 }) {
   if (!principal.isAdmin)
     return (
@@ -547,6 +574,7 @@ export function Admin({
   return (
     <div className="view-stack">
       <Identity principal={principal} />
+      <ServiceHealthBoard auditId={auditId} />
       <AccessSetup principal={principal} />
       <Configuration isAdmin />
       <EndpointPanel
@@ -565,7 +593,7 @@ export function Admin({
       <ConnectorStatus />
       <WeeklySync auditId={auditId} />
       <AdapterOperations auditId={auditId} isAdmin />
-      <WorkbookOperations auditId={auditId} />
+      <AuditWorkbookPanel auditId={auditId} onOpenHitl={onOpenHitl} />
     </div>
   );
 }
