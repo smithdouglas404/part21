@@ -9,7 +9,7 @@ export interface GovernancePrincipal {
   access: "look_only" | "make_changes"; isAdmin: boolean; personId?: string;
   qualified: boolean; qualificationEvidenceId?: string;
 }
-export type GovernedConfigurationKind = "policy" | "regulatory_source" | "regulatory_baseline" | "audit_profile" | "clock_policy" | "authorization_policy" | "skill" | "ontology" | "agent_route" | "connector" | "persona";
+export type GovernedConfigurationKind = "policy" | "regulatory_source" | "regulatory_baseline" | "audit_profile" | "clock_policy" | "authorization_policy" | "skill" | "ontology" | "agent_route" | "connector" | "persona" | "method";
 export interface ConfigurationVersion {
   kind: GovernedConfigurationKind; configId: string; version: string; payload: unknown;
   sourceSha256: string; status: "draft" | "active" | "retired";

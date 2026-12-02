@@ -1,0 +1,558 @@
+{
+  "id": "part21-audit-method",
+  "title": "Part 21 governed audit method",
+  "version": "1.0.0",
+  "scope": "10 CFR Part 21 + 10 CFR 50 Appendix B",
+  "parentSkillId": "part21-audit-method",
+  "purpose": "Run a nuclear-specific audit through eleven governed stages while keeping every conclusion, citation, evidence link, gate decision and graph change traceable to a qualified human decision.",
+  "regulatoryBasis": {
+    "instrument": "10 CFR Part 21 — Reporting of Defects and Noncompliance",
+    "isLicense": false,
+    "headline": "Part 21 is a reporting and evaluation rule, not a license.",
+    "summary": "10 CFR Part 21 does not grant a license or an approval. It imposes evaluation and notification duties on entities within NRC jurisdiction: licensees and applicants, their directors and responsible officers, suppliers of basic components, and design-certification or standard-design applicants and holders. The license or approval itself comes from another part, such as 10 CFR 30, 40, 50, 52, 60, 61, 63, 70, 71 or 72.",
+    "scope": "10 CFR 21.2 defines the entities and activities within scope. Section 21.7 contains exemptions, including suppliers of commercial grade items to the extent that they supply commercial grade items. Applicability is an entity-and-activity decision, not a blanket label applied to every quality record.",
+    "appendixB": "10 CFR 50 Appendix B contains the eighteen quality-assurance criteria. It is not part of Part 21. Appendix B applies to nuclear power plants and fuel reprocessing plants; other nuclear facilities may be subject to different quality-assurance requirements. Confirm the facility-specific quality-assurance basis before applying Appendix B.",
+    "licenseParts": [
+      "10 CFR 30",
+      "10 CFR 40",
+      "10 CFR 50",
+      "10 CFR 52",
+      "10 CFR 60",
+      "10 CFR 61",
+      "10 CFR 63",
+      "10 CFR 70",
+      "10 CFR 71",
+      "10 CFR 72"
+    ],
+    "exemptionCitation": "10 CFR 21.7",
+    "scopeCitation": "10 CFR 21.2"
+  },
+  "phaseRollup": [
+    {
+      "id": "scope",
+      "label": "Scope",
+      "stages": [1, 2, 3],
+      "description": "Establish applicability, resolve the regulatory basis, and design an independent audit before evidence work begins."
+    },
+    {
+      "id": "evidence",
+      "label": "Evidence",
+      "stages": [4, 5],
+      "description": "Map obligations to controls, then acquire and test evidence for sufficiency."
+    },
+    {
+      "id": "traceability",
+      "label": "Traceability",
+      "stages": [6, 7, 8],
+      "description": "Prove the product, supplier, change, person, record and decision chain, including external change and retention."
+    },
+    {
+      "id": "findings",
+      "label": "Findings",
+      "stages": [9, 10],
+      "description": "Turn evidence into a defensible finding, then separate the finding decision from the reportability and clock decision."
+    },
+    {
+      "id": "closure",
+      "label": "Closure",
+      "stages": [11],
+      "description": "Contain, correct, verify effectiveness, route the report, record the approval and promote the approved graph revision."
+    }
+  ],
+  "stages": [
+    {
+      "stage": 1,
+      "id": "applicability-and-scope",
+      "title": "Applicability and scope",
+      "phase": "scope",
+      "governorSkillId": "part21-applicability",
+      "subCapabilities": ["frame-scope"],
+      "purpose": "Decide whether the activity, item or supplier is within 10 CFR Part 21 and which quality-assurance obligations apply before any audit work is planned.",
+      "entryCriteria": [
+        "Audit request and sponsoring organization are recorded.",
+        "Candidate facility, activity, item or supplier is identified.",
+        "The license, permit, design certification or approval basis is available for review."
+      ],
+      "keyQuestions": [
+        "Which entity is acting, and under which license, permit, approval or basic-component supply relationship?",
+        "Is the item a basic component, a commercial grade item, or outside Part 21 scope?",
+        "Which Part 21 and Appendix B obligations attach to this activity, and which do not?"
+      ],
+      "requiredEvidence": [
+        "license-or-approval-basis",
+        "entity-and-activity-map",
+        "basic-component-classification",
+        "exemption-analysis",
+        "scope-boundary-decision"
+      ],
+      "regulatoryRefs": ["10 CFR 21.2", "10 CFR 21.3", "10 CFR 21.7"],
+      "humanGate": {
+        "gateId": "G01-scope",
+        "label": "Qualified reviewer confirms scope and any exclusion",
+        "decision": "approve-scope",
+        "eligibleRoles": ["quality", "auditor", "legal"],
+        "segregationOfDuties": true
+      },
+      "completionSignal": "Scope is approved with the entity, activity, item classification, license basis and any exclusion recorded against evidence.",
+      "outputs": ["scope decision", "scope graph nodes", "audit charter seed"],
+      "nextAction": "Confirm the license or approval basis and classify each candidate item against 10 CFR 21.2, 21.3 and 21.7."
+    },
+    {
+      "stage": 2,
+      "id": "regulatory-basis-and-obligations",
+      "title": "Regulatory basis and obligations",
+      "phase": "scope",
+      "governorSkillId": "p21-stage-02-regulatory-basis",
+      "subCapabilities": ["part21-postings-communications"],
+      "purpose": "Convert the applicable Part 21 and Appendix B text into a resolved obligation register that every later stage can cite without free-text citation drift.",
+      "entryCriteria": [
+        "The scope decision is approved.",
+        "An ingested and identified regulatory snapshot is available.",
+        "A qualified regulatory or quality interpreter is assigned."
+      ],
+      "keyQuestions": [
+        "Does every citation resolve to a provision in the identified snapshot?",
+        "Which obligations are Part 21 duties and which are Appendix B quality-assurance criteria?",
+        "Where does an interpretation change the obligation, and who approved that interpretation?"
+      ],
+      "requiredEvidence": [
+        "resolved-provision-set",
+        "obligation-register",
+        "part21-versus-appendix-b-matrix",
+        "interpretation-record",
+        "citation-validation-report"
+      ],
+      "regulatoryRefs": ["10 CFR 21.1", "10 CFR 21.5", "10 CFR 21.6", "10 CFR 50 Appendix B Criterion I"],
+      "humanGate": {
+        "gateId": "G02-regulatory-basis",
+        "label": "Regulatory or quality reviewer approves the obligation baseline",
+        "decision": "approve-obligation-baseline",
+        "eligibleRoles": ["quality", "regulatory", "legal"],
+        "segregationOfDuties": true
+      },
+      "completionSignal": "Every obligation has a resolved provision, an owner, an interpretation status and a traceable approval.",
+      "outputs": ["obligation register", "requirement nodes", "citation coverage report"],
+      "nextAction": "Resolve each citation to the ingested snapshot and record any interpretation that changes an obligation."
+    },
+    {
+      "stage": 3,
+      "id": "audit-design-and-independence",
+      "title": "Audit design and independence",
+      "phase": "scope",
+      "governorSkillId": "p21-stage-03-audit-design",
+      "subCapabilities": [],
+      "purpose": "Design an audit that is independent, competently staffed, risk-ranked and sampled before the first evidence request is issued.",
+      "entryCriteria": [
+        "Scope and obligation baseline are approved.",
+        "The audit lead and quality manager are identified.",
+        "Known risks, prior findings and audit history are available."
+      ],
+      "keyQuestions": [
+        "Who is independent of the activity being audited, and what evidence proves it?",
+        "Which auditors are qualified for the technical and quality-assurance scope?",
+        "What sampling and escalation plan is proportionate to the risk?"
+      ],
+      "requiredEvidence": [
+        "audit-charter",
+        "independence-attestation",
+        "auditor-qualification",
+        "risk-assessment",
+        "sampling-plan",
+        "escalation-plan"
+      ],
+      "regulatoryRefs": ["10 CFR 21.21(a)", "10 CFR 50 Appendix B Criterion XVIII"],
+      "humanGate": {
+        "gateId": "G03-audit-design",
+        "label": "Audit lead and quality manager approve the plan and independence",
+        "decision": "approve-audit-plan",
+        "eligibleRoles": ["auditor", "quality", "manager"],
+        "segregationOfDuties": true
+      },
+      "completionSignal": "The audit plan, independence attestation, qualifications, risk ranking and sampling plan are approved and versioned.",
+      "outputs": ["audit plan", "team roles", "risk-ranked scope", "sampling plan"],
+      "nextAction": "Record the independence and qualification evidence before the first interview or evidence request."
+    },
+    {
+      "stage": 4,
+      "id": "control-and-process-mapping",
+      "title": "Control and process mapping",
+      "phase": "evidence",
+      "governorSkillId": "p21-stage-04-control-mapping",
+      "subCapabilities": [],
+      "purpose": "Map each obligation to a named control, process, system, record source and owner so evidence can be tested against a specific requirement.",
+      "entryCriteria": [
+        "Obligation register is approved.",
+        "Process owners and system owners are identified.",
+        "The controlled policy baseline is available."
+      ],
+      "keyQuestions": [
+        "Which control is supposed to prevent or detect each failure mode?",
+        "Where is the control performed, by whom, and in which system or record?",
+        "Which obligations have no control coverage or only a paper assertion?"
+      ],
+      "requiredEvidence": [
+        "process-inventory",
+        "control-objectives",
+        "obligation-to-control-matrix",
+        "policy-bindings",
+        "system-and-record-map",
+        "interface-map",
+        "coverage-result"
+      ],
+      "regulatoryRefs": ["10 CFR 21.31", "10 CFR 50 Appendix B Criterion II", "10 CFR 50 Appendix B Criterion III"],
+      "humanGate": {
+        "gateId": "G04-control-map",
+        "label": "Process owner and audit lead accept the control map",
+        "decision": "approve-control-map",
+        "eligibleRoles": ["quality", "auditor", "engineering"],
+        "segregationOfDuties": true
+      },
+      "completionSignal": "Every in-scope obligation is mapped to a control, owner, system, record source and coverage result, including explicit gaps.",
+      "outputs": ["control nodes", "obligation-to-control edges", "coverage scores"],
+      "nextAction": "Map each obligation to a named control, owner, system and record source; record uncovered obligations as gaps."
+    },
+    {
+      "stage": 5,
+      "id": "evidence-acquisition-and-sufficiency",
+      "title": "Evidence acquisition and sufficiency",
+      "phase": "evidence",
+      "governorSkillId": "evidence-intake",
+      "subCapabilities": [],
+      "purpose": "Acquire authentic, current and sufficient evidence for each mapped control and record where the evidence does not support the obligation.",
+      "entryCriteria": [
+        "Control map is accepted.",
+        "Evidence sources and custodians are identified.",
+        "The sampling plan is approved."
+      ],
+      "keyQuestions": [
+        "Is the evidence authentic, complete, current and from the claimed source?",
+        "Does the evidence test the control as performed, not merely as described?",
+        "What contradiction, gap or alternative explanation remains?"
+      ],
+      "requiredEvidence": [
+        "evidence-request-log",
+        "chain-of-custody",
+        "authenticity-test",
+        "freshness-and-version-test",
+        "sample-execution",
+        "interview-record",
+        "sufficiency-decision"
+      ],
+      "regulatoryRefs": ["10 CFR 21.21(a)(1)", "10 CFR 21.41", "10 CFR 50 Appendix B Criterion XVII"],
+      "humanGate": {
+        "gateId": "G05-evidence-sufficiency",
+        "label": "Evidence owner and audit lead confirm sufficiency or record the gap",
+        "decision": "approve-evidence-sufficiency",
+        "eligibleRoles": ["quality", "auditor"],
+        "segregationOfDuties": true
+      },
+      "completionSignal": "Each control has linked evidence, a sufficiency decision and a recorded treatment for every gap or contradiction.",
+      "outputs": ["evidence register", "control-to-evidence edges", "sufficiency decision"],
+      "nextAction": "Bind each evidence item to the control and obligation it supports, then record contradictions instead of averaging them away."
+    },
+    {
+      "stage": 6,
+      "id": "traceability-and-genealogy",
+      "title": "Traceability and genealogy",
+      "phase": "traceability",
+      "governorSkillId": "trace-chain",
+      "subCapabilities": ["appendix-b-interface-control", "commercial-grade-dedication"],
+      "purpose": "Prove the product, component, requirement, supplier lot, change, person and decision chain, including the boundaries where the chain is incomplete.",
+      "entryCriteria": [
+        "Evidence is sufficient for the controls being traced.",
+        "The trace boundary and the affected product or finding are identified.",
+        "Graph scope and ontology revision are available."
+      ],
+      "keyQuestions": [
+        "Can the product be traced from receipt through installation or delivery without an orphan?",
+        "Which requirement, lot, heat, serial, change, person and decision touch this item?",
+        "Where does the trace stop, and who accepts that boundary?"
+      ],
+      "requiredEvidence": [
+        "product-and-component-genealogy",
+        "requirement-trace",
+        "supplier-lot-and-heat-trace",
+        "change-impact-trace",
+        "person-and-decision-trace",
+        "interface-control",
+        "commercial-grade-dedication",
+        "orphan-list",
+        "trace-boundary-decision"
+      ],
+      "regulatoryRefs": ["10 CFR 21.3", "10 CFR 50 Appendix B Criterion VII", "10 CFR 50 Appendix B Criterion VIII"],
+      "humanGate": {
+        "gateId": "G06-trace-boundary",
+        "label": "Quality reviewer accepts the trace boundary and unresolved edges",
+        "decision": "approve-trace-boundary",
+        "eligibleRoles": ["quality", "engineering", "auditor"],
+        "segregationOfDuties": true
+      },
+      "completionSignal": "The graph traversal proves the chain, every orphan is listed, and the trace boundary is approved with evidence.",
+      "outputs": ["graph nodes and edges", "temporal events", "orphan list", "trace proof"],
+      "nextAction": "Traverse from the finding or product to every requirement, supplier lot, change, person and evidence record; record orphans."
+    },
+    {
+      "stage": 7,
+      "id": "supplier-and-external-change",
+      "title": "Supplier and external change oversight",
+      "phase": "traceability",
+      "governorSkillId": "supplier-evaluation-transfer",
+      "subCapabilities": [],
+      "purpose": "Evaluate supplier qualification, flow-down, change notification and purchaser or licensee transfer before an external change is accepted.",
+      "entryCriteria": [
+        "Supplier and purchase-order records are available.",
+        "The affected lot, item or service is identified.",
+        "The licensee or purchaser acceptance path is known."
+      ],
+      "keyQuestions": [
+        "Was the supplier qualified for the scope and did the required flow-down reach the actual work?",
+        "What changed, when was it notified, and which lots or delivered items are affected?",
+        "Has the purchaser or licensee accepted the change, rejected it, or opened a SCAR?"
+      ],
+      "requiredEvidence": [
+        "supplier-qualification",
+        "flow-down-evidence",
+        "change-notification",
+        "impact-assessment",
+        "scar-linkage",
+        "purchaser-or-licensee-transfer",
+        "connector-evidence"
+      ],
+      "regulatoryRefs": ["10 CFR 21.21(b)", "10 CFR 21.31", "10 CFR 50 Appendix B Criterion IV"],
+      "humanGate": {
+        "gateId": "G07-supplier-transfer",
+        "label": "Supplier quality and licensee quality approve transfer, acceptance or escalation",
+        "decision": "approve-supplier-transfer",
+        "eligibleRoles": ["supplier", "quality", "auditor"],
+        "segregationOfDuties": true
+      },
+      "completionSignal": "The change is reconciled to affected items, the transfer decision is recorded, and the supplier or SCAR path is linked.",
+      "outputs": ["supplier nodes", "change events", "impact edges", "supplier risk"],
+      "nextAction": "Reconcile the supplier change against the affected lot, purchase order and licensee notification."
+    },
+    {
+      "stage": 8,
+      "id": "records-integrity-and-retention",
+      "title": "Records, data integrity and retention",
+      "phase": "traceability",
+      "governorSkillId": "appendix-b-records-audit",
+      "subCapabilities": [],
+      "purpose": "Prove that the audit record is complete, attributable, retrievable, retained under an approved rule and protected by a credible integrity trail.",
+      "entryCriteria": [
+        "The record inventory and retention schedule are available.",
+        "The evidence vault and audit-trail configuration are known.",
+        "The records owner and retrieval test scope are assigned."
+      ],
+      "keyQuestions": [
+        "Can an inspector retrieve the complete evaluation, source evidence, review and disposition by record ID, component, supplier and effective date?",
+        "Which retention rule applies, where is the record stored, and who owns it?",
+        "What proves the record was not altered, and what happens on restore?"
+      ],
+      "requiredEvidence": [
+        "record-inventory",
+        "retention-schedule",
+        "e-signature-provenance",
+        "immutable-audit-trail",
+        "alcoa-plus-test",
+        "retrieval-test",
+        "backup-and-restore-evidence"
+      ],
+      "regulatoryRefs": ["10 CFR 21.41", "10 CFR 21.51", "10 CFR 50 Appendix B Criterion XVII"],
+      "humanGate": {
+        "gateId": "G08-records-retention",
+        "label": "Quality records owner and lead auditor accept completeness and retrievability",
+        "decision": "approve-records-retention",
+        "eligibleRoles": ["document_control", "quality", "auditor"],
+        "segregationOfDuties": true
+      },
+      "completionSignal": "The record index, retention rule, integrity proof, retrieval test and restore evidence are accepted and linked.",
+      "outputs": ["record index", "retention edges", "integrity proof", "audit-trail events"],
+      "nextAction": "Test retrieval by record ID, component, supplier and effective date; record the retention rule and the restore evidence."
+    },
+    {
+      "stage": 9,
+      "id": "nonconformance-and-findings",
+      "title": "Nonconformance evaluation and findings",
+      "phase": "findings",
+      "governorSkillId": "finding-challenge",
+      "subCapabilities": ["part21-deviation-screening", "part21-substantial-safety-hazard"],
+      "purpose": "Turn evidence into a defensible finding with a criterion, condition, cause, severity, owner and contrary-evidence record, while keeping reportability as a separate decision.",
+      "entryCriteria": [
+        "Evidence and traceability stages are sufficiently complete.",
+        "The candidate condition and criterion are identified.",
+        "The finding owner and reviewer are assigned."
+      ],
+      "keyQuestions": [
+        "Which exact requirement does the condition violate, and what evidence proves it?",
+        "Is this a nonconformance, a defect, a failure to comply, or a substantial safety hazard screen?",
+        "What contrary evidence, alternative explanation or compensating control must be recorded?"
+      ],
+      "requiredEvidence": [
+        "fact-pattern-and-timeline",
+        "criterion-match",
+        "deviation-and-defect-screen",
+        "substantial-safety-hazard-screen",
+        "root-cause",
+        "severity-and-risk",
+        "contrary-evidence",
+        "finding-quality-test",
+        "narrative"
+      ],
+      "regulatoryRefs": ["10 CFR 21.21(a)(1)", "10 CFR 21.3", "10 CFR 50 Appendix B Criterion XV", "10 CFR 50 Appendix B Criterion XVI"],
+      "humanGate": {
+        "gateId": "G09-finding-approval",
+        "label": "Audit lead approves severity, wording and owner before issue",
+        "decision": "approve-finding",
+        "eligibleRoles": ["auditor", "quality"],
+        "segregationOfDuties": true
+      },
+      "completionSignal": "The finding is approved with criterion, evidence, condition, cause, severity, owner and contrary-evidence record.",
+      "outputs": ["finding nodes", "finding-to-evidence-to-criterion edges", "draft report section"],
+      "nextAction": "State the criterion, evidence, condition, cause and contrary evidence in one defensible finding; do not decide reportability here."
+    },
+    {
+      "stage": 10,
+      "id": "reportability-and-clocks",
+      "title": "Reportability, notification and clocks",
+      "phase": "findings",
+      "governorSkillId": "part21-notification",
+      "subCapabilities": ["part21-discovery-clock"],
+      "purpose": "Apply the deterministic Part 21 reportability test and statutory clocks, assemble the responsible-officer and NRC package, and preserve a documented non-notification decision where reporting is not required.",
+      "entryCriteria": [
+        "The finding is approved.",
+        "The discovery date and source record are recorded.",
+        "The responsible officer and qualified reviewer are identified."
+      ],
+      "keyQuestions": [
+        "When was the information first discovered, and what evidence fixes that date?",
+        "Does the condition meet the Part 21 reportability test, or is a documented non-notification decision required?",
+        "Which clock is running, who owns it, and what notice or interim report is due?"
+      ],
+      "requiredEvidence": [
+        "discovery-date-evidence",
+        "reportability-test",
+        "two-day-initial-notice",
+        "thirty-day-written-notice",
+        "sixty-day-evaluation-or-interim-report",
+        "responsible-officer-package",
+        "non-notification-disposition",
+        "clock-supervision-record"
+      ],
+      "regulatoryRefs": ["10 CFR 21.21(a)(3)", "10 CFR 21.21(c)", "10 CFR 21.61", "10 CFR 21.62"],
+      "clocks": [
+        {
+          "id": "evaluation",
+          "label": "60-day evaluation or interim report",
+          "citation": "10 CFR 21.21(a)",
+          "days": 60
+        },
+        {
+          "id": "officer-notification",
+          "label": "5 working days after evaluation to inform the responsible officer",
+          "citation": "10 CFR 21.21(a)(3)",
+          "workingDays": 5
+        },
+        {
+          "id": "nrc-initial",
+          "label": "2-day initial NRC notification",
+          "citation": "10 CFR 21.21(c)",
+          "days": 2
+        },
+        {
+          "id": "nrc-written",
+          "label": "30-day written NRC notification",
+          "citation": "10 CFR 21.21(c)",
+          "days": 30
+        }
+      ],
+      "humanGate": {
+        "gateId": "G10-reportability",
+        "label": "Responsible officer or designated person approves notification, interim report or documented non-notification",
+        "decision": "approve-reportability",
+        "eligibleRoles": ["manager", "quality", "legal"],
+        "segregationOfDuties": true
+      },
+      "completionSignal": "The reportability decision, clock events, responsible-officer package and any NRC communication are recorded and approved.",
+      "outputs": ["reportability decision", "clock events", "NRC package", "communication record"],
+      "nextAction": "Confirm the discovery date and let the deterministic clock calculate every due date; do not decide reportability in the agent."
+    },
+    {
+      "stage": 11,
+      "id": "corrective-action-report-and-closure",
+      "title": "Corrective action, report, approval and closure",
+      "phase": "closure",
+      "governorSkillId": "readiness-close",
+      "subCapabilities": ["appendix-b-nonconformance-cap"],
+      "purpose": "Contain and correct the condition, verify effectiveness, assemble the final report from approved findings and evidence, route it to a qualified approver, record the hash and promote only the approved graph revision.",
+      "entryCriteria": [
+        "Findings and reportability decisions are approved.",
+        "Corrective actions have owners, due dates and effectiveness evidence.",
+        "The report approver and records owner are identified."
+      ],
+      "keyQuestions": [
+        "What containment, correction and corrective action prevent recurrence, and how is effectiveness verified?",
+        "Does the final report agree with every approved finding, evidence record and clock decision?",
+        "Who signs, what hash is recorded, which graph revision is promoted, and where is the record retained?"
+      ],
+      "requiredEvidence": [
+        "containment-and-correction",
+        "capa-plan",
+        "effectiveness-verification",
+        "final-report-draft",
+        "approval-route",
+        "e-signature",
+        "hash-and-anchor",
+        "graph-promotion",
+        "retention-and-closure",
+        "lessons-learned"
+      ],
+      "regulatoryRefs": ["10 CFR 21.21(a)(3)", "10 CFR 21.51", "10 CFR 50 Appendix B Criterion XVI", "10 CFR 50 Appendix B Criterion XVIII"],
+      "humanGate": {
+        "gateId": "G11-closure",
+        "label": "Audit lead and quality approver sign the report; records owner confirms retention",
+        "decision": "approve-closure",
+        "eligibleRoles": ["auditor", "quality", "document_control"],
+        "segregationOfDuties": true
+      },
+      "completionSignal": "The report is approved and signed, the hash and graph revision are recorded, retention is confirmed, and the closure event is immutable.",
+      "outputs": ["final report", "approval record", "hash", "graph revision", "closure event"],
+      "nextAction": "Assemble the report from approved findings and evidence, then route it to the qualified approver; closure is not complete until the graph revision and retention evidence exist."
+    }
+  ],
+  "migration": {
+    "governors": [
+      {"skillId": "part21-applicability", "stage": 1, "expectedPhase": "scope", "status": "existing"},
+      {"skillId": "p21-stage-02-regulatory-basis", "stage": 2, "expectedPhase": "scope", "status": "new"},
+      {"skillId": "p21-stage-03-audit-design", "stage": 3, "expectedPhase": "scope", "status": "new"},
+      {"skillId": "p21-stage-04-control-mapping", "stage": 4, "expectedPhase": "evidence", "status": "new"},
+      {"skillId": "evidence-intake", "stage": 5, "expectedPhase": "evidence", "status": "existing"},
+      {"skillId": "trace-chain", "stage": 6, "expectedPhase": "traceability", "status": "existing"},
+      {"skillId": "supplier-evaluation-transfer", "stage": 7, "expectedPhase": "traceability", "status": "existing"},
+      {"skillId": "appendix-b-records-audit", "stage": 8, "expectedPhase": "traceability", "status": "existing"},
+      {"skillId": "finding-challenge", "stage": 9, "expectedPhase": "findings", "status": "existing"},
+      {"skillId": "part21-notification", "stage": 10, "expectedPhase": "findings", "status": "existing"},
+      {"skillId": "readiness-close", "stage": 11, "expectedPhase": "closure", "status": "existing"}
+    ],
+    "subCapabilities": [
+      {"skillId": "frame-scope", "stage": 1},
+      {"skillId": "part21-postings-communications", "stage": 2},
+      {"skillId": "appendix-b-interface-control", "stage": 6},
+      {"skillId": "commercial-grade-dedication", "stage": 6},
+      {"skillId": "part21-deviation-screening", "stage": 9},
+      {"skillId": "part21-substantial-safety-hazard", "stage": 9},
+      {"skillId": "part21-discovery-clock", "stage": 10},
+      {"skillId": "appendix-b-nonconformance-cap", "stage": 11}
+    ],
+    "phaseGuide": {
+      "configId": "audit-phases",
+      "currentRole": "active skill row",
+      "targetRole": "five-phase rollup configuration"
+    }
+  },
+  "limits": [
+    "This map is read-only. It does not create stage cards, accept evidence, record a gate decision or close an audit.",
+    "Stage status is derived from the existing five-phase baseline cards. It is not a stage-level completion record.",
+    "Citation resolution proves that a citation matches an ingested provision. It is not a legal interpretation or a reportability decision.",
+    "The agent may calculate, explain and draft. It may not decide applicability, reportability or closure, approve a gate, or send an NRC notice."
+  ]
+}

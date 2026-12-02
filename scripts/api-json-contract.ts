@@ -78,6 +78,7 @@ async function probe(path: string, method: string, note?: string): Promise<Resul
     "/api/domain/audits",
     "/api/domain/portfolio?auditId=AUD-026",
     "/api/part21/process",
+    "/api/part21/method?auditId=AUD-026",
     "/api/regulatory/verification",
     "/api/nuclear/skills",
     "/api/kanban?auditId=AUD-026",

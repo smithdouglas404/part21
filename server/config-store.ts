@@ -1,7 +1,7 @@
 import crypto from "node:crypto";
 import { createPool, type Pool } from "mysql2/promise";
 
-export type ConfigurationKind = "policy" | "ontology" | "skill" | "persona" | "agent_route" | "connector" | "regulatory_source" | "skill_candidate" | "regulatory_source_candidate" | "clock_policy" | "audit_profile" | "regulatory_baseline" | "authorization_policy";
+export type ConfigurationKind = "policy" | "ontology" | "skill" | "persona" | "agent_route" | "connector" | "regulatory_source" | "skill_candidate" | "regulatory_source_candidate" | "clock_policy" | "audit_profile" | "regulatory_baseline" | "authorization_policy" | "method";
 export type ControlledConfiguration = { kind: ConfigurationKind; configId: string; version: string; payload: unknown; sourceSha256: string; status: "active" | "draft" | "retired"; approvedBy?: string | null; approvedAt?: string | null; updatedAt?: string };
 let pool: Pool | null = null;
 let initialized = false;
@@ -59,6 +59,19 @@ export async function getControlledConfiguration<T = unknown>(kind: Configuratio
   const [rows] = await getPool().query<any[]>(version ? "SELECT * FROM part21_controlled_configuration WHERE kind=? AND config_id=? AND version=?" : "SELECT * FROM part21_controlled_configuration WHERE kind=? AND config_id=? AND status='active'", version ? [kind, configId, version] : [kind, configId]);
   if (!rows.length) throw new Error(`Controlled configuration is not available: ${kind}/${configId}${version ? `/${version}` : ""}`);
   if (rows.length !== 1) throw new Error(`Ambiguous active configuration revisions: ${kind}/${configId}. A reviewed single active revision is required.`);
+  return decode<T>(rows[0]);
+}
+/**
+ * Read the active revision when one exists, otherwise the newest draft. Callers
+ * must expose the returned status; a draft is never presented as approved.
+ */
+export async function getLatestControlledConfiguration<T = unknown>(kind: ConfigurationKind, configId: string): Promise<ControlledConfiguration & { payload: T }> {
+  await ensureConfigurationStore();
+  const [rows] = await getPool().query<any[]>(
+    "SELECT * FROM part21_controlled_configuration WHERE kind=? AND config_id=? AND status IN ('active','draft') ORDER BY CASE status WHEN 'active' THEN 0 ELSE 1 END, updated_at DESC LIMIT 1",
+    [kind, configId]
+  );
+  if (!rows.length) throw new Error(`Controlled configuration is not available: ${kind}/${configId}`);
   return decode<T>(rows[0]);
 }
 export async function listControlledConfigurations(kind?: ConfigurationKind) {

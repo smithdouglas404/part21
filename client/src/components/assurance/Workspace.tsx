@@ -8,6 +8,7 @@ import {
   FileCheck2,
   FileSearch,
   Gauge,
+  ListOrdered,
   Network,
   RefreshCw,
   Settings,
@@ -34,6 +35,7 @@ import {
 } from "./Common";
 import { Governance, Policy, Regulatory } from "./Controlled";
 import { Graph } from "./Graph";
+import { GovernanceHeader, Method } from "./Method";
 import { AuditCreation, Brand } from "./Launch";
 import { Documents, Evidence, Reports } from "./Records";
 import { GroundedChat, Skills } from "./Skills";
@@ -149,6 +151,12 @@ const navigation = [
     group: "Audit execution",
   },
   {
+    id: "method",
+    label: "Part 21 method",
+    icon: ListOrdered,
+    group: "Audit execution",
+  },
+  {
     id: "skills",
     label: "Audit skills",
     icon: Workflow,
@@ -242,6 +250,7 @@ const navigation = [
 const NAV_AREA: Record<string, string> = {
   overview: "command_center",
   audit: "audit",
+  method: "audit",
   skills: "skills",
   governance: "governance",
   clocks: "clocks",
@@ -590,7 +599,12 @@ export function Workspace({
       storageSet(`assurance-view:${auditId}`, next);
     }
   };
+  const openSkill = (skillId: string) => {
+    setSkillFocus(skillId);
+    navigate("skills");
+  };
   const portfolio = useResource(scoped("/api/domain/portfolio", auditId));
+  const method = useResource(scoped("/api/part21/method", auditId));
   const [findingId, setFindingId] = useState(() =>
     storageGet(`assurance-finding:${auditId}`)
   );
@@ -618,6 +632,10 @@ export function Workspace({
   const setFinding = (value: string) => {
     setFindingId(value);
     storageSet(`assurance-finding:${auditId}`, value);
+  };
+  const openPhaseCard = (cardId: string) => {
+    storageSet(`assurance-card:${auditId}`, cardId);
+    navigate("audit");
   };
   const openInspect = (title: string, value: unknown) =>
     setInspection({ title, data: value });
@@ -681,6 +699,16 @@ export function Workspace({
       <Graph
         auditId={auditId}
         findingId={actualFindingId}
+        onNavigate={navigate}
+      />
+    );
+  else if (view === "method")
+    page = (
+      <Method
+        auditId={auditId}
+        resource={method}
+        onOpenSkill={openSkill}
+        onOpenPhaseCard={openPhaseCard}
         onNavigate={navigate}
       />
     );
@@ -876,6 +904,14 @@ export function Workspace({
           </div>
         </header>
         <main className="main-content">
+          <GovernanceHeader
+            auditId={auditId}
+            view={view}
+            resource={method}
+            onOpenMethod={() => navigate("method")}
+            onOpenSkill={openSkill}
+            onNavigate={navigate}
+          />
           {principal.id === "read-only-visitor" && (
             <div className="read-only-banner">
               <ShieldCheck size={16} />

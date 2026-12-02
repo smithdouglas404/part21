@@ -46,6 +46,7 @@ import { nuclearPart21Skills } from "../../shared/nuclear-skills";
 import { supervisePart21Case, supervisionStatus, temporalIsConfigured } from "../part21-supervision";
 import { deleteUserConnector, getMuseSettings, getUserConnectorStatus, museReadiness, setMuseSettings, setUserConnector } from "../muse-settings";
 import { createPart21CaseRecord, getPart21Case, listPart21Cases, part21ClockBrief, part21ProcessReference, recordPart21Fact } from "../part21-case";
+import { getPart21Method } from "../part21-method";
 import { listDomainRecords } from "../domain-store";
 import { verifyProcessCitations, verifyProcessModelCoverage } from "../part21-citation-verify";
 import { ingestEcfrSource, listSourceSnapshots, getRegulatorySnapshot } from "../regulatory-source";
@@ -763,6 +764,15 @@ async function startServer() {
     } catch (error) { res.status(409).json({ ok: false, error: error instanceof Error ? error.message : "Agent clock brief unavailable" }); }
   });
   app.get("/api/part21/process", async (req, res) => res.json(await part21ProcessReference(calendarFrom(req))));
+  app.get("/api/part21/method", async (req, res) => {
+    try {
+      const auditId = String(req.query.auditId ?? "").trim();
+      if (!auditId) return res.status(400).json({ ok: false, error: "auditId is required to load the Part 21 method map." });
+      res.json(await getPart21Method(auditId));
+    } catch (error) {
+      res.status(503).json({ ok: false, error: error instanceof Error ? error.message : "Part 21 method map unavailable." });
+    }
+  });
   app.get("/api/part21/cases", async (req, res) => withPrincipal(req, res, async () => { const auditId = String(req.query.auditId ?? ""); const principal = await principalOrReadOnly(req, auditId); return listPart21Cases(auditId, principal); }));
   app.get("/api/part21/cases/:caseId", async (req, res) => withPrincipal(req, res, async () => { const auditId = String(req.query.auditId ?? ""); const principal = await principalOrReadOnly(req, auditId); const view = await getPart21Case(auditId, req.params.caseId, principal, calendarFrom(req));
       let supervision: any = null;
@@ -969,28 +979,27 @@ async function startServer() {
       createContext,
     })
   );
+  // Last-resort API error middleware: never answer an API request with an HTML stack trace.
+  app.use((error: any, req: any, res: any, _next: any) => {
+    if (res.headersSent) return;
+    const parseFailure = error?.type === "entity.parse.failed" || (error instanceof SyntaxError && typeof (error as any)?.status === "number");
+    const message = parseFailure ? "Malformed JSON request body" : error instanceof Error ? error.message : "Unexpected server error";
+    const status = parseFailure ? 400 : typeof error?.status === "number" ? error.status : 500;
+    if (status >= 500) console.error(`[api] ${req.method} ${req.originalUrl} failed: ${message}`);
+    res.status(status).json({ ok: false, error: message });
+  });
+  // An unknown API path must never fall through to the SPA shell, in development or production.
+  app.use(["/api", "/mcp"], (req, res) => {
+    res.status(404).json({
+      ok: false,
+      error: `Unknown API route: ${req.method} ${req.originalUrl.split("?")[0]}`,
+      hint: "Check the path against /api/v1/openapi.json; this server answers JSON for every /api route.",
+    });
+  });
   // development mode uses Vite, production mode uses static files
   if (process.env.NODE_ENV === "development") {
     await setupVite(app, server);
   } else {
-    // Last-resort error middleware: never answer an API request with an HTML stack trace.
-    app.use((error: any, req: any, res: any, _next: any) => {
-      if (res.headersSent) return;
-      const parseFailure = error?.type === "entity.parse.failed" || (error instanceof SyntaxError && typeof (error as any)?.status === "number");
-      const message = parseFailure ? "Malformed JSON request body" : error instanceof Error ? error.message : "Unexpected server error";
-      const status = parseFailure ? 400 : typeof error?.status === "number" ? error.status : 500;
-      if (status >= 500) console.error(`[api] ${req.method} ${req.originalUrl} failed: ${message}`);
-      res.status(status).json({ ok: false, error: message });
-    });
-    // An unknown API path must never fall through to the SPA shell: a client asking for JSON
-    // would receive HTML and report a misleading "misrouted endpoint" failure.
-    app.use(["/api", "/mcp"], (req, res) => {
-      res.status(404).json({
-        ok: false,
-        error: `Unknown API route: ${req.method} ${req.originalUrl.split("?")[0]}`,
-        hint: "Check the path against /api/v1/openapi.json; this server answers JSON for every /api route.",
-      });
-    });
     serveStatic(app);
   }
 
