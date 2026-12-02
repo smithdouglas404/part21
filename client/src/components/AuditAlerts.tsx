@@ -73,7 +73,7 @@ export default function AuditAlerts({ auditId }: { auditId: string }) {
       const response = await fetch(`/api/alerts/${encodeURIComponent(alert.id)}/acknowledge`, {
         method: "POST",
         headers: { "content-type": "application/json" },
-        body: JSON.stringify({ auditId, actor: "Workspace user", rationale: rationale.trim() }),
+        body: JSON.stringify({ auditId, rationale: rationale.trim() }),
       });
       const body = await response.json();
       if (!response.ok) throw new Error(body?.error ?? "Acknowledgement failed");

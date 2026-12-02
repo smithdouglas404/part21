@@ -43,6 +43,7 @@ import { getConfigurationStoreStatus, getControlledConfiguration, listControlled
 import { getMergedStudioOpenApi, getStudioGatewayStatus, studioProxyMiddleware } from "../studio-gateway";
 import { resolveRequestPrincipal, AssuranceAccessError, runAsPrincipal, currentPrincipal, assertAuditPermission, requireAdministrator, revokeAccessGrant } from "../access-control";
 import { configurationGovernanceConfigured, configurePart21ConfigurationGovernance } from "../config-governance-bootstrap";
+import { installApiBoundary } from "../api-guard";
 import { createNamedPerson, effectivePermissions, permissionGranted, requireAreaPermission, rbacSnapshot, upsertRbacRole } from "../rbac";
 import { configureEvidenceRuntime as configureVaultRuntime } from "../evidence-vault";
 import { resolveCitations } from "../citation-resolver";
@@ -159,6 +160,7 @@ async function startServer() {
   // Configure body parser with larger size limit for file uploads
   app.use(express.json({ limit: "50mb" }));
   app.use(express.urlencoded({ limit: "50mb", extended: true }));
+  installApiBoundary(app);
   for (const method of ["get", "post", "put", "patch", "delete"] as const) {
     const register = (app as any)[method].bind(app);
     (app as any)[method] = (path: any, ...handlers: any[]) => register(path, ...handlers.map((handler: any) => {
@@ -341,7 +343,7 @@ async function startServer() {
   });
   app.post("/api/v1/connect/tokens/:tokenId/revoke", async (req, res) => {
     if (!connectorAdministrationAllowed(req)) return res.status(403).json({ error: "Connector administration requires an application administrator or the connector administration key." });
-    res.json(await revokeConnectToken(req.params.tokenId, String(req.body?.actor ?? "Connector administrator")));
+    res.json(await revokeConnectToken(req.params.tokenId, String(currentPrincipal()?.actor ?? "Connector administrator")));
   });
   app.post("/api/v1/tools/:tool", async (req, res) => {
     const result = await callConnectedTool(req, req.params.tool, req.body && typeof req.body === "object" ? { ...req.body } : {}, req.body?.confirm === true);
@@ -392,14 +394,31 @@ async function startServer() {
   app.get("/api/events/status", async (_req, res) => res.json(await getEventStoreStatus()));
   app.get("/api/events", async (req, res) => res.json(await listAssuranceEvents({ type: typeof req.query.type === "string" ? req.query.type : undefined, entityId: typeof req.query.entityId === "string" ? req.query.entityId : undefined, auditId: typeof req.query.auditId === "string" ? req.query.auditId : undefined })));
   app.get("/api/graph/projection-events", async (req, res) => res.json(await listAssuranceEvents({ type: "graph_projection_completed", auditId: typeof req.query.auditId === "string" ? req.query.auditId : undefined, entityId: typeof req.query.entityId === "string" ? req.query.entityId : undefined })));
-  app.post("/api/sync/weekly", async (req, res) => res.json(await runWeeklySourceSync(String(req.body?.actor ?? "Application weekly scheduler"))));
+  app.post("/api/sync/weekly", async (_req, res) => {
+    const principal = requireWritePrincipal();
+    requireAdministrator(principal);
+    res.json(await runWeeklySourceSync(principal.actor));
+  });
   app.get("/api/connectors", async (_req, res) => res.json(await connectorStatus()));
   app.post("/api/connectors/:connectorId/check", async (req, res) => {
     requireAdministrator(currentPrincipal());
     res.json(await checkConnector(req.params.connectorId));
   });
-  app.get("/api/approvals/pending", async (_req, res) => res.json({ approvalStatus: "pending_human_review", items: await listPendingWorkbookApprovals(), humanGate: "Qualified reviewer must inspect source provenance and revision diff before approval." }));
-  app.post("/api/approvals/workbooks/:workbookId", async (req, res) => res.json(await approveWorkbookImport(req.params.workbookId, String(req.body?.actor ?? "Quality approver"), String(req.body?.note ?? "Approved after human review"))));
+  app.get("/api/approvals/pending", async (_req, res) => {
+    requireAdministrator(requireWritePrincipal());
+    res.json({ approvalStatus: "pending_human_review", items: await listPendingWorkbookApprovals(), humanGate: "Qualified reviewer must inspect source provenance and revision diff before approval." });
+  });
+  app.post("/api/approvals/workbooks/:workbookId", async (req, res) => {
+    const principal = requireWritePrincipal();
+    requireAdministrator(principal);
+    const auditId = String(req.body?.auditId ?? "").trim();
+    if (auditId) assertAuditPermission(principal, auditId, true);
+    const rawRevision = req.body?.expectedRevision;
+    const expectedRevision = rawRevision === undefined || rawRevision === null || rawRevision === "" ? undefined : Number(rawRevision);
+    if (expectedRevision !== undefined && !Number.isFinite(expectedRevision)) return res.status(400).json({ error: "expectedRevision must be a number." });
+    const sourceSha256 = typeof req.body?.sourceSha256 === "string" ? req.body.sourceSha256.trim() : undefined;
+    res.json(await approveWorkbookImport(req.params.workbookId, principal.actor, String(req.body?.note ?? "Approved after human review"), { auditId: auditId || undefined, expectedRevision, sourceSha256 }));
+  });
   app.get("/api/document-control/status", async (req, res) => {
     const auditId = typeof req.query.auditId === "string" ? req.query.auditId : "";
     res.json(await getDocumentControlStatus(auditId || undefined));
@@ -415,12 +434,18 @@ async function startServer() {
     await requireArea("documents", "write");
     res.json(await reviewDocumentCybersecurity(req.params.documentId, { ...(req.body ?? {}), reviewer: principal.id }));
   });
-  app.post("/api/documents/:documentId/notarize", async (req, res) => { requireWritePrincipal(); await requireArea("documents", "write"); res.json(await notarizeDocumentWithHederaDemo(req.params.documentId, String(req.body?.actor ?? currentPrincipal().actor))); });
-  app.post("/api/documents/:documentId/part21-decision", async (req, res) => { requireWritePrincipal(); await requireArea("documents", "write"); res.json(await generateSyntheticPart21Decision(req.params.documentId, String(req.body?.actor ?? currentPrincipal().actor))); });
+  app.post("/api/documents/:documentId/notarize", async (req, res) => { const principal = requireWritePrincipal(); await requireArea("documents", "write"); res.json(await notarizeDocumentWithHederaDemo(req.params.documentId, principal.actor)); });
+  app.post("/api/documents/:documentId/part21-decision", async (req, res) => { const principal = requireWritePrincipal(); await requireArea("documents", "write"); res.json(await generateSyntheticPart21Decision(req.params.documentId, principal.actor)); });
   app.get("/api/admin/excel/status", async (_req, res) => res.json(await getExcelAdapterStatus()));
   app.get("/api/admin/excel/samples", async (_req, res) => res.json(await listSampleWorkbooks()));
   app.get("/api/admin/excel/last", async (_req, res) => res.json(await readWorkbookSample()));
-  app.post("/api/admin/excel/upload", async (req, res) => res.json(await importWorkbookPayload({ filename: req.body?.filename, base64: req.body?.base64, actor: req.body?.actor, source: req.body?.source })));
+  app.post("/api/admin/excel/upload", async (req, res) => {
+    const principal = requireWritePrincipal();
+    requireAdministrator(principal);
+    const auditId = String(req.body?.auditId ?? "").trim();
+    if (auditId) assertAuditPermission(principal, auditId, true);
+    res.json(await importWorkbookPayload({ filename: req.body?.filename, base64: req.body?.base64, actor: principal.actor, auditId, source: req.body?.source }));
+  });
   app.get("/api/admin/excel/compare", async (_req, res) => res.json({ ...(await getExcelAdapterStatus()), comparison: compareSnapshots(null, (await readWorkbookSample() as any).snapshot ?? null) }));
   app.get("/api/admin/excel/audit-template", async (req, res) => {
     try {
@@ -557,9 +582,11 @@ async function startServer() {
     }
   });
   app.post("/api/agentkit/simulate", async (req, res) => {
+    requireWritePrincipal();
     res.json(await simulateFullAuditExecution(typeof req.body?.findingId === "string" ? req.body.findingId : undefined));
   });
   app.post("/api/agentkit/simulate-custom", async (req, res) => {
+    requireWritePrincipal();
     res.json(await simulateCustomAuditExecution({
       findingId: String(req.body?.findingId ?? "FIND-CUSTOM-01"), title: String(req.body?.title ?? "Custom audit condition"), productId: String(req.body?.productId ?? "NSS-4820"), supplierId: String(req.body?.supplierId ?? "SUP-044"), controlFamily: String(req.body?.controlFamily ?? "21.51 traceability"), alternateConnector: req.body?.alternateConnector === "document-repository-live" ? "document-repository-live" : "vendor-erp-asterion",
     }));
@@ -587,7 +614,7 @@ async function startServer() {
     res.json(result);
   });
   app.get("/api/reports/draft", async (req, res) => res.json(await getReportDraft(typeof req.query.findingId === "string" ? req.query.findingId : undefined)));
-  app.post("/api/reports/finalize", async (req, res) => { try { requireWritePrincipal(); await requireArea("reports", "approve"); res.json(await finalizeAuditReport(String(req.body?.auditId ?? ""), String(req.body?.actor ?? "Qualified report approver"), String(req.body?.auditorNarrative ?? ""), req.body?.approved === true)); } catch (error) { if (error instanceof AssuranceAccessError) return respondWithError(res, error); res.status(409).json({ ok: false, error: error instanceof Error ? error.message : "Report finalization blocked", authoritativeGraphWrite: false }); } });
+  app.post("/api/reports/finalize", async (req, res) => { try { const principal = requireWritePrincipal(); await requireArea("reports", "approve"); res.json(await finalizeAuditReport(String(req.body?.auditId ?? ""), principal.actor, String(req.body?.auditorNarrative ?? ""), req.body?.approved === true)); } catch (error) { if (error instanceof AssuranceAccessError) return respondWithError(res, error); res.status(409).json({ ok: false, error: error instanceof Error ? error.message : "Report finalization blocked", authoritativeGraphWrite: false }); } });
   app.get("/api/people", async (req, res) => res.json(await listAssurancePeople(typeof req.query.roleId === "string" ? req.query.roleId : undefined)));
   app.get("/api/approval-rules", async (req, res) => res.json({ source: "mysql-domain-records", rules: await listApprovalRules(typeof req.query.decisionType === "string" ? req.query.decisionType as any : undefined) }));
   /**
@@ -616,7 +643,7 @@ async function startServer() {
     await requireArea("kanban", "write");
     const principal = currentPrincipal();
     const auditId = String(req.body?.auditId ?? req.query.auditId ?? "");
-    const moved = await moveKanbanItem(req.params.itemId, req.body?.status, String(req.body?.actor ?? principal.actor), auditId, req.body?.expectedRevision === undefined ? undefined : Number(req.body.expectedRevision), req.body?.reason ? String(req.body.reason) : undefined, principal as any);
+    const moved = await moveKanbanItem(req.params.itemId, req.body?.status, principal.actor, auditId, req.body?.expectedRevision === undefined ? undefined : Number(req.body.expectedRevision), req.body?.reason ? String(req.body.reason) : undefined, principal as any);
     let activation: unknown = null;
     let activationError: string | null = null;
     try {
@@ -627,7 +654,7 @@ async function startServer() {
     return res.json({ ...moved, skillActivation: activation, skillActivationError: activationError });
   }));
   app.post("/api/kanban/items/:itemId/attachments", jsonRoute(async (req: any, res: any) => { await requireArea("kanban", "write"); return res.json(await attachKanbanAsset({ ...(req.body ?? {}), itemId: req.params.itemId }, currentPrincipal() as any)); }));
-  app.post("/api/kanban/items/:itemId/communications", jsonRoute(async (req: any, res: any) => { await requireArea("kanban", "write"); return res.json(await appendKanbanCommunication({ ...(req.body ?? {}), itemId: req.params.itemId, auditId: String(req.body?.auditId ?? ""), conversationId: String(req.body?.conversationId ?? `KANBAN-${req.params.itemId}`), role: req.body?.role === "agent" || req.body?.role === "system" ? req.body.role : "user", actor: String(req.body?.actor ?? currentPrincipal().actor), text: String(req.body?.text ?? ""), skillIds: Array.isArray(req.body?.skillIds) ? req.body.skillIds.map(String) : [] }, currentPrincipal() as any)); }));
+  app.post("/api/kanban/items/:itemId/communications", jsonRoute(async (req: any, res: any) => { await requireArea("kanban", "write"); const principal = currentPrincipal(); return res.json(await appendKanbanCommunication({ ...(req.body ?? {}), itemId: req.params.itemId, auditId: String(req.body?.auditId ?? ""), conversationId: String(req.body?.conversationId ?? `KANBAN-${req.params.itemId}`), role: req.body?.role === "agent" || req.body?.role === "system" ? req.body.role : "user", actor: principal.actor, text: String(req.body?.text ?? ""), skillIds: Array.isArray(req.body?.skillIds) ? req.body.skillIds.map(String) : [] }, principal as any)); }));
   app.post("/api/reports/:auditId/approval-route", async (req, res) => {
     try {
       const principal = currentPrincipal();
@@ -727,19 +754,23 @@ async function startServer() {
   app.get("/api/alerts", async (req, res) => {
     const auditId = String(req.query.auditId ?? "").trim();
     if (!auditId) return res.status(400).json({ error: "auditId is required" });
+    assertAuditPermission(await principalOrReadOnly(req, auditId), auditId, false);
     res.json({ auditId, alerts: await listAuditAlerts(auditId) });
   });
   app.post("/api/alerts/raise", async (req, res) => {
+    const principal = requireWritePrincipal();
     const auditId = String(req.body?.auditId ?? "").trim();
     if (!auditId) return res.status(400).json({ error: "auditId is required" });
+    assertAuditPermission(principal, auditId, true);
     res.json(await raiseAuditAlerts(auditId, req.body?.findingId ? String(req.body.findingId) : null));
   });
   app.post("/api/alerts/:alertId/acknowledge", async (req, res) => {
+    const principal = requireWritePrincipal();
     const auditId = String(req.body?.auditId ?? "").trim();
-    const actor = String(req.body?.actor ?? "").trim();
     const rationale = String(req.body?.rationale ?? "").trim();
-    if (!auditId || !actor || !rationale) return res.status(400).json({ error: "auditId, actor and rationale are required" });
-    res.json(await acknowledgeAuditAlert({ auditId, alertId: req.params.alertId, actor, rationale }));
+    if (!auditId || !rationale) return res.status(400).json({ error: "auditId and rationale are required; the actor is derived from the authenticated session" });
+    assertAuditPermission(principal, auditId, true);
+    res.json(await acknowledgeAuditAlert({ auditId, alertId: req.params.alertId, actor: principal.actor, rationale }));
   });
   app.get("/api/alerts/webhook/status", async (req, res) => {
     const auditId = String(req.query.auditId ?? "").trim();
@@ -751,15 +782,24 @@ async function startServer() {
     res.json({ auditId, deliveries: await listAlertDeliveries(auditId), configuration: webhookConfiguration() });
   });
   app.post("/api/alerts/:alertId/notify", async (req, res) => {
+    const principal = requireWritePrincipal();
     const auditId = String(req.body?.auditId ?? "").trim();
     if (!auditId) return res.status(400).json({ error: "auditId is required" });
+    assertAuditPermission(principal, auditId, true);
     const alerts = await listAuditAlerts(auditId);
     const alert = alerts.find(item => item.id === req.params.alertId);
     if (!alert) return res.status(404).json({ error: "Alert does not exist in this audit." });
     const delivery = await deliverAlertWebhook({ alert, force: Boolean(req.body?.force) });
     res.status(delivery.ok ? 200 : 502).json({ alertId: alert.id, severity: alert.severity, delivery, configuration: webhookConfiguration() });
   });
-  app.post("/api/ai/warnings/:warningId/acknowledge", async (req, res) => res.json(await acknowledgeComplianceWarning({ warningId: req.params.warningId, traceId: String(req.body?.traceId ?? ""), actor: String(req.body?.actor ?? ""), rationale: String(req.body?.rationale ?? "") })));
+  app.post("/api/ai/warnings/:warningId/acknowledge", async (req, res) => {
+    const principal = requireWritePrincipal();
+    const auditId = String(req.body?.auditId ?? "").trim();
+    const rationale = String(req.body?.rationale ?? "").trim();
+    if (!auditId || !rationale) return res.status(400).json({ error: "auditId and rationale are required; the actor is derived from the authenticated session" });
+    assertAuditPermission(principal, auditId, true);
+    res.json(await acknowledgeComplianceWarning({ auditId, warningId: req.params.warningId, traceId: String(req.body?.traceId ?? ""), actor: principal.actor, rationale, principal: principal as any }));
+  });
   app.post("/api/ai/config", (req, res) => res.json(configureAiProvider(req.body?.provider === "anthropic" ? "anthropic" : "openai", String(req.body?.key ?? ""))));
   app.get("/api/ecc/catalog", (_req, res) => res.json(getEccCatalog()));
   app.get("/api/ecc/module", (_req, res) => res.json(getEmbeddedEccModule()));
@@ -810,7 +850,10 @@ async function startServer() {
     if (!auditId) return res.status(400).json({ ok: false, error: "auditId is required for policy evaluation." });
     res.json(await evaluateControlledPolicy(String(req.body?.findingId ?? ""), String(req.body?.asOf ?? new Date().toISOString().slice(0, 10)), auditId));
   });
-  app.post("/api/policy/compile", async (req, res) => res.json(await compileControlledDocumentToPolicy(String(req.body?.documentId ?? "10-cfr-part-21"))));
+  app.post("/api/policy/compile", async (req, res) => {
+    requireAdministrator(requireWritePrincipal());
+    res.json(await compileControlledDocumentToPolicy(String(req.body?.documentId ?? "10-cfr-part-21")));
+  });
   app.get("/api/ontology/storage", async (_req, res) => {
     res.json(await ontologyStorageStatus());
   });
@@ -842,8 +885,9 @@ async function startServer() {
       // A caller who presents a credential is asserting an identity. If that credential is
       // invalid we must say so (401) rather than silently downgrade them to the anonymous
       // visitor, which would mask a broken token and misstate the audit trail. Only a request
-      // with no credential at all receives the published read-only demonstration scope.
+      // with no credential at all, and only a read, receives the published inspection scope.
       if (String(req.headers.authorization ?? "").trim()) throw error;
+      if (req.method !== "GET" && req.method !== "HEAD" && req.method !== "OPTIONS") throw error;
       return { id: "read-only-visitor", actor: "Read-only visitor (no session)", roleIds: [], isAdmin: false, qualified: false, access: "look_only" as const, auditIds: auditId ? [auditId] : [], auditWriteIds: [], qualifiedAuditIds: [] } as any;
     }
   }

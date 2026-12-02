@@ -8,9 +8,27 @@ import { getGroundedGraphContext } from "./graph-store";
 import { getDomainPortfolio, upsertDomainRecord } from "./domain-store";
 import { attachKanbanAsset, createKanbanItem, listKanbanItems, moveKanbanItem } from "./kanban-store";
 import { buildLiveAuditBriefAgent, runFindingIntakeDialogue } from "./ai";
-import { currentPrincipal } from "./access-control";
+import { AssuranceAccessError, assertAuditPermission, currentPrincipal, requireAdministrator, type AssurancePrincipal } from "./access-control";
+import { administratorTools, auditIdFromToolArgs, writeTools } from "./tool-policy";
 
-function requestPrincipal() { try { return currentPrincipal() as any; } catch { return undefined; } }
+function activePrincipal(): AssurancePrincipal | undefined {
+  // Identity is established by the HTTP authentication boundary. A tool argument
+  // can never promote the caller by supplying its own principal object.
+  try { return currentPrincipal(); } catch { return undefined; }
+}
+function authorizeTool(name: string, args: Record<string, unknown>): AssurancePrincipal | undefined {
+  const principal = activePrincipal();
+  if (!writeTools.has(name)) return principal;
+  if (!principal) throw new AssuranceAccessError("An authenticated principal with make-changes access is required for this tool.", 401);
+  if (administratorTools.has(name)) {
+    requireAdministrator(principal);
+    return principal;
+  }
+  const auditId = auditIdFromToolArgs(args);
+  if (!auditId) throw new AssuranceAccessError("auditId is required for this write tool.", 400);
+  assertAuditPermission(principal, auditId, true);
+  return principal;
+}
 export async function getMcpManifest() {
   const configuredConnectors = await listControlledConfigurationPayloads<any>("connector");
   return {
@@ -24,6 +42,7 @@ export async function getMcpManifest() {
 }
 
 export async function callMcpTool(name: string, args: Record<string, unknown> = {}) {
+  const principal = authorizeTool(name, args);
   switch (name) {
     case "search_entities": {
       const query = String(args.query ?? "").toLowerCase();
@@ -93,7 +112,7 @@ export async function callMcpTool(name: string, args: Record<string, unknown> = 
     case "create_finding": {
       const auditId = String(args.auditId ?? "");
       const findingId = `F-${Date.now()}`;
-      const record = { id: findingId, title: String(args.title ?? "Untitled finding"), status: "Open", severity: String(args.severity ?? "Moderate"), sourceIds: Array.isArray(args.sourceIds) ? args.sourceIds : [], auditId, createdAt: new Date().toISOString() };
+      const record = { id: findingId, title: String(args.title ?? "Untitled finding"), status: "Open", severity: String(args.severity ?? "Moderate"), sourceIds: Array.isArray(args.sourceIds) ? args.sourceIds : [], auditId, createdBy: principal!.actor, createdAt: new Date().toISOString() };
       await upsertDomainRecord({ recordType: "finding", recordId: findingId, auditId, payload: record });
       return { finding: record, status: "human_review_required", source: "mysql-domain-record" };
     }
@@ -118,15 +137,15 @@ export async function callMcpTool(name: string, args: Record<string, unknown> = 
       return sheet ? { workbookId: snapshot.id, sheet: sheet.name, rows: sheet.sample.slice(0, Number(args.limit ?? 25)), provenance: snapshot.sha256 } : sample;
     }
     case "excel_import_workbook":
-      return await importWorkbookPayload({ filename: String(args.filename ?? "uploaded-workbook.xlsx"), base64: String(args.base64 ?? ""), actor: String(args.actor ?? "MCP caller"), source: "MCP workbook adapter" });
+      return await importWorkbookPayload({ filename: String(args.filename ?? "uploaded-workbook.xlsx"), base64: String(args.base64 ?? ""), actor: principal!.actor, auditId: auditIdFromToolArgs(args), source: "MCP workbook adapter" });
     case "excel_import_local_workbook":
-      return await importLocalWorkbook(String(args.filename ?? ""), String(args.actor ?? "MCP local caller"));
+      return await importLocalWorkbook(String(args.filename ?? ""), principal!.actor);
     case "excel_compare_revision":
       return { comparison: compareSnapshots(null, (await readWorkbookSample() as any).snapshot ?? null), humanGate: "Approve graph import before any entity or relationship mutation." };
     case "excel_approve_import":
-      return await approveWorkbookImport(String(args.workbookId ?? ""), String(args.actor ?? "MCP caller"), String(args.note ?? "Approved after human review"));
+      return await approveWorkbookImport(String(args.workbookId ?? ""), principal!.actor, String(args.note ?? "Approved after human review"), { auditId: auditIdFromToolArgs(args), expectedRevision: typeof args.expectedRevision === "number" ? args.expectedRevision : undefined, sourceSha256: typeof args.sourceSha256 === "string" ? args.sourceSha256 : undefined });
     case "run_weekly_source_sync":
-      return runWeeklySourceSync(String(args.actor ?? "MCP scheduler"));
+      return runWeeklySourceSync(principal!.actor);
     case "field_kanban_list": {
       const auditId = String(args.auditId ?? "");
       const kanban = await listKanbanItems(auditId);
@@ -171,13 +190,13 @@ export async function callMcpTool(name: string, args: Record<string, unknown> = 
     case "audit_brief_agent":
       return buildLiveAuditBriefAgent(String(args.auditId ?? ""), String(args.question ?? "Give me a complete fact-based audit brief."));
     case "agent_intake":
-      return runFindingIntakeDialogue({ auditId: String(args.auditId ?? ""), message: String(args.message ?? ""), conversationId: args.conversationId ? String(args.conversationId) : undefined, finalize: args.finalize === true, draftTitle: args.draftTitle ? String(args.draftTitle) : undefined, draftDescription: args.draftDescription ? String(args.draftDescription) : undefined, severity: args.severity ? String(args.severity) : undefined, actor: args.actor ? String(args.actor) : undefined });
+      return runFindingIntakeDialogue({ auditId: String(args.auditId ?? ""), message: String(args.message ?? ""), conversationId: args.conversationId ? String(args.conversationId) : undefined, finalize: args.finalize === true, draftTitle: args.draftTitle ? String(args.draftTitle) : undefined, draftDescription: args.draftDescription ? String(args.draftDescription) : undefined, severity: args.severity ? String(args.severity) : undefined, actor: principal!.actor });
     case "field_kanban_create":
-      return createKanbanItem({ auditId: String(args.auditId ?? ""), title: String(args.title ?? ""), description: String(args.description ?? ""), status: (args.status as any) ?? "backlog", priority: (args.priority as any) ?? "medium", attention: true, source: "field", ownerPersonId: args.ownerPersonId ? String(args.ownerPersonId) : undefined, findingId: args.findingId ? String(args.findingId) : undefined, productId: args.productId ? String(args.productId) : undefined, sourceRecordId: args.sourceRecordId ? String(args.sourceRecordId) : undefined, observedAt: args.observedAt ? String(args.observedAt) : undefined, createdBy: String(args.createdBy ?? "Muse field operator") }, requestPrincipal());
+      return createKanbanItem({ auditId: String(args.auditId ?? ""), title: String(args.title ?? ""), description: String(args.description ?? ""), status: (args.status as any) ?? "backlog", priority: (args.priority as any) ?? "medium", attention: true, source: "field", ownerPersonId: args.ownerPersonId ? String(args.ownerPersonId) : undefined, findingId: args.findingId ? String(args.findingId) : undefined, productId: args.productId ? String(args.productId) : undefined, sourceRecordId: args.sourceRecordId ? String(args.sourceRecordId) : undefined, observedAt: args.observedAt ? String(args.observedAt) : undefined, createdBy: principal!.actor }, principal);
     case "field_kanban_move":
-      return moveKanbanItem(String(args.itemId ?? ""), (String(args.status ?? "backlog").toLowerCase() === "active" ? "in_progress" : String(args.status ?? "backlog").toLowerCase()) as any, String(args.actor ?? "Muse field operator"), undefined, undefined, undefined, requestPrincipal());
+      return moveKanbanItem(String(args.itemId ?? ""), (String(args.status ?? "backlog").toLowerCase() === "active" ? "in_progress" : String(args.status ?? "backlog").toLowerCase()) as any, principal!.actor, undefined, undefined, undefined, principal);
     case "field_kanban_attach":
-      return attachKanbanAsset({ itemId: String(args.itemId ?? ""), auditId: String(args.auditId ?? ""), filename: String(args.filename ?? "field-attachment"), mediaType: String(args.mediaType ?? "application/octet-stream"), kind: (args.kind as any) ?? "document", base64: args.base64 ? String(args.base64) : undefined, transcript: args.transcript ? String(args.transcript) : undefined, createdBy: String(args.createdBy ?? "Muse field operator") }, requestPrincipal());
+      return attachKanbanAsset({ itemId: String(args.itemId ?? ""), auditId: String(args.auditId ?? ""), filename: String(args.filename ?? "field-attachment"), mediaType: String(args.mediaType ?? "application/octet-stream"), kind: (args.kind as any) ?? "document", base64: args.base64 ? String(args.base64) : undefined, transcript: args.transcript ? String(args.transcript) : undefined, createdBy: principal!.actor }, principal);
     default:
       return { error: `Unknown tool: ${name}`, availableTools: mcpTools.map((tool) => tool.name) };
   }

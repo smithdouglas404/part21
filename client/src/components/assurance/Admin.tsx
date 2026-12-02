@@ -470,10 +470,15 @@ function WorkbookOperations({ auditId }: { auditId?: string }) {
             auditId={auditId}
             initial={{
               note: "",
-              expectedRevision: selected.recordRevision ?? selected.revision,
-              sourceSha256: selected.sha256,
+              expectedRevision:
+                selected.recordRevision ??
+                (selected.snapshot as Row | undefined)?.revision ??
+                selected.revision,
+              sourceSha256:
+                selected.sha256 ??
+                (selected.snapshot as Row | undefined)?.sha256,
             }}
-            description="Server applies qualified review and revision/hash checks. Approval is not evidence of automatic graph promotion."
+            description="Server requires administrator authority, a matching audit scope, and the inspected source hash/revision. Approval is not evidence of automatic graph promotion."
             onDone={pending.refresh}
           />
         </div>

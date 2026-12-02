@@ -4,9 +4,10 @@ import { appendAssuranceEvent } from "./event-store";
 import { listDomainRecords, upsertDomainRecord } from "./domain-store";
 import { callMcpTool } from "./mcp";
 import { assertAuditPermission, resolveRequestPrincipal } from "./access-control";
+import { writeTools } from "./tool-policy";
 
 type ConnectToken = { id: string; tokenHash: string; label: string; actor: string; role: string; auditId?: string; access: "look_only" | "make_changes"; createdAt: string; revokedAt?: string };
-export const writeTools = new Set(["field_kanban_create", "field_kanban_move", "field_kanban_attach", "field_kanban_communicate", "create_finding", "agent_intake", "run_audit_skill", "policy_compile", "excel_import_local_workbook", "excel_import_workbook", "excel_approve_import", "run_weekly_source_sync", "part21_case_create", "part21_case_event", "evidence_verify"]);
+export { writeTools };
 
 function bearer(req: Request) { const value = String(req.headers.authorization ?? ""); return value.startsWith("Bearer ") ? value.slice(7).trim() : ""; }
 function hash(value: string) { return crypto.createHash("sha256").update(value).digest("hex"); }
@@ -108,7 +109,7 @@ export async function callConnectedTool(req: Request, tool: string, args: Record
     await appendAssuranceEvent({ type: "connect_confirmation_preview", actor: auth.token.actor, auditId: auth.token.auditId, entityId: tool, payload: { tool, args, clientName: req.headers["x-client-name"] ?? "unknown" } });
     return { ok: false as const, status: 202, needs_confirmation: true, preview: `This would call ${tool} as ${auth.token.actor} (${auth.token.role})${auth.token.auditId ? ` for audit ${auth.token.auditId}` : ""}. Send confirm=true only after the person approves.` };
   }
-  const result = await callMcpTool(tool, { ...args, actor: principal.actor, createdBy: principal.actor, principal });
+  const result = await callMcpTool(tool, { ...args, actor: principal.actor, createdBy: principal.actor });
   await appendAssuranceEvent({ type: "connect_tool_call", actor: auth.token.actor, auditId: auth.token.auditId ?? (typeof args.auditId === "string" ? args.auditId : undefined), entityId: tool, payload: { tool, args, confirm, clientName: req.headers["x-client-name"] ?? "unknown", outcome: (result as any)?.error ? "error" : "ok" } });
   return { ok: true as const, data: result, actor: auth.token.actor, role: auth.token.role, tool };
 }
