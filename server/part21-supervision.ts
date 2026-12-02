@@ -181,6 +181,7 @@ export async function temporalIsConfigured() {
 /** Binds the case once, using the persisted revision as the workflow seed so versions agree. */
 export async function supervisePart21Case(view: CaseView, principal: AssurancePrincipal, note: string) {
   await ensure();
+  assertAuditPermission(principal, view.auditId, true);
   const actor = principal.actor ?? principal.id;
   const [existing] = await db().query<any[]>("SELECT workflow_id FROM part21_case_supervision WHERE case_id=?", [view.caseId]);
   if (existing[0]) {
@@ -199,17 +200,33 @@ export async function supervisePart21Case(view: CaseView, principal: AssurancePr
   const seed = buildSeed(view, baseline, evidenceRefs);
   if (!seed.state.deadlines.length) return { bound: false as const, workflowId: null, startedAt: null, reason: "No dated branches to supervise yet." };
   const deps = deadlineDependencies(principal);
-  const persisted = await createPart21Case(
-    { caseId: view.caseId, auditId: view.auditId, actor, eventId: `${part21WorkflowId(view.caseId)}:create`, policy: baseline.policy, discovery: seed.state.discovery },
-    deps,
-  );
+  // A case may already have a durable genesis revision from an earlier attempt. Reuse that exact
+  // revision instead of replaying the genesis event with a different policy or discovery input.
+  const [durableCase] = await db().query<any[]>("SELECT state FROM part21_cases WHERE audit_id=? AND case_id=? LIMIT 1", [view.auditId, view.caseId]);
+  const persisted = durableCase[0]
+    ? (typeof durableCase[0].state === "string" ? JSON.parse(durableCase[0].state) : durableCase[0].state)
+    : await createPart21Case(
+      { caseId: view.caseId, auditId: view.auditId, actor, eventId: `${part21WorkflowId(view.caseId)}:create`, policy: baseline.policy, discovery: seed.state.discovery },
+      deps,
+    );
+  const supervisedPolicyDecisionId = persisted?.policy?.approvalDecisionId ?? baseline.decisionId;
   const config = await temporalConfigurationFromEnv();
   const { client, close } = await createTemporalClient(config);
   const workflowId = part21WorkflowId(view.caseId);
   try {
-    const handle = await client.workflow.start(PART21_CASE_WORKFLOW_TYPE, { workflowId, taskQueue: config.taskQueue, args: [{ state: persisted }] });
-    await db().query("INSERT INTO part21_case_supervision (case_id, audit_id, workflow_id, run_id, started_by, policy_decision_id) VALUES (?,?,?,?,?,?)",
-      [view.caseId, view.auditId, workflowId, handle.firstExecutionRunId, actor, baseline.decisionId]);
+    let runId: string;
+    try {
+      const handle = await client.workflow.start(PART21_CASE_WORKFLOW_TYPE, { workflowId, taskQueue: config.taskQueue, args: [{ state: persisted }] });
+      runId = handle.firstExecutionRunId;
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      if (!/already started|already exists/i.test(message)) throw error;
+      const handle = client.workflow.getHandle(workflowId);
+      const description = await handle.describe();
+      runId = description.runId;
+    }
+    await db().query("INSERT INTO part21_case_supervision (case_id, audit_id, workflow_id, run_id, started_by, policy_decision_id) VALUES (?,?,?,?,?,?) ON DUPLICATE KEY UPDATE workflow_id=VALUES(workflow_id),run_id=VALUES(run_id),started_by=VALUES(started_by),policy_decision_id=VALUES(policy_decision_id)",
+      [view.caseId, view.auditId, workflowId, runId, actor, supervisedPolicyDecisionId]);
   } finally { await close(); }
   return supervisionStatus(view.caseId);
 }

@@ -46,7 +46,7 @@ import { regulatoryGraphStatus, regulatoryProjectionReadiness } from "../regulat
 import { nuclearPart21Skills } from "../../shared/nuclear-skills";
 import { supervisePart21Case, supervisionStatus, temporalIsConfigured } from "../part21-supervision";
 import { deleteUserConnector, getMuseSettings, getUserConnectorStatus, museReadiness, setMuseSettings, setUserConnector } from "../muse-settings";
-import { createPart21CaseRecord, getPart21Case, listPart21Cases, part21ClockBrief, part21ProcessReference, recordPart21Fact } from "../part21-case";
+import { createPart21CaseRecord, getPart21Case, listPart21Cases, loadCalendarPolicy, part21ClockBrief, part21ProcessReference, recordPart21Fact } from "../part21-case";
 import { getPart21Method } from "../part21-method";
 import { getClaudeProvenance, getSkillRegistry } from "../skill-registry";
 import { existsSync } from "node:fs";
@@ -744,13 +744,50 @@ async function startServer() {
       const snapshot = part21[0] ?? null;
       const verification = snapshot ? verifyProcessCitations(await getRegulatorySnapshot(snapshot.id)) : null;
       const cases = auditId ? await listDomainRecords<any>("part21_case", auditId).catch(() => []) : [];
+      const calendarPolicy = await loadCalendarPolicy().catch(() => null);
+      const caseIds = [...new Set(cases.map((record: any) => String(record.caseId ?? record.recordId ?? record.payload?.caseId ?? "")).filter(Boolean))];
+      const supervision = await Promise.all(caseIds.map(async caseId => ({ caseId, ...(await supervisionStatus(caseId)) })));
+      const bound = supervision.filter(item => item.bound);
+      const running = bound.filter(item => item.running === true);
+      const temporalConfigured = await temporalIsConfigured();
+      const temporalHealth = await temporalSupervisorHealth();
+      const blockers: string[] = [];
+      if (!temporalConfigured) blockers.push("Temporal service configuration is absent in this environment.");
+      else if (!temporalHealth.reachable) blockers.push("The Temporal worker health endpoint is not ready.");
+      if (!caseIds.length) blockers.push("No Part 21 case is recorded for this audit.");
+      else if (bound.length < caseIds.length) blockers.push("One or more recorded cases are not bound to a Temporal workflow.");
+      else if (running.length < bound.length) blockers.push("One or more bound Temporal workflows are not running.");
+      if (calendarPolicy?.calendar.approvalStatus !== "approved-governed") blockers.push("The active clock policy is not approved for reliance.");
+      const handoffReady = temporalConfigured && temporalHealth.reachable && caseIds.length > 0 && bound.length === caseIds.length && running.length === bound.length && blockers.length === 0;
       res.json({
         auditId: auditId || null,
         source: "mysql-database",
         regulatorySource: snapshot ? { ingested: true, snapshotId: snapshot.id, sourceAsOf: snapshot.sourceAsOf, latestAmendedOn: snapshot.latestAmendedOn, providerUpToDateAsOf: snapshot.providerUpToDateAsOf, provisions: snapshot.provisions.length, citationsVerified: verification?.verified ?? 0, citationsMismatched: verification?.mismatched ?? 0 } : { ingested: false, note: "No official source snapshot has been ingested; citations must not be presented as current law." },
-        temporal: { installed: true, workflow: "Part21CaseWorkflow", timers: ["60 calendar days — evaluation and interim report", "30 days — written notification", "2 days — initial notification"], serviceConfigured: Boolean(process.env.TEMPORAL_ADDRESS && process.env.TEMPORAL_NAMESPACE && process.env.TEMPORAL_TASK_QUEUE), running: (await temporalSupervisorHealth()).reachable, handoff: { ready: false, blockers: ["approved policy snapshot (approvalDecisionId)", "approved calendar snapshot (approvalDecisionId)", "discovery decision with evidence (discoveryDecisionId)"] }, note: "The workflow, deadline store and worker are installed and proven against a real Temporal server in tests. Production has no Temporal service, and no case can hand off until approved policy and calendar snapshots exist, so statutory clocks are currently computed on read rather than supervised by durable timers." },
-        evidenceVault: { originalBytes: "mysql", objectLock: process.env.S3_OBJECT_LOCK_BUCKET ? "configured" : "not-configured", immudb: process.env.IMMUDB_ADDRESS ? "configured" : "not-configured", note: "A SHA-256 hash is not WORM protection. External Object Lock and immudb verification are not active." },
-        part21Cases: { auditScoped: cases.length, clockModel: "event-triggered branches computed from recorded facts", calendarApproval: "not-approved-for-reliance" },
+        temporal: {
+          installed: true,
+          workflow: "Part21CaseWorkflow",
+          timers: ["60 calendar days — evaluation and interim report", "30 days — written notification", "2 days — initial notification"],
+          serviceConfigured: temporalConfigured,
+          running: temporalHealth.reachable,
+          handoff: { ready: handoffReady, blockers, cases: supervision },
+          note: handoffReady
+            ? "The recorded case is bound to a running Temporal workflow. The 60-day evaluation and 2-day/30-day notification clocks are supervised; the database remains the system of record."
+            : "No clock is silently started or extended. The listed blockers are the actual database and Temporal readiness checks.",
+        },
+        evidenceVault: {
+          originalBytes: "mysql",
+          chain: "mysql-event-chain",
+          objectLock: process.env.S3_OBJECT_LOCK_BUCKET ? "configured" : "optional-not-enabled",
+          immudb: process.env.IMMUDB_ADDRESS ? "configured" : "optional-not-enabled",
+          note: "Original bytes and SHA-256 hashes are stored in MySQL with an immutable assurance event chain. External Object Lock and immudb are optional adapters; neither is required for the database-backed evidence chain.",
+        },
+        part21Cases: {
+          auditScoped: cases.length,
+          bound: bound.length,
+          running: running.length,
+          clockModel: handoffReady ? "Temporal-supervised statutory clocks" : "event-triggered branches computed from recorded facts",
+          calendarApproval: calendarPolicy?.calendar.approvalStatus ?? "unavailable",
+        },
         humanReviewRequired: true,
       });
     } catch (error) { res.status(503).json({ ok: false, error: error instanceof Error ? error.message : "Nuclear status unavailable" }); }
@@ -865,6 +902,12 @@ async function startServer() {
       }
       return { ...view, supervision }; }));
   app.post("/api/part21/cases", async (req, res) => withPrincipal(req, res, async getPrincipal => createPart21CaseRecord(req.body ?? {}, await getPrincipal())));
+  app.post("/api/part21/cases/:caseId/supervise", async (req, res) => withPrincipal(req, res, async getPrincipal => {
+    const auditId = String(req.body?.auditId ?? req.query.auditId ?? "");
+    const principal = await getPrincipal();
+    const view = await getPart21Case(auditId, req.params.caseId, principal, calendarFrom(req));
+    return supervisePart21Case(view as any, principal as any, String(req.body?.note ?? "Part 21 baseline recorded at supervision: Mon-Fri working calendar with US federal holidays, 60/30/2-day statutory durations."));
+  }));
   app.post("/api/part21/cases/:caseId/facts", async (req, res) => withPrincipal(req, res, async getPrincipal => recordPart21Fact({ ...(req.body ?? {}), auditId: String(req.body?.auditId ?? req.query.auditId ?? ""), caseId: req.params.caseId }, await getPrincipal())));
   app.get("/api/regulatory/coverage", async (_req, res) => {
     const snapshots = [...(await listSourceSnapshots("ecfr-part-21")), ...(await listSourceSnapshots("ecfr-part-50-appendix-b"))];
