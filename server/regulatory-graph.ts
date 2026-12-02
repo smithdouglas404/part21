@@ -16,6 +16,13 @@ type SqlRunner = { execute: (sql: string, values?: any[]) => Promise<any> };
 export const REGULATION_NODE_PREFIX = "regulation:";
 export const PROVISION_NODE_PREFIX = "provision:";
 export const REGULATORY_RELATION_CANDIDATES = ["cites", "governedBy", "regulatedBy"] as const;
+export const REQUIRED_REGULATORY_CLASSES = ["Regulation", "Provision", "Requirement", "Obligation"] as const;
+export const REQUIRED_REGULATORY_RELATIONS = [
+  "Finding->Provision:cites",
+  "Provision->Regulation:partOf",
+  "Requirement->Provision:derivedFrom",
+  "Obligation->Provision:implements",
+] as const;
 
 export type RegulatoryGraphStatus = {
   ontologyConfigId: string;
@@ -28,6 +35,57 @@ export type RegulatoryGraphStatus = {
   canProject: boolean;
   reason?: string;
 };
+
+export type RegulatoryProjectionReadiness = {
+  requiredClasses: Array<{ id: string; presentInDraft: boolean; presentInActive: boolean }>;
+  requiredRelations: Array<{ id: string; presentInDraft: boolean; presentInActive: boolean }>;
+  canProject: boolean;
+  projectionStatus: "active" | "blocked";
+  reason: string | null;
+  note: string;
+  humanReviewRequired: boolean;
+  humanReviewScope: "finding-disposition-and-notification" | "ontology-activation";
+};
+
+/**
+ * Readiness is derived only from the approved, active ontology. A draft is shown for context but
+ * never unlocks projection. When every required class and relation is active, the response says so
+ * plainly instead of carrying a stale configuration-block message.
+ */
+export function regulatoryProjectionReadiness(input: {
+  activeClasses: string[];
+  activeRelations: string[];
+  draftClasses: string[];
+  draftRelations: string[];
+}): RegulatoryProjectionReadiness {
+  const requiredClasses = REQUIRED_REGULATORY_CLASSES.map(id => ({
+    id,
+    presentInDraft: input.draftClasses.includes(id),
+    presentInActive: input.activeClasses.includes(id),
+  }));
+  const requiredRelations = REQUIRED_REGULATORY_RELATIONS.map(id => ({
+    id,
+    presentInDraft: input.draftRelations.includes(id),
+    presentInActive: input.activeRelations.includes(id),
+  }));
+  const missingClasses = requiredClasses.filter(item => !item.presentInActive).map(item => item.id);
+  const missingRelations = requiredRelations.filter(item => !item.presentInActive).map(item => item.id);
+  const canProject = missingClasses.length === 0 && missingRelations.length === 0;
+  return {
+    requiredClasses,
+    requiredRelations,
+    canProject,
+    projectionStatus: canProject ? "active" : "blocked",
+    reason: canProject
+      ? null
+      : `The active ontology is missing ${[...missingClasses, ...missingRelations].join(", ")}. A qualified configuration reviewer must activate a revision that admits every required class and relation before paragraph-level projection can run.`,
+    note: canProject
+      ? "The active ontology admits Regulation, Provision, Requirement, Obligation and all four required relations. Paragraph-level projection is enabled. Each finding-to-provision link, disposition and notification remains subject to its audit human gate."
+      : "The application does not write a regulatory graph against an ontology that does not admit the nodes and edges. A draft ontology is not an approval.",
+    humanReviewRequired: true,
+    humanReviewScope: canProject ? "finding-disposition-and-notification" : "ontology-activation",
+  };
+}
 
 function provisionCitation(provision: RegulatoryProvision): string {
   const heading = String(provision.heading ?? "");

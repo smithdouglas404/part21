@@ -538,14 +538,19 @@ function RulesTab({ auditId }: { auditId: string }) {
           ))}
         </div>
       </Panel>
-      <Panel title="Paragraph-level regulation graph" subtitle="A draft ontology is visible, but projection stays blocked until the active ontology admits the required classes and relations.">
+      <Panel
+        title="Paragraph-level regulation graph"
+        subtitle={graph.data?.canProject
+          ? "The active ontology admits every required class and relation. Paragraph-level projection is enabled; each finding link and regulatory decision remains human-gated."
+          : "The active ontology does not yet admit every required class and relation. Projection remains blocked until a qualified reviewer activates a revision."}
+      >
         <ResourceState resource={graph} />
         <div className="assurance-inline">
           <Badge>{graph.data?.canProject ? "projection enabled" : "projection blocked"}</Badge>
           <Badge>active {text(graph.data?.activeOntology?.version, "none")}</Badge>
           <Badge>draft {text(graph.data?.draftOntology?.version, "none")}</Badge>
         </div>
-        <p>{text(graph.data?.reason, "The regulatory graph status is unavailable.")}</p>
+        <p>{text(graph.data?.reason ?? graph.data?.note, "The regulatory graph status is unavailable.")}</p>
         <div className="assurance-record-list">
           {rows(graph.data?.requiredClasses).map(item => (
             <div className="assurance-record-row" key={item.id}><span><strong>{item.id}</strong><small>Active: {item.presentInActive ? "present" : "missing"} · Draft: {item.presentInDraft ? "present" : "missing"}</small></span><Badge>{item.presentInActive ? "active" : "draft only"}</Badge></div>

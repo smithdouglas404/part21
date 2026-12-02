@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { regulatoryGraphStatus, assertRegulatoryProjectionAllowed, regulationNodeId, provisionNodeId } from "./regulatory-graph";
+import { regulatoryGraphStatus, assertRegulatoryProjectionAllowed, regulationNodeId, provisionNodeId, regulatoryProjectionReadiness } from "./regulatory-graph";
 import type { ControlledOntology } from "./ontology-store";
 
 function ontology(relations: any[], classes = ["Finding", "Regulation"]): ControlledOntology {
@@ -11,6 +11,31 @@ function ontology(relations: any[], classes = ["Finding", "Regulation"]): Contro
 }
 
 describe("regulatory graph gate", () => {
+  it("reports projection active when the approved ontology admits every required class and relation", () => {
+    const readiness = regulatoryProjectionReadiness({
+      activeClasses: ["Regulation", "Provision", "Requirement", "Obligation"],
+      activeRelations: ["Finding->Provision:cites", "Provision->Regulation:partOf", "Requirement->Provision:derivedFrom", "Obligation->Provision:implements"],
+      draftClasses: ["Regulation", "Provision", "Requirement", "Obligation"],
+      draftRelations: ["Finding->Provision:cites", "Provision->Regulation:partOf", "Requirement->Provision:derivedFrom", "Obligation->Provision:implements"],
+    });
+    expect(readiness.canProject).toBe(true);
+    expect(readiness.projectionStatus).toBe("active");
+    expect(readiness.reason).toBeNull();
+    expect(readiness.humanReviewScope).toBe("finding-disposition-and-notification");
+  });
+  it("names the exact missing active classes and relations when projection is blocked", () => {
+    const readiness = regulatoryProjectionReadiness({
+      activeClasses: ["Regulation"],
+      activeRelations: [],
+      draftClasses: ["Regulation", "Provision", "Requirement", "Obligation"],
+      draftRelations: ["Finding->Provision:cites"],
+    });
+    expect(readiness.canProject).toBe(false);
+    expect(readiness.projectionStatus).toBe("blocked");
+    expect(readiness.reason).toContain("Provision");
+    expect(readiness.reason).toContain("Finding->Provision:cites");
+    expect(readiness.humanReviewScope).toBe("ontology-activation");
+  });
   it("blocks projection when the ontology has no citation relation", () => {
     const status = regulatoryGraphStatus(ontology([{ id: "about", from: "Finding", to: "Product" }]));
     expect(status.regulationClass).toBe(true);

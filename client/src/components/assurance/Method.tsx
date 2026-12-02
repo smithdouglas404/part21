@@ -594,7 +594,7 @@ export function Method({
     {
       label: "Stage governors",
       value: `${governance.governorConfiguredCount} / ${governance.governorCount}`,
-      detail: `${governance.missingGovernorIds?.length ?? 0} not active (${governance.draftGovernorIds?.length ?? 0} draft) · ${governance.phaseMisalignedUnresolved ?? 0} unresolved phase mismatch`,
+      detail: `${governance.governorConfiguredCount} active · ${governance.draftGovernorIds?.length ?? 0} draft · ${governance.phaseMisalignedUnresolved ?? 0} unresolved phase mismatch`,
     },
     {
       label: "Sub-capabilities",
@@ -804,8 +804,10 @@ export function Method({
                   <td>
                     {!governor.configured ? (
                       <span className="method-migration-gap">Author and approve this governor.</span>
-                    ) : governor.phaseAligned ? (
-                      <span className="method-migration-ok">Aligned</span>
+                    ) : governor.phaseAligned || governor.resolvedByStageInstance ? (
+                      <span className="method-migration-ok">
+                        {governor.phaseAligned ? "Aligned" : "Aligned via stage instance"}
+                      </span>
                     ) : (
                       <span className="method-migration-gap">
                         Phase mismatch: move to {governor.expectedPhase} in the next skill revision.
@@ -837,8 +839,10 @@ export function Method({
           rows = {governance.governorConfiguredCount} active stage governors +{" "}
           {governance.subCapabilityConfiguredCount} shared sub-capabilities +{" "}
           {data.governance?.claudeModeCount ?? 11} Claude mode skills + 1 parent method governor.
-          The phase guide is a separate rollup row and is not counted as a stage governor. The{" "}
-          {governance.missingGovernorIds?.length ?? 0} missing governors are not active rows.
+          The phase guide is a separate rollup row and is not counted as a stage governor.{" "}
+          {governance.missingGovernorIds?.length
+            ? `The ${governance.missingGovernorIds.length} missing governors are not active rows.`
+            : "No stage governor is missing."}
           <br />
           <strong>Phase guide:</strong> <code>{governance.phaseGuide?.id}</code> is the active
           five-phase rollup guide. The parent method skill{" "}

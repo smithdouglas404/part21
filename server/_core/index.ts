@@ -42,7 +42,7 @@ import { configurationGovernanceConfigured, configurePart21ConfigurationGovernan
 import { createNamedPerson, effectivePermissions, requireAreaPermission, rbacSnapshot, upsertRbacRole } from "../rbac";
 import { configureEvidenceRuntime as configureVaultRuntime } from "../evidence-vault";
 import { resolveCitations } from "../citation-resolver";
-import { regulatoryGraphStatus } from "../regulatory-graph";
+import { regulatoryGraphStatus, regulatoryProjectionReadiness } from "../regulatory-graph";
 import { nuclearPart21Skills } from "../../shared/nuclear-skills";
 import { supervisePart21Case, supervisionStatus, temporalIsConfigured } from "../part21-supervision";
 import { deleteUserConnector, getMuseSettings, getUserConnectorStatus, museReadiness, setMuseSettings, setUserConnector } from "../muse-settings";
@@ -839,22 +839,16 @@ async function startServer() {
       const draftConfig = draft ? await getControlledConfiguration("ontology", draft.configId, draft.version) : null;
       const classes = ((draftConfig?.payload as any)?.classes ?? []).map((item: any) => String(item.id));
       const relations = ((draftConfig?.payload as any)?.relations ?? []).map((item: any) => `${item.from}->${item.to}:${item.id}`);
-      const requiredClasses = ["Regulation", "Provision", "Requirement", "Obligation"];
-      const requiredRelations = ["Finding->Provision:cites", "Provision->Regulation:partOf", "Requirement->Provision:derivedFrom", "Obligation->Provision:implements"];
       const activeConfig = active ? await getControlledConfiguration("ontology", active.configId, active.version) : null;
       const activeClasses = ((activeConfig?.payload as any)?.classes ?? []).map((item: any) => String(item.id));
       const activeRelations = ((activeConfig?.payload as any)?.relations ?? []).map((item: any) => `${item.from}->${item.to}:${item.id}`);
+      const readiness = regulatoryProjectionReadiness({ activeClasses, activeRelations, draftClasses: classes, draftRelations: relations });
       res.json({
         source: "mysql-database-controlled-configuration+ingested-ecfr-snapshots",
         activeOntology: active ? { configId: active.configId, version: active.version, status: active.status, classes: activeClasses.length, relations: activeRelations.length } : null,
         draftOntology: draft ? { configId: draft.configId, version: draft.version, status: draft.status, classes: classes.length, relations: relations.length, sourceSha256: draft.sourceSha256 } : null,
-        requiredClasses: requiredClasses.map(id => ({ id, presentInDraft: classes.includes(id), presentInActive: activeClasses.includes(id) })),
-        requiredRelations: requiredRelations.map(id => ({ id, presentInDraft: relations.includes(id), presentInActive: activeRelations.includes(id) })),
-        canProject: requiredClasses.every(id => activeClasses.includes(id)) && requiredRelations.every(id => activeRelations.includes(id)),
+        ...readiness,
         provisions: snapshots.map(snapshot => ({ sourceId: snapshot.sourceId, snapshotId: snapshot.id, sourceAsOf: snapshot.sourceAsOf, count: (snapshot.provisions ?? []).length })),
-        reason: "Paragraph-level projection is blocked until a qualified configuration reviewer activates an ontology revision that admits Provision, Obligation, Finding→Provision and Provision→Regulation. The draft revision is visible but is not active.",
-        note: "The application does not write a regulatory graph against an ontology that does not admit the nodes and edges. A draft ontology is not an approval.",
-        humanReviewRequired: true,
       });
     } catch (error) {
       res.status(503).json({ ok: false, error: error instanceof Error ? error.message : "Regulatory graph readiness unavailable." });
