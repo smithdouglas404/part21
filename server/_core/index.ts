@@ -44,7 +44,7 @@ import { configureEvidenceRuntime as configureVaultRuntime } from "../evidence-v
 import { resolveCitations } from "../citation-resolver";
 import { regulatoryGraphStatus, regulatoryProjectionReadiness } from "../regulatory-graph";
 import { nuclearPart21Skills } from "../../shared/nuclear-skills";
-import { supervisePart21Case, supervisionStatus, temporalIsConfigured } from "../part21-supervision";
+import { reconcilePart21Supervision, supervisePart21Case, supervisionStatus, temporalIsConfigured } from "../part21-supervision";
 import { deleteUserConnector, getMuseSettings, getUserConnectorStatus, museReadiness, setMuseSettings, setUserConnector } from "../muse-settings";
 import { createPart21CaseRecord, getPart21Case, listPart21Cases, loadCalendarPolicy, part21ClockBrief, part21ProcessReference, recordPart21Fact } from "../part21-case";
 import { getPart21Method } from "../part21-method";
@@ -746,6 +746,7 @@ async function startServer() {
       const cases = auditId ? await listDomainRecords<any>("part21_case", auditId).catch(() => []) : [];
       const calendarPolicy = await loadCalendarPolicy().catch(() => null);
       const caseIds = [...new Set(cases.map((record: any) => String(record.caseId ?? record.recordId ?? record.payload?.caseId ?? "")).filter(Boolean))];
+      if (caseIds.length) await reconcilePart21Supervision().catch(() => undefined);
       const supervision = await Promise.all(caseIds.map(async caseId => ({ caseId, ...(await supervisionStatus(caseId)) })));
       const bound = supervision.filter(item => item.bound);
       const running = bound.filter(item => item.running === true);
@@ -1138,7 +1139,14 @@ async function startServer() {
   const port = Number(process.env.PORT || "3000");
   if (!Number.isInteger(port) || port < 1 || port > 65535) throw new Error("Invalid PORT");
   server.on("error", error => { console.error("Server failed:", error.message); process.exit(1); });
-  server.listen(port, "0.0.0.0", () => console.log(`Server listening on port ${port}`));
+  server.listen(port, "0.0.0.0", () => {
+    console.log(`Server listening on port ${port}`);
+    const reconcile = () => reconcilePart21Supervision()
+      .then(result => { if (result.checked) console.log(`[Part21] supervision reconciliation: ${result.rebound} rebound of ${result.checked} checked`); })
+      .catch(error => console.error("[Part21] supervision reconciliation failed:", error instanceof Error ? error.message : error));
+    void reconcile();
+    setTimeout(() => { void reconcile(); }, 8_000).unref?.();
+  });
   startClockWorker();
 }
 

@@ -164,14 +164,64 @@ export async function supervisionStatus(caseId: string) {
   const row = (rows as any[])[0];
   if (!row) return { bound: false as const, workflowId: null, startedAt: null };
   let running: boolean | null = null; let state: string | null = null;
+  let error: string | null = null;
   try {
     const config = await temporalConfigurationFromEnv();
     const { client, close } = await createTemporalClient(config);
     const description = await client.workflow.getHandle(row.workflow_id).describe();
     running = description.status.name === "RUNNING"; state = description.status.name;
     await close();
-  } catch { running = null; }
-  return { bound: true as const, workflowId: row.workflow_id as string, runId: row.run_id as string, startedAt: new Date(row.started_at).toISOString(), startedBy: row.started_by as string, running, state };
+  } catch (cause) { running = null; error = cause instanceof Error ? cause.message : String(cause); }
+  return { bound: true as const, workflowId: row.workflow_id as string, runId: row.run_id as string, startedAt: new Date(row.started_at).toISOString(), startedBy: row.started_by as string, running, state, error };
+}
+
+/**
+ * Reconciles every durable case to a Temporal workflow after a process restart.
+ *
+ * The container-local Temporal store is not the system of record. MySQL holds the committed
+ * case state, approved policy/calendar and deadlines, so a missing workflow can be recreated
+ * from that exact revision without replaying a genesis decision or inventing authority.
+ */
+export async function reconcilePart21Supervision() {
+  await ensure();
+  let config;
+  try { config = await temporalConfigurationFromEnv(); }
+  catch (error) { return { ok: false as const, checked: 0, rebound: 0, reason: error instanceof Error ? error.message : String(error) }; }
+  const [rows] = await db().query<any[]>(
+    "SELECT s.case_id, s.audit_id, s.workflow_id, c.state FROM part21_case_supervision s JOIN part21_cases c ON c.case_id=s.case_id AND c.audit_id=s.audit_id",
+  );
+  if (!rows.length) return { ok: true as const, checked: 0, rebound: 0, cases: [] };
+  const { client, close } = await createTemporalClient(config);
+  const results: Array<{ caseId: string; rebound: boolean; state: string | null; error?: string }> = [];
+  try {
+    for (const row of rows as any[]) {
+      const caseId = String(row.case_id);
+      const workflowId = String(row.workflow_id || part21WorkflowId(caseId));
+      try {
+        const description = await client.workflow.getHandle(workflowId).describe();
+        results.push({ caseId, rebound: false, state: description.status.name });
+        continue;
+      } catch { /* a missing workflow is recreated from the durable revision below */ }
+      try {
+        const state = typeof row.state === "string" ? JSON.parse(row.state) : row.state;
+        let runId: string;
+        try {
+          const handle = await client.workflow.start(PART21_CASE_WORKFLOW_TYPE, { workflowId, taskQueue: config.taskQueue, args: [{ state }] });
+          runId = handle.firstExecutionRunId;
+        } catch (error) {
+          const message = error instanceof Error ? error.message : String(error);
+          if (!/already started|already exists/i.test(message)) throw error;
+          const description = await client.workflow.getHandle(workflowId).describe();
+          runId = description.runId;
+        }
+        await db().query("UPDATE part21_case_supervision SET workflow_id=?,run_id=? WHERE case_id=?", [workflowId, runId, caseId]);
+        results.push({ caseId, rebound: true, state: "RUNNING" });
+      } catch (error) {
+        results.push({ caseId, rebound: false, state: null, error: error instanceof Error ? error.message : String(error) });
+      }
+    }
+  } finally { await close(); }
+  return { ok: results.every(item => !item.error), checked: results.length, rebound: results.filter(item => item.rebound).length, cases: results };
 }
 
 export async function temporalIsConfigured() {
