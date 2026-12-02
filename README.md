@@ -101,6 +101,30 @@ eCFR API ──► snapshot + originals (hashed) ──► provisions
 | Agent dialogue | `server/ai.ts` |
 | Connector surface | `server/connect-api.ts`, `server/studio-gateway.ts` |
 | Workspace UI | `client/src/components/assurance/` |
+| Claude skill provenance and export | `docs/skills/nuclear-part21-audit/`, `server/skill-registry.ts` |
+
+### Claude-supplied Part 21 skill
+
+The uploaded `nuclear-part21-audit` skill is retained byte-for-byte at
+`docs/skills/nuclear-part21-audit/source/CLAUDE-SKILL.md` (50,992 bytes, SHA-256
+`d0c4b70327c2901264bdc26fa643f3841e4c8f73e69dfe33e2f15e78d11f29b5`). Its eleven modes are
+implemented as eleven separately governed skill contracts, each with questions, evidence
+requirements, regulatory references, a human gate and an executable agent route. The parent
+method governor binds the eleven-stage method, and the stage governors own the stage interviews.
+
+The registry is live at `GET /api/skills/registry`; provenance and export hashes are at
+`GET /api/skills/provenance`. The importable package is served at
+`GET /api/skills/claude-export` (`.skill`) and `GET /api/skills/claude-export.zip`, and is tracked
+at `docs/skills/nuclear-part21-audit/export/`. The package contains the exact source, a Part C
+implementation record, four references and a manifest that proves the mode, stage and governance
+counts at generation time.
+
+```bash
+pnpm activate:catalog          # idempotent governed activation of the full catalog
+pnpm export:claude             # regenerate the importable package from the live registry
+pnpm verify:claude             # exact source, 11/11 modes, 31/31 governed skills, archive proof
+pnpm verify:claude-execution   # real mode execution against AUD-026 plus 11-mode route proof
+```
 
 ### Why skills, MCP tools and agents are separate
 
@@ -128,7 +152,7 @@ both work).
 pnpm install
 cp .env.example .env          # set DATABASE_URL at minimum
 pnpm check                    # TypeScript
-pnpm test                     # 248 tests
+pnpm test                     # 265 tests
 pnpm build && pnpm start
 ```
 

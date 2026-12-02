@@ -71,6 +71,21 @@ const routeHandlers: Readonly<Record<string, typeof graphHandler>> = Object.free
   "agentkit.nuclear.nonconformance_cap_bridge": policyHandler,
   "agentkit.nuclear.records_and_audits": policyHandler,
   "agentkit.nuclear.postings_and_communications": policyHandler,
+  "agentkit.nuclear.stage02_regulatory_basis": graphHandler,
+  "agentkit.nuclear.stage03_audit_design": graphHandler,
+  "agentkit.nuclear.stage04_control_mapping": graphHandler,
+  "agentkit.claude.mode_01_program_audit": graphHandler,
+  "agentkit.claude.mode_02_deviation_evaluation": graphHandler,
+  "agentkit.claude.mode_03_clock_timeline": graphHandler,
+  "agentkit.claude.mode_04_nrc_notification": graphHandler,
+  "agentkit.claude.mode_05_procurement_flowdown": graphHandler,
+  "agentkit.claude.mode_06_cgd_review": graphHandler,
+  "agentkit.claude.mode_07_inspection_readiness": graphHandler,
+  "agentkit.claude.mode_08_design_change": graphHandler,
+  "agentkit.claude.mode_09_independent_review": graphHandler,
+  "agentkit.claude.mode_10_compliance_dashboard": graphHandler,
+  "agentkit.claude.mode_11_rules_reference": graphHandler,
+  "agentkit.method.part21_audit_method": policyHandler,
 });
 export function getExecutableSkillRoutes(): readonly string[] { return Object.keys(routeHandlers); }
 interface SkillTools { portfolio(): Promise<void>; graph(): Promise<void>; evidence(): Promise<void>; policy(): Promise<void> }

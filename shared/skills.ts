@@ -27,6 +27,12 @@ export interface AuditSkill {
   domain?: "part21" | "appendix-b" | "nuclear-overlay";
   requiredEvidence?: string[];
   definitionStatus?: "draft_candidate";
+  /** Claude-supplied operating mode number (1-11) when this contract implements that mode. */
+  claudeMode?: number;
+  /** Existing governed domain skills this mode orchestrates. */
+  delegatesTo?: string[];
+  /** Source package whose requirements this contract implements. */
+  sourceSkill?: string;
   clockPolicy?: { id: string; trigger: string; duration: string; deadlineBasis: "calendar_days" | "working_days" | "human_gate" }[];
 }
 

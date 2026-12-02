@@ -2,6 +2,8 @@ import { describe, it, expect, vi } from "vitest";
 import { createHash } from "node:crypto";
 import { auditSkills } from "../shared/skills";
 import { nuclearPart21Skills } from "../shared/nuclear-skills";
+import { claudePart21Modes } from "../shared/claude-part21-modes";
+import { part21MethodSkill } from "../shared/part21-method-skill";
 import { runAuditSkill, previewAuditSkill, validateSkillAnswers, selectGovernedSkill, finalizeAuditReport, prepareAuditReportSnapshot, simulateFullAuditExecution, getExecutableSkillRoutes } from "./agentkit";
 import { createAgentServices, validateAgentGraph, getAgentRuntimeMigrations, type AgentServices, type AgentGraph, type GovernedSkill } from "./agent-runtime";
 vi.mock("mysql2/promise", () => ({ createPool: vi.fn(() => { throw new Error("TEST GUARD: production database access forbidden"); }) }));
@@ -40,8 +42,8 @@ describe("required skill answers and exact selected contract", () => {
   });
 });
 describe("real tool dispatch and persistence", () => {
-  it("dispatches every core and nuclear route, carrying exact skill/hash and pending gate", async () => {
-    for (const skill of [...auditSkills, ...nuclearPart21Skills]) {
+  it("dispatches every core, nuclear and Claude mode route, carrying exact skill/hash and pending gate", async () => {
+    for (const skill of [...auditSkills, ...nuclearPart21Skills, ...claudePart21Modes, part21MethodSkill]) {
       const candidate = nuclearPart21Skills.includes(skill);
       const services = mockServices([row(skill, candidate)]);
       const result = await runAuditSkill({ ...input, skillId: skill.id, mode: candidate ? "preview" : "runtime" }, {}, undefined, services);
@@ -50,7 +52,7 @@ describe("real tool dispatch and persistence", () => {
       expect(result.skillRevision).toBe("test-governed-v4"); expect(result.skillHash).toMatch(/^[a-f0-9]{64}$/); expect(result.humanGate.status).toBe("pending"); expect(result.verdict).toBe("unknown");
       if (candidate) { expect(result.status).toBe("draft_preview"); expect(result.appliedSkill.configurationStatus).toBe("draft"); expect(result.appliedSkill.regulatoryApproval).toBe("not_approved_for_runtime"); }
     }
-    expect(getExecutableSkillRoutes()).toHaveLength(16);
+    expect(getExecutableSkillRoutes()).toHaveLength(31);
   });
   it("does not activate a draft candidate for runtime", async () => { await expect(runAuditSkill({ ...input, skillId: nuclearPart21Skills[0].id }, {}, undefined, mockServices([row(nuclearPart21Skills[0], true)]))).rejects.toThrow("not available"); });
   it("runs a separate draft preview without any writes", async () => {

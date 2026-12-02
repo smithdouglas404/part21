@@ -37,7 +37,7 @@ const VIEW_CONTEXT: Record<
   method: {
     label: "Part 21 method",
     description:
-      "The read-only method map. It shows the eleven-stage design, the five-phase rollup, the active skill catalog and every migration gap without creating stage work.",
+      "The read-only method map. It shows the eleven-stage design, the five-phase rollup, the active skill catalog and the stage and gate state recorded in the database.",
   },
   skills: {
     label: "Audit skills",
@@ -251,7 +251,7 @@ export function GovernanceHeader({
           <h2>{title}</h2>
           <Badge tone={tone}>{badge}</Badge>
           {stage && <Badge tone="muted">Derived from phase board</Badge>}
-          {!stage && <Badge tone="muted">No stage work created</Badge>}
+          {!stage && <Badge tone="muted">Method-wide view</Badge>}
         </div>
         <p>{stage ? stage.purpose : context.description}</p>
       </div>
@@ -275,7 +275,7 @@ export function GovernanceHeader({
         </div>
         <div className="governance-fact">
           <span>Human gate</span>
-          <strong>{gate ? gate.label : "No stage gate selected"}</strong>
+          <strong>{gate ? gate.label : "Stage gates open on the stage surface"}</strong>
           <small>
             {gate
               ? `Eligible roles: ${(gate.eligibleRoles ?? []).join(", ")} · segregation of duties ${gate.segregationOfDuties ? "required" : "not stated"}`
@@ -327,7 +327,7 @@ export function GovernanceHeader({
         )}
         <span className="governance-next">
           <ArrowRight size={13} />
-          {stage ? stage.nextAction : "Review the stage table and migration gaps in the method map."}
+          {stage ? stage.nextAction : "Review the stage table, governor bindings and gate state in the method map."}
         </span>
       </div>
     </section>
@@ -630,14 +630,16 @@ export function Method({
             The method is the audit. It is not eleven new navigation items and it is not
             eleven chatbots. This map shows the controlled stage design, the skill that
             governs each stage, the gate that must be decided, the clock that may apply and
-            the migration gaps that remain visible in the database.
+            the stage and gate state recorded in the database.
           </p>
           <div className="method-hero-badges">
             <Badge tone={governance.methodApproved ? "ok" : "warn"}>
               {governance.methodApproved ? "Approved method pack" : "Draft method pack"}
             </Badge>
             <Badge tone="info">10 CFR Part 21 + 10 CFR 50 Appendix B</Badge>
-            <Badge tone="muted">No stage work created</Badge>
+            <Badge tone={governance.governorConfiguredCount === governance.governorCount ? "ok" : "warn"}>
+              {governance.governorConfiguredCount}/{governance.governorCount} governors active
+            </Badge>
           </div>
         </div>
         <div className="method-hero-current">
@@ -833,13 +835,18 @@ export function Method({
         <div className="method-migration-note">
           <strong>Catalog accounting:</strong> {data.sourceHealth?.skillCatalogRows ?? 0} active
           rows = {governance.governorConfiguredCount} active stage governors +{" "}
-          {governance.subCapabilityConfiguredCount} sub-capabilities + 1 phase guide. The{" "}
+          {governance.subCapabilityConfiguredCount} shared sub-capabilities +{" "}
+          {data.governance?.claudeModeCount ?? 11} Claude mode skills + 1 parent method governor.
+          The phase guide is a separate rollup row and is not counted as a stage governor. The{" "}
           {governance.missingGovernorIds?.length ?? 0} missing governors are not active rows.
           <br />
-          <strong>Phase guide:</strong> <code>{governance.phaseGuide?.id}</code> is currently an
-          active skill row and must become the five-phase rollup configuration. The parent
-          method skill <code>{data.method.parentSkillId}</code> is{" "}
-          {governance.parentSkill?.configured ? "configured" : "not configured"}.
+          <strong>Phase guide:</strong> <code>{governance.phaseGuide?.id}</code> is the active
+          five-phase rollup guide. The parent method skill{" "}
+          <code>{data.method.parentSkillId}</code> is{" "}
+          {governance.parentSkill?.configured
+            ? `configured at ${governance.parentSkill.version}`
+            : "not configured"}
+          .
         </div>
       </Panel>
 

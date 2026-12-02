@@ -48,6 +48,9 @@ import { supervisePart21Case, supervisionStatus, temporalIsConfigured } from "..
 import { deleteUserConnector, getMuseSettings, getUserConnectorStatus, museReadiness, setMuseSettings, setUserConnector } from "../muse-settings";
 import { createPart21CaseRecord, getPart21Case, listPart21Cases, part21ClockBrief, part21ProcessReference, recordPart21Fact } from "../part21-case";
 import { getPart21Method } from "../part21-method";
+import { getClaudeProvenance, getSkillRegistry } from "../skill-registry";
+import { existsSync } from "node:fs";
+import { resolve } from "node:path";
 import { decideStageGate, getOperation, initializeStages, listOperations, listStages, programDashboard, recordStageEvidence, requireOperationRecordType, rulesReference, saveOperation, startStage, transitionOperation } from "../part21-operations";
 import { clockWorkerStatus, runClockWorkerOnce, startClockWorker } from "../part21-clock-worker";
 import { normalizePart21Citations } from "../part21-citation-normalize";
@@ -763,6 +766,24 @@ async function startServer() {
       const active = (await listControlledConfigurationPayloads<any>("skill")).map(row => ({ kind: row.kind, configId: row.configId, version: row.version, status: row.status, approvedBy: row.approvedBy, approvedAt: row.approvedAt, payload: row.payload }));
       res.json({ source: "mysql-database", scope: "10 CFR Part 21 with 10 CFR 50 Appendix B nuclear QA criteria", count: active.length, domains: { part21: active.filter(r => (r.payload as any)?.domain === "nuclear-part21").length, appendixB: active.filter(r => (r.payload as any)?.domain === "nuclear-appendix-b").length, method: active.filter(r => (r.payload as any)?.domain === "nuclear-qa-method").length }, skills: active });
     } catch (error) { res.status(503).json({ ok: false, error: error instanceof Error ? error.message : "Skill library unavailable" }); }
+  });
+  app.get("/api/skills/registry", async (_req, res) => {
+    try { res.json(await getSkillRegistry()); }
+    catch (error) { res.status(503).json({ ok: false, error: error instanceof Error ? error.message : "Skill registry unavailable" }); }
+  });
+  app.get("/api/skills/provenance", async (_req, res) => {
+    try { res.json(getClaudeProvenance()); }
+    catch (error) { res.status(503).json({ ok: false, error: error instanceof Error ? error.message : "Claude provenance unavailable" }); }
+  });
+  app.get("/api/skills/claude-export", async (_req, res) => {
+    const file = resolve(process.cwd(), "docs/skills/nuclear-part21-audit/export/nuclear-part21-audit.skill");
+    if (!existsSync(file)) return res.status(503).json({ ok: false, error: "Claude export has not been generated. Run pnpm export:claude." });
+    res.download(file, "nuclear-part21-audit.skill");
+  });
+  app.get("/api/skills/claude-export.zip", async (_req, res) => {
+    const file = resolve(process.cwd(), "docs/skills/nuclear-part21-audit/export/nuclear-part21-audit.zip");
+    if (!existsSync(file)) return res.status(503).json({ ok: false, error: "Claude export has not been generated. Run pnpm export:claude." });
+    res.download(file, "nuclear-part21-audit.zip");
   });
   app.get("/api/part21/agent-brief", async (req, res) => {
     try {

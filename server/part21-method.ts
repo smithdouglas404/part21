@@ -445,6 +445,7 @@ export async function getPart21Method(auditId: string) {
       phaseMisalignedUnresolved: governors.filter(governor => governor.configured && !governor.phaseAligned && !(stageInstanceByStage.get(governor.stage) && String(stageInstanceByStage.get(governor.stage)?.governorSkillId ?? "") === governor.skillId)).length,
       subCapabilityCount: subCapabilities.length,
       subCapabilityConfiguredCount: subCapabilities.filter(skill => skill.configured).length,
+      claudeModeCount: skills.filter(skill => Number((skill.payload as any)?.claudeMode) >= 1).length,
       phaseGuide,
       phaseGuideTargetRole: method.migration?.phaseGuide?.targetRole ?? "five-phase rollup configuration",
       citationCount: allCitations.length,

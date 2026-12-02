@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { Play, Workflow } from "lucide-react";
+import { Download, Play, ShieldCheck, Workflow } from "lucide-react";
 import {
   Badge,
   Empty,
@@ -30,6 +30,152 @@ function hasAnswer(value: any) {
       ? Boolean(value.trim())
       : value != null;
 }
+
+function SkillRegistryPanel() {
+  const registry = useResource("/api/skills/registry");
+  const provenance = useResource("/api/skills/provenance");
+  const counts = (registry.data?.counts ?? {}) as Row;
+  const claude = (registry.data?.claude ?? {}) as Row;
+  const modes: Row[] = Array.isArray(claude.modes) ? claude.modes : [];
+  const source = (provenance.data ?? {}) as Row;
+  const exportInfo = (source.export ?? {}) as Row;
+  const coverage = Number(counts.claudeModesCovered ?? 0);
+  const totalModes = Number(counts.claudeModes ?? 11);
+  const activeGoverned = Number(counts.activeGoverned ?? 0);
+  const activeSkills = Number(counts.activeSkills ?? 0);
+  const complete = coverage === totalModes && activeGoverned === activeSkills && activeSkills > 0;
+  return (
+    <Panel
+      title="Claude Part 21 skill registry"
+      subtitle="The exact uploaded Claude source, every registered mode, its governed revision and hash, and the importable package returned to Claude."
+      actions={
+        <Badge tone={complete ? "ok" : "warn"}>
+          {coverage}/{totalModes} modes · {activeGoverned}/{activeSkills} governed
+        </Badge>
+      }
+    >
+      <ResourceState resource={registry} />
+      <ResourceState resource={provenance} />
+      <div className="run-summary-grid">
+        <div className="run-summary">
+          <div>
+            <strong>
+              {coverage}/{totalModes}
+            </strong>
+            <Badge tone={coverage === totalModes ? "ok" : "warn"}>
+              Claude modes
+            </Badge>
+          </div>
+          <small>
+            Each mode is a separately governed skill contract with questions,
+            evidence, a human gate and an executable agent route.
+          </small>
+        </div>
+        <div className="run-summary">
+          <div>
+            <strong>
+              {activeGoverned}/{activeSkills}
+            </strong>
+            <Badge tone={complete ? "ok" : "warn"}>
+              Governance proof
+            </Badge>
+          </div>
+          <small>
+            Active skills with matching payload digests, reviews, activation
+            events and executable handlers.
+          </small>
+        </div>
+        <div className="run-summary">
+          <div>
+            <strong>{String(source.sourceSha256 ?? "not recorded").slice(0, 12)}…</strong>
+            <Badge tone={source.sourceHashMatches ? "ok" : "danger"}>
+              Claude source
+            </Badge>
+          </div>
+          <small>
+            {source.sourceBytes ?? 0} bytes retained exactly. Hash{" "}
+            {source.sourceHashMatches ? "matches the uploaded package." : "does not match the uploaded package."}
+          </small>
+        </div>
+        <div className="run-summary">
+          <div>
+            <strong>{exportInfo.skillPresent ? "Ready" : "Not generated"}</strong>
+            <Badge tone={exportInfo.skillPresent ? "ok" : "warn"}>
+              Claude export
+            </Badge>
+          </div>
+          <small>
+            {exportInfo.skillBytes ?? 0} byte .skill package with the exact
+            source, Part C integration, references and manifest.
+          </small>
+        </div>
+      </div>
+      <div className="skill-card-grid">
+        {modes.map(mode => {
+          const ready =
+            mode.registered &&
+            mode.active &&
+            mode.governanceVerified &&
+            mode.digestValid &&
+            mode.handlerPresent;
+          return (
+            <div className="skill-card" key={String(mode.mode)}>
+              <div className="skill-card-top">
+                <ShieldCheck size={14} />
+                <Badge tone={ready ? "ok" : "danger"}>
+                  Mode {String(mode.mode)}
+                </Badge>
+              </div>
+              <strong>{text(mode.name)}</strong>
+              <small>
+                {text(mode.skillId)} · {text(mode.version)}
+              </small>
+              <small>
+                {mode.questionCount ?? 0} questions ·{" "}
+                {Array.isArray(mode.requiredEvidence)
+                  ? mode.requiredEvidence.length
+                  : 0}{" "}
+                evidence requirements
+              </small>
+              <small>
+                Route {text(mode.route)} · {ready ? "governed and executable" : "not ready"}
+              </small>
+            </div>
+          );
+        })}
+      </div>
+      <div className="assurance-form">
+        <p className="muted-copy">
+          The export preserves the uploaded Claude source byte-for-byte and adds
+          a Part C implementation record covering the eleven modes, the live
+          application endpoints, the MCP tool families, the evidence contract,
+          the human gates and the method binding. The package is importable as a
+          Claude skill and is safe to send back for review.
+        </p>
+        <div>
+          <a className="primary-button" href="/api/skills/claude-export">
+            <Download size={13} /> Download .skill
+          </a>{" "}
+          <a className="ghost-button" href="/api/skills/claude-export.zip">
+            <Download size={13} /> Download .zip
+          </a>
+        </div>
+        <small>
+          Export SHA-256: {text(exportInfo.skillSha256, "not generated")} ·
+          Source SHA-256: {text(source.sourceSha256, "not recorded")}
+        </small>
+      </div>
+      <details className="technical-details">
+        <summary>
+          Exact registry proof, provenance record and draft history
+        </summary>
+        <Json value={registry.data} title="Live governed skill registry" />
+        <Json value={provenance.data} title="Claude source provenance and export hashes" />
+      </details>
+    </Panel>
+  );
+}
+
 export function Skills({
   auditId,
   findingId,
@@ -155,6 +301,7 @@ export function Skills({
   }, [initialSkillId, library.data]);
   return (
     <div className="view-stack">
+      <SkillRegistryPanel />
       <Panel
         title="Audit phase flow / PERT"
         subtitle="Phases and dependencies are read from controlled configuration. Presence in the library does not mean executed or complete."

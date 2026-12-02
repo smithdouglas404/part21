@@ -134,6 +134,18 @@ export function createDomainStore(dependencies: { database: () => StoreSqlDataba
   async function getDomainRecord<T extends Record<string, unknown>>(recordType: string, recordId: string, auditId?: string): Promise<T | null> {
     return (await readEnvelope<T>(recordType, recordId, auditId))?.payload ?? null;
   }
+  /**
+   * Resolve a retained evidence or attachment record by its globally unique ID when the caller
+   * does not yet know the owning audit. Configuration governance uses this only after it has
+   * matched a current access grant, so the returned auditId becomes the scope proof. Writes still
+   * require an explicit audit through writeDomainRecord.
+   */
+  async function getRetainedRecord<T extends Record<string, unknown>>(recordType: "evidence" | "attachment", recordId: string): Promise<(T & { auditId: string | null; recordId: string }) | null> {
+    requireStoreId(recordType, "recordType"); requireStoreId(recordId, "recordId");
+    const [rows] = await dependencies.database().query("SELECT record_id, audit_id, payload FROM part21_domain_records WHERE record_type=? AND record_id=? LIMIT 1", [recordType, recordId]);
+    if (!rows[0]) return null;
+    return { ...parseStorePayload(rows[0].payload), auditId: rows[0].audit_id ?? null, recordId: rows[0].record_id } as T & { auditId: string | null; recordId: string };
+  }
   async function listDomainRecords<T extends Record<string, unknown>>(recordType: string, auditId?: string): Promise<T[]> {
     requireStoreId(recordType, "recordType");
     if (auditId !== undefined) await requireAudit(auditId);
@@ -241,11 +253,11 @@ export function createDomainStore(dependencies: { database: () => StoreSqlDataba
     const run = async (transaction: DomainTransaction) => ({ record: await writeDomainRecord(record, { ...options, transaction }), event: await appendDomainEventInTransaction(transaction, event) });
     return options.transaction ? run(options.transaction) : withDomainTransaction(run);
   }
-  return { ensureDomainStore, withDomainTransaction, appendDomainEventInTransaction, writeDomainRecordWithEvent, requireAudit, getDomainRecordScoped, getDomainRecord, getDomainRecordEnvelopeScoped, listDomainRecords, writeDomainRecord, upsertDomainRecord, listDomainRecordRevisions, getDomainPortfolio, listAudits, getDomainStoreStatus };
+  return { ensureDomainStore, withDomainTransaction, appendDomainEventInTransaction, writeDomainRecordWithEvent, requireAudit, getDomainRecordScoped, getDomainRecord, getRetainedRecord, getDomainRecordEnvelopeScoped, listDomainRecords, writeDomainRecord, upsertDomainRecord, listDomainRecordRevisions, getDomainPortfolio, listAudits, getDomainStoreStatus };
 }
 export type DomainTransactionalEvent = { id: string; type: string; actor: string; auditId?: string | null; entityId?: string | null; occurredAt?: string; payload: Record<string, unknown> };
 const domainStore = createDomainStore({ database: getStoreDatabase });
-export const { ensureDomainStore, withDomainTransaction, appendDomainEventInTransaction, writeDomainRecordWithEvent, requireAudit, getDomainRecordScoped, getDomainRecord, getDomainRecordEnvelopeScoped, listDomainRecords, writeDomainRecord, upsertDomainRecord, listDomainRecordRevisions, getDomainPortfolio, listAudits, getDomainStoreStatus } = domainStore;
+export const { ensureDomainStore, withDomainTransaction, appendDomainEventInTransaction, writeDomainRecordWithEvent, requireAudit, getDomainRecordScoped, getDomainRecord, getRetainedRecord, getDomainRecordEnvelopeScoped, listDomainRecords, writeDomainRecord, upsertDomainRecord, listDomainRecordRevisions, getDomainPortfolio, listAudits, getDomainStoreStatus } = domainStore;
 export type AdministrativeRecordType = (typeof globalAdministrativeRecordTypes)[number];
 /** Only server-authenticated administrative callers may use these helpers. */
 export async function getAdministrativeRecord<T extends Record<string, unknown>>(recordType: AdministrativeRecordType, recordId: string): Promise<T | null> {

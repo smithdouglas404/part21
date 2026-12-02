@@ -1,5 +1,5 @@
 import { configureConfigurationGovernance, getGovernanceRepository } from "./config-governance";
-import { getDomainRecord, getPersonRecord, listAudits, listDomainRecords } from "./domain-store";
+import { getPersonRecord, getRetainedRecord, listAudits, listDomainRecords } from "./domain-store";
 
 /**
  * Configure the controlled-configuration review service once at server startup.
@@ -32,7 +32,7 @@ export function configurePart21ConfigurationGovernance() {
       const person = await getPersonRecord<Record<string, unknown>>(principal.personId);
       if (!person || person.active === false) throw new Error("The configuration reviewer is not active in the controlled directory.");
       if (person.synthetic) throw new Error("A synthetic directory person cannot establish a qualified configuration reviewer. Register the actual person and retained qualification evidence.");
-      const evidence = await getDomainRecord("evidence", evidenceId) ?? await getDomainRecord("attachment", evidenceId);
+      const evidence = await getRetainedRecord("evidence", evidenceId) ?? await getRetainedRecord("attachment", evidenceId);
       if (!evidence) throw new Error("Qualification evidence does not exist in the retained evidence or attachment register.");
       const grants = await listDomainRecords<any>("access_grant");
       const current = grants.some(grant =>
@@ -56,7 +56,7 @@ export function configurePart21ConfigurationGovernance() {
       if (!grant) throw new Error("The persisted approval's reviewer qualification is no longer current.");
       const person = await getPersonRecord<Record<string, unknown>>(grant.personId);
       if (!person || person.active === false || person.synthetic) throw new Error("The persisted approval's reviewer is not an active, non-synthetic person.");
-      const evidence = await getDomainRecord("evidence", review.qualificationEvidenceId) ?? await getDomainRecord("attachment", review.qualificationEvidenceId);
+      const evidence = await getRetainedRecord("evidence", review.qualificationEvidenceId) ?? await getRetainedRecord("attachment", review.qualificationEvidenceId);
       if (!evidence) throw new Error("The persisted approval's qualification evidence is no longer retained.");
     },
     async requireAudit(auditId) {
@@ -67,7 +67,7 @@ export function configurePart21ConfigurationGovernance() {
       if (!version.payload || typeof version.payload !== "object") throw new Error("Controlled configuration payload must be a JSON object.");
       if (!acceptanceEvidenceIds.length) throw new Error("At least one retained acceptance-evidence record is required.");
       for (const id of acceptanceEvidenceIds) {
-        const evidence = await getDomainRecord("evidence", id) ?? await getDomainRecord("attachment", id);
+        const evidence = await getRetainedRecord("evidence", id) ?? await getRetainedRecord("attachment", id);
         if (!evidence) throw new Error(`Acceptance evidence ${id} is not retained in the evidence or attachment register.`);
       }
     },

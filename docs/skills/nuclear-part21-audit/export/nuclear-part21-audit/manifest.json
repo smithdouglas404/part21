@@ -1,0 +1,455 @@
+{
+  "name": "nuclear-part21-audit",
+  "version": "2.0.0",
+  "generatedAt": "2026-12-02T17:50:08.373Z",
+  "format": "claude-skill",
+  "entrypoint": "SKILL.md",
+  "source": {
+    "skill": "nuclear-part21-audit",
+    "sha256": "d0c4b70327c2901264bdc26fa643f3841e4c8f73e69dfe33e2f15e78d11f29b5",
+    "bytes": 50992,
+    "retainedPath": "docs/skills/nuclear-part21-audit/source/CLAUDE-SKILL.md",
+    "hashMatches": true
+  },
+  "implementation": {
+    "application": "Part 21 Assurance OS",
+    "publicUrl": "https://part21ops-l6crvfht.manus.space",
+    "registry": "https://part21ops-l6crvfht.manus.space/api/skills/registry",
+    "provenance": "https://part21ops-l6crvfht.manus.space/api/skills/provenance",
+    "export": "https://part21ops-l6crvfht.manus.space/api/skills/claude-export",
+    "modeCoverage": "11/11",
+    "activeSkills": 31,
+    "activeGovernedSkills": 31,
+    "allClaudeModesCovered": true,
+    "allActiveGoverned": true
+  },
+  "modes": [
+    {
+      "mode": 1,
+      "name": "Part 21 program audit",
+      "skillId": "part21-mode-01-program-audit",
+      "contract": "P21-CLAUDE-MODE-01",
+      "route": "agentkit.claude.mode_01_program_audit",
+      "agent": "part21-program-audit-agent",
+      "registered": true,
+      "active": true,
+      "governanceVerified": true,
+      "digestValid": true,
+      "handlerPresent": true,
+      "questionCount": 4,
+      "requiredEvidence": [
+        "approved-audit-plan",
+        "regulatory-basis-crosswalk",
+        "sampling-rationale",
+        "program-procedure-records",
+        "finding-evidence-register"
+      ],
+      "delegatesTo": [
+        "part21-applicability",
+        "frame-scope",
+        "evidence-intake",
+        "finding-challenge",
+        "readiness-close"
+      ],
+      "humanGate": "The audit lead and a qualified nuclear quality reviewer approve the audit scope, sampling rationale, findings and report disposition.",
+      "version": "P21-CLAUDE-MODE-01.1",
+      "sourceSha256": "e47513b4395a2ba2f0456277e2df03cbd8f41ee74800f8cbf3ad131a60c4e10a"
+    },
+    {
+      "mode": 2,
+      "name": "Part 21 deviation evaluation",
+      "skillId": "part21-mode-02-deviation-evaluation",
+      "contract": "P21-CLAUDE-MODE-02",
+      "route": "agentkit.claude.mode_02_deviation_evaluation",
+      "agent": "part21-deviation-evaluation-agent",
+      "registered": true,
+      "active": true,
+      "governanceVerified": true,
+      "digestValid": true,
+      "handlerPresent": true,
+      "questionCount": 4,
+      "requiredEvidence": [
+        "condition-description",
+        "component-or-activity-identity",
+        "safety-function-analysis",
+        "discovery-record",
+        "disposition-rationale"
+      ],
+      "delegatesTo": [
+        "part21-deviation-screening",
+        "part21-substantial-safety-hazard",
+        "finding-challenge"
+      ],
+      "humanGate": "A qualified nuclear quality or legal reviewer approves the reportability disposition and the substantial-safety-hazard rationale.",
+      "version": "P21-CLAUDE-MODE-02.1",
+      "sourceSha256": "2ae81d13fd307d3eeda0be8931f754ee61276fc07a8241cd6a0f3a58758e7dac"
+    },
+    {
+      "mode": 3,
+      "name": "Part 21 clock and timeline",
+      "skillId": "part21-mode-03-clock-timeline",
+      "contract": "P21-CLAUDE-MODE-03",
+      "route": "agentkit.claude.mode_03_clock_timeline",
+      "agent": "part21-clock-timeline-agent",
+      "registered": true,
+      "active": true,
+      "governanceVerified": true,
+      "digestValid": true,
+      "handlerPresent": true,
+      "questionCount": 4,
+      "requiredEvidence": [
+        "discovery-event-record",
+        "approved-business-calendar",
+        "clock-policy-version",
+        "notification-log",
+        "time-zone-and-calendar-basis"
+      ],
+      "delegatesTo": [
+        "part21-discovery-clock",
+        "part21-notification"
+      ],
+      "humanGate": "A qualified quality reviewer confirms the discovery event, calendar basis and any clock adjustment before the deadline is relied upon.",
+      "version": "P21-CLAUDE-MODE-03.1",
+      "sourceSha256": "4a713d45a41d440a710ac59cf3112d1ed8161ebce000ec1959bb407c926c68f3"
+    },
+    {
+      "mode": 4,
+      "name": "NRC notification package",
+      "skillId": "part21-mode-04-nrc-notification",
+      "contract": "P21-CLAUDE-MODE-04",
+      "route": "agentkit.claude.mode_04_nrc_notification",
+      "agent": "part21-nrc-notification-agent",
+      "registered": true,
+      "active": true,
+      "governanceVerified": true,
+      "digestValid": true,
+      "handlerPresent": true,
+      "questionCount": 4,
+      "requiredEvidence": [
+        "reportability-decision",
+        "notification-draft",
+        "responsible-officer-approval",
+        "transmission-record",
+        "affected-population-list"
+      ],
+      "delegatesTo": [
+        "part21-notification",
+        "part21-postings-communications",
+        "part21-substantial-safety-hazard"
+      ],
+      "humanGate": "The responsible officer and qualified quality or legal reviewer approve the notification content before transmission.",
+      "version": "P21-CLAUDE-MODE-04.1",
+      "sourceSha256": "6b051129f95385f76c8772594def61e8d5d203b9121323a8c5ef14d5c661a74d"
+    },
+    {
+      "mode": 5,
+      "name": "Procurement flowdown review",
+      "skillId": "part21-mode-05-procurement-flowdown",
+      "contract": "P21-CLAUDE-MODE-05",
+      "route": "agentkit.claude.mode_05_procurement_flowdown",
+      "agent": "part21-procurement-flowdown-agent",
+      "registered": true,
+      "active": true,
+      "governanceVerified": true,
+      "digestValid": true,
+      "handlerPresent": true,
+      "questionCount": 4,
+      "requiredEvidence": [
+        "purchase-order",
+        "supplier-quality-agreement",
+        "flowdown-clause-matrix",
+        "sub-tier-supplier-list",
+        "supplier-acknowledgement"
+      ],
+      "delegatesTo": [
+        "supplier-evaluation-transfer",
+        "commercial-grade-dedication",
+        "appendix-b-interface-control"
+      ],
+      "humanGate": "The procurement quality lead and supplier quality reviewer approve the flowdown adequacy determination.",
+      "version": "P21-CLAUDE-MODE-05.1",
+      "sourceSha256": "ce80d2f92070c7ea0aba2960c55c1872e490678375aad19dfd55ccdcc2f78047"
+    },
+    {
+      "mode": 6,
+      "name": "Commercial grade dedication review",
+      "skillId": "part21-mode-06-cgd-review",
+      "contract": "P21-CLAUDE-MODE-06",
+      "route": "agentkit.claude.mode_06_cgd_review",
+      "agent": "part21-cgd-review-agent",
+      "registered": true,
+      "active": true,
+      "governanceVerified": true,
+      "digestValid": true,
+      "handlerPresent": true,
+      "questionCount": 4,
+      "requiredEvidence": [
+        "item-identification",
+        "safety-function-requirement",
+        "critical-characteristics-list",
+        "dedication-method-basis",
+        "acceptance-test-results",
+        "supplier-commercial-grade-evidence"
+      ],
+      "delegatesTo": [
+        "commercial-grade-dedication",
+        "appendix-b-interface-control",
+        "trace-chain"
+      ],
+      "humanGate": "A qualified nuclear quality engineer approves the critical characteristics, dedication method and acceptance criteria.",
+      "version": "P21-CLAUDE-MODE-06.1",
+      "sourceSha256": "7981030c7d79373271d127d4bde468563f2ea3f5164e9fad2b42715d5d548d01"
+    },
+    {
+      "mode": 7,
+      "name": "Inspection readiness (IP 36100)",
+      "skillId": "part21-mode-07-inspection-readiness",
+      "contract": "P21-CLAUDE-MODE-07",
+      "route": "agentkit.claude.mode_07_inspection_readiness",
+      "agent": "part21-inspection-readiness-agent",
+      "registered": true,
+      "active": true,
+      "governanceVerified": true,
+      "digestValid": true,
+      "handlerPresent": true,
+      "questionCount": 4,
+      "requiredEvidence": [
+        "inspection-readiness-plan",
+        "evidence-index",
+        "interview-preparation-record",
+        "open-corrective-action-list",
+        "records-retrieval-test"
+      ],
+      "delegatesTo": [
+        "readiness-close",
+        "appendix-b-records-audit",
+        "part21-postings-communications",
+        "part21-notification"
+      ],
+      "humanGate": "The responsible officer and quality manager accept the readiness position and any open corrective actions before the inspection.",
+      "version": "P21-CLAUDE-MODE-07.1",
+      "sourceSha256": "2632a3f56bf3f3a42eab73a2c047b370577221e177fc4efa5046b2d8264885fc"
+    },
+    {
+      "mode": 8,
+      "name": "Design change Part 21 screen",
+      "skillId": "part21-mode-08-design-change",
+      "contract": "P21-CLAUDE-MODE-08",
+      "route": "agentkit.claude.mode_08_design_change",
+      "agent": "part21-design-change-agent",
+      "registered": true,
+      "active": true,
+      "governanceVerified": true,
+      "digestValid": true,
+      "handlerPresent": true,
+      "questionCount": 4,
+      "requiredEvidence": [
+        "change-request",
+        "design-basis-comparison",
+        "affected-item-list",
+        "configuration-impact-analysis",
+        "design-authority-approval"
+      ],
+      "delegatesTo": [
+        "appendix-b-interface-control",
+        "part21-applicability",
+        "trace-chain",
+        "part21-deviation-screening"
+      ],
+      "humanGate": "The design authority and a qualified nuclear quality reviewer approve the Part 21 screen and the configuration-control disposition.",
+      "version": "P21-CLAUDE-MODE-08.1",
+      "sourceSha256": "55bf1636e36023b28b1aaffc9ea727865e0dadf3e6e46df9061f2c334f5d4391"
+    },
+    {
+      "mode": 9,
+      "name": "Independent Part 21 review",
+      "skillId": "part21-mode-09-independent-review",
+      "contract": "P21-CLAUDE-MODE-09",
+      "route": "agentkit.claude.mode_09_independent_review",
+      "agent": "part21-independent-review-agent",
+      "registered": true,
+      "active": true,
+      "governanceVerified": true,
+      "digestValid": true,
+      "handlerPresent": true,
+      "questionCount": 4,
+      "requiredEvidence": [
+        "review-scope",
+        "author-independent-attestation",
+        "source-evidence-index",
+        "alternative-analysis",
+        "review-conclusion"
+      ],
+      "delegatesTo": [
+        "finding-challenge",
+        "part21-substantial-safety-hazard",
+        "readiness-close"
+      ],
+      "humanGate": "An independent reviewer who did not author the decision signs the review conclusion and any dissent.",
+      "version": "P21-CLAUDE-MODE-09.1",
+      "sourceSha256": "2810cd859f023c964263e818a6469ab8e4230c844a95955ad7c21f4f4c71a84f"
+    },
+    {
+      "mode": 10,
+      "name": "Part 21 compliance dashboard",
+      "skillId": "part21-mode-10-compliance-dashboard",
+      "contract": "P21-CLAUDE-MODE-10",
+      "route": "agentkit.claude.mode_10_compliance_dashboard",
+      "agent": "part21-compliance-dashboard-agent",
+      "registered": true,
+      "active": true,
+      "governanceVerified": true,
+      "digestValid": true,
+      "handlerPresent": true,
+      "questionCount": 4,
+      "requiredEvidence": [
+        "dashboard-metric-definitions",
+        "source-record-lineage",
+        "open-item-register",
+        "clock-status-snapshot",
+        "management-review-record"
+      ],
+      "delegatesTo": [
+        "readiness-close",
+        "part21-notification",
+        "evidence-intake",
+        "supplier-evaluation-transfer"
+      ],
+      "humanGate": "The quality manager accepts the dashboard position and the actions assigned for every red or unknown indicator.",
+      "version": "P21-CLAUDE-MODE-10.1",
+      "sourceSha256": "8d05015aa9d9acc9e3e40721b2721891947d999a052ef72ead98a8cc726d7470"
+    },
+    {
+      "mode": 11,
+      "name": "Part 21 rules reference",
+      "skillId": "part21-mode-11-rules-reference",
+      "contract": "P21-CLAUDE-MODE-11",
+      "route": "agentkit.claude.mode_11_rules_reference",
+      "agent": "part21-rules-reference-agent",
+      "registered": true,
+      "active": true,
+      "governanceVerified": true,
+      "digestValid": true,
+      "handlerPresent": true,
+      "questionCount": 4,
+      "requiredEvidence": [
+        "resolved-provision-id",
+        "ecfr-currency-check",
+        "client-interpretation-record",
+        "question-and-answer-record"
+      ],
+      "delegatesTo": [
+        "part21-applicability",
+        "part21-deviation-screening",
+        "part21-notification"
+      ],
+      "humanGate": "A qualified nuclear quality or legal reviewer confirms any interpretation that will be used in a decision.",
+      "version": "P21-CLAUDE-MODE-11.1",
+      "sourceSha256": "53af221e7ab8b4ce52e345d5780d5fd89e0ba3a9e03790548c1f6878070fc296"
+    }
+  ],
+  "stages": [
+    {
+      "stage": 1,
+      "title": "Applicability and scope",
+      "governorSkillId": "part21-applicability",
+      "governorVersion": "P21-NUCLEAR-APPLICABILITY-01.1",
+      "phase": "scope",
+      "humanGate": "Qualified reviewer confirms scope and any exclusion"
+    },
+    {
+      "stage": 2,
+      "title": "Regulatory basis and obligations",
+      "governorSkillId": "p21-stage-02-regulatory-basis",
+      "governorVersion": "P21-STAGE-02-REGULATORY-BASIS-01.draft-1.owner-review-1",
+      "phase": "scope",
+      "humanGate": "Regulatory or quality reviewer approves the obligation baseline"
+    },
+    {
+      "stage": 3,
+      "title": "Audit design and independence",
+      "governorSkillId": "p21-stage-03-audit-design",
+      "governorVersion": "P21-STAGE-03-AUDIT-DESIGN-01.draft-1.owner-review-1",
+      "phase": "scope",
+      "humanGate": "Audit lead and quality manager approve the plan and independence"
+    },
+    {
+      "stage": 4,
+      "title": "Control and process mapping",
+      "governorSkillId": "p21-stage-04-control-mapping",
+      "governorVersion": "P21-STAGE-04-CONTROL-MAPPING-01.draft-1.owner-review-1",
+      "phase": "evidence",
+      "humanGate": "Process owner and audit lead accept the control map"
+    },
+    {
+      "stage": 5,
+      "title": "Evidence acquisition and sufficiency",
+      "governorSkillId": "evidence-intake",
+      "governorVersion": "P21-SKILL-EVIDENCE-02.1",
+      "phase": "evidence",
+      "humanGate": "Evidence owner and audit lead confirm sufficiency or record the gap"
+    },
+    {
+      "stage": 6,
+      "title": "Traceability and genealogy",
+      "governorSkillId": "trace-chain",
+      "governorVersion": "P21-SKILL-TRACE-03.1",
+      "phase": "traceability",
+      "humanGate": "Quality reviewer accepts the trace boundary and unresolved edges"
+    },
+    {
+      "stage": 7,
+      "title": "Supplier and external change oversight",
+      "governorSkillId": "supplier-evaluation-transfer",
+      "governorVersion": "P21-NUCLEAR-SUPPLIER-06.1",
+      "phase": "traceability",
+      "humanGate": "Supplier quality and licensee quality approve transfer, acceptance or escalation"
+    },
+    {
+      "stage": 8,
+      "title": "Records, data integrity and retention",
+      "governorSkillId": "appendix-b-records-audit",
+      "governorVersion": "P21-NUCLEAR-RECORDS-10.1",
+      "phase": "traceability",
+      "humanGate": "Quality records owner and lead auditor accept completeness and retrievability"
+    },
+    {
+      "stage": 9,
+      "title": "Nonconformance evaluation and findings",
+      "governorSkillId": "finding-challenge",
+      "governorVersion": "P21-SKILL-FINDING-04.1",
+      "phase": "findings",
+      "humanGate": "Audit lead approves severity, wording and owner before issue"
+    },
+    {
+      "stage": 10,
+      "title": "Reportability, notification and clocks",
+      "governorSkillId": "part21-notification",
+      "governorVersion": "P21-NUCLEAR-NOTIFY-05.1",
+      "phase": "findings",
+      "humanGate": "Responsible officer or designated person approves notification, interim report or documented non-notification"
+    },
+    {
+      "stage": 11,
+      "title": "Corrective action, report, approval and closure",
+      "governorSkillId": "readiness-close",
+      "governorVersion": "P21-SKILL-CLOSE-05.1",
+      "phase": "closure",
+      "humanGate": "Audit lead and quality approver sign the report; records owner confirms retention"
+    }
+  ],
+  "files": [
+    "SKILL.md",
+    "manifest.json",
+    "references/CLAUDE-SKILL.md",
+    "references/claude-mode-coverage.md",
+    "references/part21-assurance-os-method.md",
+    "references/user-guide.md",
+    "references/provenance.json"
+  ],
+  "limits": [
+    "Not legal advice and not an NRC approval.",
+    "Part 21 applicability, reportability and notification decisions require qualified human review.",
+    "External ERP, supplier, document-control, HR and configuration systems require configured adapters before live data can be claimed."
+  ]
+}

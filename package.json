@@ -19,7 +19,11 @@
     "build:temporal": "tsx server/temporal/build.ts",
     "start:stack": "bash scripts/start-stack.sh",
     "test:api": "tsx scripts/api-json-contract.ts",
-    "seed:method": "tsx scripts/seed-part21-method.ts"
+    "seed:method": "tsx scripts/seed-part21-method.ts",
+    "activate:catalog": "tsx scripts/activate-part21-catalog.ts",
+    "export:claude": "tsx scripts/export-claude-skill.ts",
+    "verify:claude": "tsx scripts/verify-claude-skill.ts",
+    "verify:claude-execution": "tsx scripts/verify-claude-mode-execution.ts"
   },
   "dependencies": {
     "@aws-sdk/client-s3": "^3.1164.0",

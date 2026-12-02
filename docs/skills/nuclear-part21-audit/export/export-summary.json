@@ -1,0 +1,11 @@
+{
+  "generatedAt": "2026-12-02T17:50:08.373Z",
+  "packageRoot": "/home/ubuntu/part21ops/docs/skills/nuclear-part21-audit/export/nuclear-part21-audit",
+  "skillPath": "/home/ubuntu/part21ops/docs/skills/nuclear-part21-audit/export/nuclear-part21-audit.skill",
+  "zipPath": "/home/ubuntu/part21ops/docs/skills/nuclear-part21-audit/export/nuclear-part21-audit.zip",
+  "skillBytes": 54801,
+  "skillSha256": "c0764ebd9cfd1349a54c3cf36b45524f5ae37cfeafc8c13433fec3bed6166797",
+  "sourceSha256": "d0c4b70327c2901264bdc26fa643f3841e4c8f73e69dfe33e2f15e78d11f29b5",
+  "modeCoverage": "11/11",
+  "activeGovernedSkills": "31/31"
+}

@@ -1,0 +1,48 @@
+{
+  "sourceSkill": "nuclear-part21-audit",
+  "sourceType": "Claude skill package",
+  "originalFile": "nuclear-part21-audit.skill",
+  "originalArchive": "/home/ubuntu/upload/nuclear-part21-audit.skill",
+  "sourcePathInArchive": "nuclear-part21-audit/SKILL.md",
+  "retainedCopy": "docs/skills/nuclear-part21-audit/source/CLAUDE-SKILL.md",
+  "sourceSha256": "d0c4b70327c2901264bdc26fa643f3841e4c8f73e69dfe33e2f15e78d11f29b5",
+  "sourceBytes": 50992,
+  "importedAt": "2026-12-02T12:22:00.000Z",
+  "importedBy": "Part 21 Assurance OS configuration migration",
+  "frontmatter": {
+    "name": "nuclear-part21-audit",
+    "description": "Audit 10 CFR Part 21 programs and run Part 21 work: deviation evaluations, reportability calls, 60-day/2-day/30-day clocks, NRC notification drafts, procurement flowdown, CGD reviews, NRC IP 36100 mock inspections."
+  },
+  "structure": {
+    "partA": "Operating instructions for Claude, sections A1-A16",
+    "partB": "User guide, sections B1-B9"
+  },
+  "modes": [
+    { "mode": 1, "name": "Program Audit", "appSkillId": "part21-mode-01-program-audit", "contract": "P21-CLAUDE-MODE-01", "route": "agentkit.claude.mode_01_program_audit" },
+    { "mode": 2, "name": "Deviation Evaluation", "appSkillId": "part21-mode-02-deviation-evaluation", "contract": "P21-CLAUDE-MODE-02", "route": "agentkit.claude.mode_02_deviation_evaluation" },
+    { "mode": 3, "name": "Clock / Timeline", "appSkillId": "part21-mode-03-clock-timeline", "contract": "P21-CLAUDE-MODE-03", "route": "agentkit.claude.mode_03_clock_timeline" },
+    { "mode": 4, "name": "NRC Notification Draft", "appSkillId": "part21-mode-04-nrc-notification", "contract": "P21-CLAUDE-MODE-04", "route": "agentkit.claude.mode_04_nrc_notification" },
+    { "mode": 5, "name": "Procurement Flowdown Review", "appSkillId": "part21-mode-05-procurement-flowdown", "contract": "P21-CLAUDE-MODE-05", "route": "agentkit.claude.mode_05_procurement_flowdown" },
+    { "mode": 6, "name": "CGD Package Review", "appSkillId": "part21-mode-06-cgd-review", "contract": "P21-CLAUDE-MODE-06", "route": "agentkit.claude.mode_06_cgd_review" },
+    { "mode": 7, "name": "Inspection Readiness", "appSkillId": "part21-mode-07-inspection-readiness", "contract": "P21-CLAUDE-MODE-07", "route": "agentkit.claude.mode_07_inspection_readiness" },
+    { "mode": 8, "name": "Design-Change Screen", "appSkillId": "part21-mode-08-design-change", "contract": "P21-CLAUDE-MODE-08", "route": "agentkit.claude.mode_08_design_change" },
+    { "mode": 9, "name": "Independent Review", "appSkillId": "part21-mode-09-independent-review", "contract": "P21-CLAUDE-MODE-09", "route": "agentkit.claude.mode_09_independent_review" },
+    { "mode": 10, "name": "Compliance Dashboard", "appSkillId": "part21-mode-10-compliance-dashboard", "contract": "P21-CLAUDE-MODE-10", "route": "agentkit.claude.mode_10_compliance_dashboard" },
+    { "mode": 11, "name": "Rules Reference", "appSkillId": "part21-mode-11-rules-reference", "contract": "P21-CLAUDE-MODE-11", "route": "agentkit.claude.mode_11_rules_reference" }
+  ],
+  "guardrailsImplemented": [
+    "Human decision authority is encoded as a required humanGate on every mode.",
+    "Every mode requires exact regulatory citations and a retained evidence set.",
+    "Currency checking is an explicit evidence requirement in Rules Reference.",
+    "The app refuses to invent evidence; missing evidence remains unknown and blocks completion.",
+    "Sensitive procurement and nonconformance material stays in the audit-scoped evidence register.",
+    "Reportability remains fail-safe and is never issued by the agent.",
+    "Every generated artifact carries the not-legal-advice and qualified-reviewer limitation."
+  ],
+  "mergedImplementation": {
+    "path": "docs/skills/nuclear-part21-audit/SKILL.md",
+    "sha256": "a34ef8091e56f1d2f3a4e5c965f0c6ffb038e370c31ed628255b123b4b923730",
+    "bytes": 36776,
+    "note": "This is the earlier enriched repository copy. It is not byte-identical to the uploaded Claude source. The exact uploaded source is preserved at source/CLAUDE-SKILL.md and is the provenance anchor for the eleven registered mode contracts."
+  }
+}
