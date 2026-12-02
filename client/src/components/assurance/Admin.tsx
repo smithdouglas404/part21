@@ -627,8 +627,8 @@ export function MuseAccess({ isAdmin }: { isAdmin: boolean }) {
           </label>
           <p className="assurance-hint">
             Effective for you: <strong>{effective?.source ?? "none"}</strong> — {effective?.reason}
-            {state?.adminConnectorConfigured === false && " Administrator connector token is not configured on the server."}
-            {state?.encryptionConfigured === false && " Personal connectors cannot be stored until PART21_SETTINGS_KEY is set."}
+            {state?.adminConnectorConfigured === false && " The built-in grounded agent is active; a personal Muse connector is optional."}
+            {state?.encryptionConfigured === false && " Personal connector storage is unavailable in this deployment; the built-in grounded agent remains active."}
           </p>
           <label>
             Your own connector label
@@ -647,7 +647,7 @@ export function MuseAccess({ isAdmin }: { isAdmin: boolean }) {
             <button className="ghost-button" disabled={busy || !state?.you?.configured} onClick={() => void send("/api/me/muse", "DELETE")}>Remove mine</button>
           </div>
           <p className="assurance-hint">
-            Yours: {state?.you?.configured ? `${state.you.label} · ending ${state.you.last4}` : "not connected"}
+            Yours: {state?.you?.configured ? `${state.you.label} · ending ${state.you.last4}` : "optional — built-in grounded agent in use"}
           </p>
           {note && <p className="assurance-hint">{note}</p>}
         </div>

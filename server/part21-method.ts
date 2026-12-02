@@ -4,6 +4,7 @@ import { listAuditGraphProjection } from "./graph-store";
 import { getDomainPortfolio, listDomainRecords } from "./domain-store";
 import { listSourceSnapshots } from "./regulatory-source";
 import { part21ClockBrief } from "./part21-case";
+import { supervisionStatus } from "./part21-supervision";
 
 type MethodStage = {
   stage: number;
@@ -226,6 +227,26 @@ export async function getPart21Method(auditId: string) {
       capturedAt: null,
       error: error instanceof Error ? error.message : "Graph projection unavailable",
     }));
+  const clockCases = Array.isArray(clockBrief?.cases) ? clockBrief.cases : [];
+  const clockSupervision = await Promise.all(clockCases.map(async (item: any) => {
+    try { return { caseId: String(item.caseId), ...(await supervisionStatus(String(item.caseId))) }; }
+    catch { return { caseId: String(item.caseId), bound: false, running: null }; }
+  }));
+  const supervisedCases = clockSupervision.filter(item => item.bound && item.running === true);
+  const allClocksSupervised = clockCases.length > 0 && supervisedCases.length === clockCases.length;
+  const stageEvidenceDecisions = stageInstances.flatMap((instance: any) => {
+    const decisions = Array.isArray(instance.evidenceDecisions) ? instance.evidenceDecisions : [];
+    return decisions.map((decision: any) => ({
+      stage: Number(instance.stage),
+      stageId: String(instance.stageId ?? ""),
+      evidenceId: String(decision.evidenceId ?? ""),
+      decision: String(decision.decision ?? ""),
+      decidedBy: decision.decidedBy ?? null,
+      decidedAt: decision.decidedAt ?? null,
+    }));
+  }).filter((decision: any) => decision.evidenceId);
+  const acceptedStageEvidence = stageEvidenceDecisions.filter((decision: any) => decision.decision === "accepted");
+  const attributedEvidenceIds = [...new Set(acceptedStageEvidence.map((decision: any) => decision.evidenceId))];
 
   const cards = (kanban.items ?? [])
     .filter((item: any) => String(item.sourceRecordId ?? "").startsWith("AUDIT-BASELINE:"))
@@ -499,8 +520,10 @@ export async function getPart21Method(auditId: string) {
     citationResolution,
     graph,
     clock: {
-      source: "computed-on-read",
-      supervised: false,
+      source: allClocksSupervised ? "temporal-supervised" : "computed-on-read",
+      supervised: allClocksSupervised,
+      supervisedCases: supervisedCases.length,
+      cases: clockSupervision,
       calendarApproval: clockBrief?.calendarApproval ?? "not-available",
       caseCount: clockBrief?.cases?.length ?? 0,
       openBranchCount: openBranches.length,
@@ -511,13 +534,20 @@ export async function getPart21Method(auditId: string) {
       nextDueCitation: nextBranch?.citation ?? null,
       daysRemaining: nextBranch?.daysRemaining ?? null,
       note: clockBrief?.calendarApproval === "approved-governed"
-        ? "Statutory clocks are computed from recorded facts; the durable worker writes reminder and overdue notices against the approved business calendar."
+        ? allClocksSupervised
+          ? "Every recorded case is bound to a running Temporal workflow. The durable worker supervises the statutory due dates and writes reminder and overdue notices against the approved business calendar; the database remains the system of record."
+          : "Statutory clocks are computed from recorded facts; the durable worker writes reminder and overdue notices against the approved business calendar."
         : "Statutory clocks are computed from recorded facts; the durable worker writes reminder and overdue notices. The declared business calendar is not approved for reliance, so working-day deadlines remain provisional.",
     },
     evidence: {
       auditWideRegistered: evidence.length,
-      stageAttributed: false,
-      note: "Evidence is registered audit-wide. The database does not yet attribute accepted evidence to an 11-stage record, so the map does not fabricate stage-level evidence counts.",
+      stageAttributed: acceptedStageEvidence.length > 0,
+      stageAttributedCount: attributedEvidenceIds.length,
+      stageDecisionCount: stageEvidenceDecisions.length,
+      stageAttribution: stageEvidenceDecisions,
+      note: acceptedStageEvidence.length > 0
+        ? `${attributedEvidenceIds.length} accepted evidence record${attributedEvidenceIds.length === 1 ? " is" : "s are"} attributed to a controlled stage through persisted stage-instance decisions. Rejected and requested evidence remains visible in the decision history and is not counted as attributed.`
+        : "Stage evidence attribution is enabled from persisted stage-instance decisions. No evidence has been accepted against a stage yet, so the map reports audit-wide registration without inventing a stage count.",
     },
     sourceHealth: {
       skillCatalogRows: skills.length,

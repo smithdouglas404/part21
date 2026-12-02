@@ -125,7 +125,7 @@ export default function AuditAlerts({ auditId }: { auditId: string }) {
 
           {error && <p className="mb-2 text-xs text-red-500">{error}</p>}
           <p className="mb-2 text-[11px] text-muted-foreground">
-            Notifications: {hook.configured ? `signed webhook to ${hook.host}` : "no webhook configured"} · {hook.delivered} delivered
+            Notifications: {hook.configured ? `signed webhook to ${hook.host}` : "in-app alert stream active; external signed webhook optional"} · {hook.delivered} delivered
             {hook.lastError ? ` · last failure: ${hook.lastError}` : ""}
           </p>
           {!alerts.length && <p className="text-sm text-muted-foreground">No alerts have been raised for this audit. The engine evaluates findings, evidence, changes and precedent coverage.</p>}

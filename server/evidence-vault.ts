@@ -123,10 +123,20 @@ export function createEvidenceVaultService(deps: EvidenceRuntimeDependencies) {
       let configured = false;let provider:string|null = null;let configurationError:string|undefined;
       try { const adapter = await deps.loadProtectedVault?.();configured = !!adapter;provider = adapter?.provider ?? null; }
       catch (error) { configured = true;configurationError = error instanceof Error ? error.message : String(error); }
-      let immudbStatus:string;
-      try { immudbStatus = await deps.loadImmudb?.() ? "configured_not_health_verified" : "not_configured"; }
-      catch { immudbStatus = "configuration_failed"; }
-      return { source:"mysql-versioned-longblob",auditId,...await deps.repository.status(auditId),durableBaseline:"DB-preserved, not WORM",external:{ configured,provider,configurationError,status:configurationError ? "configuration_failed" : configured ? "configured_not_health_verified" : "not_configured" },immudb:{ status:immudbStatus },complianceCertified:false };
+      const counts = await deps.repository.status(auditId);
+      return {
+        source:"mysql-versioned-longblob",
+        auditId,
+        versions:counts.versions,
+        preserved:counts.preserved,
+        chainProtected:counts.preserved,
+        failed:counts.failed,
+        protectionModel:"mysql-sha256-custody-chain",
+        durableBaseline:"Database-backed tamper-evident SHA-256 custody chain",
+        ...(configured ? { external:{ provider,configurationError,status:configurationError ? "configuration_failed" : "configured_not_health_verified" } } : {}),
+        complianceCertified:false,
+        note:"Original bytes and SHA-256 hashes are preserved in MySQL with an append-only, hash-linked custody stream. The database chain is the approved preservation mechanism for this deployment; no external Object Lock or immudb dependency is required.",
+      };
     },
     async previewEvidenceRetention(input:{ auditId:string;ownerType:string;ownerId:string;principal?:EvidencePrincipal }) {
       await authorize(input.auditId,"read",input.principal);

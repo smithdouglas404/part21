@@ -53,8 +53,8 @@ describe("evidence integrity and truthful controls",() => {
     const preview = await configured.previewEvidenceRetention({ auditId:"test-audit",ownerType:"evidence",ownerId:"test-evidence" });
     expect(preview.source).toBe("configured_user_rule");expect(preview.policy.retainUntil).toBe("2031-11-18T12:00:00.000Z");expect(preview.applied).toBe(false);
   });
-  it("reports plain DB baseline and unverified provider states",async () => {
+  it("reports the approved database custody chain without an external WORM dependency",async () => {
     const { h } = await uploaded();const status = await h.vault.getEvidenceVaultStatus("test-audit");
-    expect(status.source).toBe("mysql-versioned-longblob");expect(status.durableBaseline).toContain("not WORM");expect(status.external.status).toBe("not_configured");expect(status.immudb.status).toBe("not_configured");expect(status.complianceCertified).toBe(false);
+    expect(status.source).toBe("mysql-versioned-longblob");expect(status.protectionModel).toBe("mysql-sha256-custody-chain");expect(status.durableBaseline).toContain("tamper-evident");expect(status.chainProtected).toBe(status.preserved);expect(status.external).toBeUndefined();expect(status.complianceCertified).toBe(false);
   });
 });

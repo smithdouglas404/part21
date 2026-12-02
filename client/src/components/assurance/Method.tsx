@@ -53,7 +53,7 @@ const VIEW_CONTEXT: Record<
     label: "Case clocks",
     stage: 10,
     description:
-      "Reportability and statutory clocks. Due dates are computed on read and are not represented as durable supervised timers.",
+      "Reportability and statutory clocks. The case view reports whether each recorded case is bound to a running Temporal workflow; the database remains the system of record.",
   },
   graph: {
     label: "Knowledge graph",
@@ -288,7 +288,7 @@ export function GovernanceHeader({
           <small>
             {data.clock?.supervised
               ? "Supervised durable timer."
-              : "Computed on read · no durable timer asserted."}
+              : "Computed on read until a recorded case is bound to a durable Temporal workflow."}
           </small>
         </div>
         <div className="governance-fact">
@@ -303,7 +303,11 @@ export function GovernanceHeader({
         <div className="governance-fact">
           <span>Evidence</span>
           <strong>{evidenceValue}</strong>
-          <small>Stage attribution is not recorded; no stage evidence count is fabricated.</small>
+          <small>
+            {data.evidence?.stageAttributed
+              ? `${data.evidence.stageAttributedCount} accepted evidence record${data.evidence.stageAttributedCount === 1 ? "" : "s"} attributed to a controlled stage.`
+              : "Audit-wide registration; stage attribution is enabled and awaiting the first accepted stage decision."}
+          </small>
         </div>
       </div>
       <div className="governance-actions">
@@ -616,7 +620,9 @@ export function Method({
     {
       label: "Evidence",
       value: `${governance.auditEvidenceCount}`,
-      detail: "audit-wide · stage attribution not recorded",
+      detail: data.evidence?.stageAttributed
+        ? `${data.evidence.stageAttributedCount} accepted · stage-attributed`
+        : "audit-wide · stage attribution enabled",
     },
   ];
 

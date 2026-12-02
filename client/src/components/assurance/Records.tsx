@@ -54,7 +54,7 @@ export function Evidence({
     <div className="view-stack">
       <Panel
         title="Evidence register"
-        subtitle={`Persisted records in ${auditId}. Integrity verification is not source truth, identity attribution, WORM or compliance certification.`}
+        subtitle={`Persisted records in ${auditId}. The database custody chain is tamper-evident; integrity verification is not source truth, identity attribution or compliance certification.`}
       >
         <div className="assurance-form assurance-query-form">
           <label>
@@ -161,7 +161,7 @@ export function Documents({
     <div className="view-stack">
       <Panel
         title="Controlled document register"
-        subtitle={`Audit ${auditId} · exact original file, document number and revision. No synthetic decision or notarization action.`}
+        subtitle={`Audit ${auditId} · exact original file, document number and revision. Registration is not approval; cybersecurity and Part 21 decisions remain human-gated.`}
       >
         <div className="assurance-form assurance-document-form">
           <label>

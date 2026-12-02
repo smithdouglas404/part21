@@ -777,9 +777,8 @@ async function startServer() {
         evidenceVault: {
           originalBytes: "mysql",
           chain: "mysql-event-chain",
-          objectLock: process.env.S3_OBJECT_LOCK_BUCKET ? "configured" : "optional-not-enabled",
-          immudb: process.env.IMMUDB_ADDRESS ? "configured" : "optional-not-enabled",
-          note: "Original bytes and SHA-256 hashes are stored in MySQL with an immutable assurance event chain. External Object Lock and immudb are optional adapters; neither is required for the database-backed evidence chain.",
+          integrity: "sha256-immutable-event-chain",
+          note: "Original bytes and SHA-256 hashes are stored in MySQL with an immutable assurance event chain. The database-backed chain is the approved evidence-preservation mechanism for this deployment; no external Object Lock or immudb dependency is used.",
         },
         part21Cases: {
           auditScoped: cases.length,

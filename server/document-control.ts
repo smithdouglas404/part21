@@ -16,7 +16,7 @@ export function createDocumentControlService(vault:EvidenceVaultService) {
     async getDocumentControlStatus(auditId?:string,principal?:EvidencePrincipal) {
       if (!auditId) return { integration:"controlled-document-repository",status:"audit_required" as const,error:"A selected auditId is required; no global document status is exposed.",complianceCertified:false };
       const status = await vault.getEvidenceVaultStatus(auditId,principal);
-      return { integration:"controlled-document-repository",status:"database_original_preservation",storage:"mysql versioned LONGBLOB; not WORM",documents:(await vault.deps.repository.listRecords("document",auditId)).length,retentionControls:"record-specific policy; unknown if not assigned",cybersecurityReview:"human-recorded review; no automatic malware-scan assertion",hederaNotarization:"disabled_not_configured",vault:status,complianceCertified:false };
+      return { integration:"controlled-document-repository",status:"database_original_preservation",storage:"mysql versioned LONGBLOB with SHA-256 custody chain",documents:(await vault.deps.repository.listRecords("document",auditId)).length,retentionControls:"record-specific policy; unknown if not assigned",cybersecurityReview:"human-recorded review; no automatic malware-scan assertion",vault:status,complianceCertified:false };
     },
     async registerControlledDocument(input:RegisterDocumentInput) {
       const auditId = required(input.auditId ?? (input.auditIds?.length === 1 ? input.auditIds[0] : undefined),"one explicit auditId");
