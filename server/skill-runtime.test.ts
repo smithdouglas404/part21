@@ -30,6 +30,15 @@ describe("required skill answers and exact selected contract", () => {
   it("rejects absent ID instead of selecting the first skill", async () => { await expect(runAuditSkill({ ...input, skillId: "missing" }, {}, undefined, mockServices())).rejects.toThrow("not available"); });
   it("rejects legacy calls without audit and principal context", async () => { await expect(runAuditSkill("frame-scope")).rejects.toThrow("trusted principal"); });
   it("rejects ambiguous active revisions", () => { expect(() => selectGovernedSkill([row(), { ...row(), version: "other" }], { skillId: "frame-scope" })).toThrow("ambiguous"); });
+  it("blocks a draft revision with an explicit conflict instead of calling it unavailable", () => {
+    try {
+      selectGovernedSkill([row(auditSkills[0], true)], { skillId: "frame-scope", skillVersion: "test-governed-v4" });
+      throw new Error("Expected the draft selection to be rejected.");
+    } catch (error) {
+      expect((error as any).status).toBe(409);
+      expect((error as Error).message).toMatch(/draft, not active/i);
+    }
+  });
   it("rejects approval flags without durable governed activation", async () => { await expect(runAuditSkill(input, {}, undefined, mockServices([{ ...row(), governanceVerified: false }]))).rejects.toThrow("activation proof"); });
   it("checks each question of every core and all eleven nuclear contracts", () => {
     for (const skill of [...auditSkills, ...nuclearPart21Skills]) {
@@ -54,7 +63,7 @@ describe("real tool dispatch and persistence", () => {
     }
     expect(getExecutableSkillRoutes()).toHaveLength(31);
   });
-  it("does not activate a draft candidate for runtime", async () => { await expect(runAuditSkill({ ...input, skillId: nuclearPart21Skills[0].id }, {}, undefined, mockServices([row(nuclearPart21Skills[0], true)]))).rejects.toThrow("not available"); });
+  it("does not activate a draft candidate for runtime", async () => { await expect(runAuditSkill({ ...input, skillId: nuclearPart21Skills[0].id }, {}, undefined, mockServices([row(nuclearPart21Skills[0], true)]))).rejects.toThrow(/draft, not active/i); });
   it("runs a separate draft preview without any writes", async () => {
     const services = mockServices([row(nuclearPart21Skills[0], true)]);
     const result = await previewAuditSkill({ ...input, skillId: nuclearPart21Skills[0].id }, services);

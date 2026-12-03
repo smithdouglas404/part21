@@ -93,17 +93,33 @@ export function webhookConfiguration() {
   };
 }
 
-function deliveryId(alertId: string, attempt: number) {
-  return `DLV-${crypto.createHash("sha256").update(`${alertId}|${attempt}|${Date.now()}`).digest("hex").slice(0, 20).toUpperCase()}`;
+function occurrenceKey(alert: AuditAlert): string {
+  // One notification per lifecycle occurrence. A reopened alert increments reopenCount, so it is a
+  // new occurrence even though its deterministic alert ID does not change.
+  return `${alert.id}|${alert.firstRaisedAt ?? alert.raisedAt}|${alert.reopenCount ?? 0}`;
 }
 
-async function nextAttempt(alertId: string): Promise<number> {
-  const [rows] = await pool().query<any[]>("SELECT COUNT(*) AS count FROM part21_alert_deliveries WHERE alert_id=?", [alertId]);
+function deliveryIdPrefix(alert: AuditAlert) {
+  return `DLV-${crypto.createHash("sha256").update(occurrenceKey(alert)).digest("hex").slice(0, 20).toUpperCase()}`;
+}
+
+function deliveryId(alert: AuditAlert, attempt: number) {
+  return `${deliveryIdPrefix(alert)}-${attempt}`;
+}
+
+async function nextAttempt(alert: AuditAlert): Promise<number> {
+  const [rows] = await pool().query<any[]>(
+    "SELECT COUNT(*) AS count FROM part21_alert_deliveries WHERE alert_id=? AND delivery_id LIKE ?",
+    [alert.id, `${deliveryIdPrefix(alert)}%`],
+  );
   return Number((rows as any[])[0]?.count ?? 0) + 1;
 }
 
-async function alreadyDelivered(alertId: string): Promise<boolean> {
-  const [rows] = await pool().query<any[]>("SELECT delivery_id FROM part21_alert_deliveries WHERE alert_id=? AND ok=1 LIMIT 1", [alertId]);
+async function alreadyDelivered(alert: AuditAlert): Promise<boolean> {
+  const [rows] = await pool().query<any[]>(
+    "SELECT delivery_id FROM part21_alert_deliveries WHERE alert_id=? AND delivery_id LIKE ? AND ok=1 LIMIT 1",
+    [alert.id, `${deliveryIdPrefix(alert)}%`],
+  );
   return (rows as any[]).length > 0;
 }
 
@@ -121,15 +137,15 @@ export async function deliverAlertWebhook(input: { alert: AuditAlert; force?: bo
   const alert = input.alert;
   const url = process.env.PART21_ALERT_WEBHOOK_URL?.trim();
   const secret = process.env.PART21_ALERT_WEBHOOK_SECRET?.trim();
-  const attempt = await nextAttempt(alert.id);
+  const attempt = await nextAttempt(alert);
   const attemptedAt = new Date().toISOString();
-  const id = deliveryId(alert.id, attempt);
+  const id = deliveryId(alert, attempt);
   if (!url || !secret) {
     const skipped: AlertDelivery = { deliveryId: id, alertId: alert.id, auditId: alert.auditId, severity: alert.severity, url: url ?? "", attempt, ok: false, statusCode: null, signature: "", requestSha256: "", responseExcerpt: null, error: "PART21_ALERT_WEBHOOK_URL and PART21_ALERT_WEBHOOK_SECRET must both be set before delivery is possible.", durationMs: 0, attemptedAt };
     await record(skipped);
     return skipped;
   }
-  if (!input.force && await alreadyDelivered(alert.id)) {
+  if (!input.force && await alreadyDelivered(alert)) {
     // Suppression is not an attempt: recording it would inflate the delivery history every time
     // an agent re-evaluates the same open alert.
     return { deliveryId: id, alertId: alert.id, auditId: alert.auditId, severity: alert.severity, url, attempt, ok: true, statusCode: null, signature: "", requestSha256: "", responseExcerpt: null, error: "Already delivered successfully; suppressed as a duplicate.", durationMs: 0, attemptedAt };
@@ -139,7 +155,14 @@ export async function deliverAlertWebhook(input: { alert: AuditAlert; force?: bo
     event: "part21.alert.raised",
     deliveryId: id,
     sentAt: attemptedAt,
-    alert: { id: alert.id, auditId: alert.auditId, code: alert.code, severity: alert.severity, title: alert.title, narrative: alert.narrative, status: alert.status, findingId: alert.findingId, sourceIds: alert.sourceIds, raisedAt: alert.raisedAt },
+    occurrence: {
+      key: occurrenceKey(alert),
+      firstRaisedAt: alert.firstRaisedAt ?? alert.raisedAt,
+      lastObservedAt: alert.lastObservedAt ?? alert.raisedAt,
+      reopenCount: alert.reopenCount ?? 0,
+      reopenedAt: alert.reopenedAt ?? null,
+    },
+    alert: { id: alert.id, auditId: alert.auditId, code: alert.code, severity: alert.severity, title: alert.title, narrative: alert.narrative, status: alert.status, findingId: alert.findingId, sourceIds: alert.sourceIds, raisedAt: alert.raisedAt, firstRaisedAt: alert.firstRaisedAt ?? alert.raisedAt, lastObservedAt: alert.lastObservedAt ?? alert.raisedAt, reopenCount: alert.reopenCount ?? 0 },
   });
   const signature = signAlertPayload(secret, timestamp, body);
   const requestSha256 = crypto.createHash("sha256").update(body).digest("hex");

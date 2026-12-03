@@ -1,6 +1,7 @@
 import { useState } from "react";
 import {
   Activity,
+  AlertTriangle,
   Bot,
   CalendarClock,
   ClipboardCheck,
@@ -36,6 +37,7 @@ import {
   ResourceState,
 } from "./Common";
 import { Governance, Policy, Regulatory } from "./Controlled";
+import AuditAlerts from "@/components/AuditAlerts";
 import { Graph } from "./Graph";
 import { GovernanceHeader, Method } from "./Method";
 import { AuditCreation, Brand } from "./Launch";
@@ -177,13 +179,19 @@ const navigation = [
     id: "governance",
     label: "Human governance",
     icon: Users,
-    group: "Audit execution",
+    group: "Human governance",
   },
   {
     id: "hitl",
     label: "HITL inbox",
     icon: Inbox,
-    group: "Audit execution",
+    group: "Human governance",
+  },
+  {
+    id: "alerts",
+    label: "Alerts & warnings",
+    icon: AlertTriangle,
+    group: "Human governance",
   },
   {
     id: "clocks",
@@ -272,6 +280,7 @@ const NAV_AREA: Record<string, string> = {
   skills: "skills",
   governance: "governance",
   hitl: "governance",
+  alerts: "governance",
   clocks: "clocks",
   graph: "graph",
   controls: "controls",
@@ -767,7 +776,11 @@ export function Workspace({
         auditId={auditId}
         findingId={actualFindingId}
         canWrite={canWrite}
+        isAdmin={principal.isAdmin}
         initialSkillId={skillFocus}
+        onOpenConfiguration={
+          principal.isAdmin ? () => navigate("admin") : undefined
+        }
       />
     );
   else if (view === "evidence")
@@ -833,6 +846,8 @@ export function Workspace({
         }
       />
     );
+  else if (view === "alerts")
+    page = <AuditAlerts auditId={auditId} canWrite={canWrite} inline />;
   else if (view === "roles")
     page = (
       <div className="view-stack">

@@ -174,7 +174,16 @@ function AuthenticatedHome({
           </span>
         )}
       </div>
-      {auditId && entered && <AuditAlerts auditId={auditId} />}
+      {auditId && entered && (
+        <AuditAlerts
+          auditId={auditId}
+          canWrite={
+            principal.isAdmin ||
+            (principal.access !== "look_only" &&
+              principal.auditWriteIds?.includes(auditId) === true)
+          }
+        />
+      )}
       <Launch
         principal={principal}
         audits={audits}

@@ -21,6 +21,21 @@ function readProvenance() {
   return JSON.parse(readFileSync(absolute, "utf8"));
 }
 
+/**
+ * Older application-baseline skills carry structured Part 21 sections and Appendix B criteria
+ * instead of a flat regulatoryRefs array. The registry proof must report the citations the skill
+ * actually declares, not an empty array caused by a naming difference.
+ */
+function declaredRegulatoryRefs(payload: Record<string, any>): string[] {
+  if (Array.isArray(payload.regulatoryRefs) && payload.regulatoryRefs.length) return payload.regulatoryRefs;
+  const sections = Array.isArray(payload.part21Sections) ? payload.part21Sections : [];
+  const criteria = Array.isArray(payload.appendixBCriteria) ? payload.appendixBCriteria : [];
+  return [
+    ...sections.map((section: string) => `10 CFR ${section}`),
+    ...criteria.map((criterion: string) => `10 CFR 50 Appendix B Criterion ${criterion}`),
+  ];
+}
+
 export function getClaudeProvenance() {
   const source = resolve(process.cwd(), SOURCE_PATH);
   const exists = existsSync(source);
@@ -85,7 +100,7 @@ export async function getSkillRegistry(input?: {
       delegatesTo: payload.delegatesTo ?? [],
       questionCount: payload.questions?.length ?? 0,
       requiredEvidence: payload.requiredEvidence ?? [],
-      regulatoryRefs: payload.regulatoryRefs ?? [],
+      regulatoryRefs: declaredRegulatoryRefs(payload),
       humanGate: payload.humanGate,
       completionSignal: payload.completionSignal,
       purpose: payload.purpose,

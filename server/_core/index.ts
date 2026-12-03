@@ -1,5 +1,5 @@
 import "dotenv/config";
-import { listAuditAlerts, raiseAuditAlerts, acknowledgeAuditAlert } from "../alerts";
+import { listAuditAlerts, raiseAuditAlerts, acknowledgeAuditAlert, resolveAuditAlert, getAuditAlertTrace } from "../alerts";
 import { deliverAlertWebhook, listAlertDeliveries, webhookConfiguration } from "../alert-webhook";
 import crypto from "node:crypto";
 import express from "express";
@@ -67,7 +67,7 @@ import { verifyProcessCitations, verifyProcessModelCoverage } from "../part21-ci
 import { ingestEcfrSource, listSourceSnapshots, getRegulatorySnapshot } from "../regulatory-source";
 import { getEvidenceVaultStatus, readEvidenceAsset, verifyEvidenceAsset } from "../evidence-vault";
 import { issueAccessGrant, listAccessGrants } from "../access-control";
-import { activateConfigurationVersion, proposeConfigurationVersion, retireConfigurationVersion, reviewConfigurationVersion } from "../config-governance";
+import { activateConfigurationVersion, getConfigurationDiff, proposeConfigurationVersion, retireConfigurationVersion, reviewConfigurationVersion } from "../config-governance";
 
 import { createContext } from "./context";
 import { serveStatic, setupVite } from "./vite";
@@ -867,6 +867,22 @@ async function startServer() {
     assertAuditPermission(principal, auditId, true);
     res.json(await acknowledgeAuditAlert({ auditId, alertId: req.params.alertId, actor: principal.actor, rationale }));
   });
+  app.post("/api/alerts/:alertId/resolve", async (req, res) => {
+    const principal = requireWritePrincipal();
+    const auditId = String(req.body?.auditId ?? "").trim();
+    const rationale = String(req.body?.rationale ?? "").trim();
+    const evidenceIds = Array.isArray(req.body?.evidenceIds) ? req.body.evidenceIds.map(String) : [];
+    if (!auditId || !rationale) return res.status(400).json({ error: "auditId and rationale are required; the actor is derived from the authenticated session" });
+    if (!evidenceIds.length) return res.status(400).json({ error: "At least one retained resolution-evidence ID is required. The condition must be cleared by reconciliation before a human resolution can be recorded." });
+    assertAuditPermission(principal, auditId, true);
+    res.json(await resolveAuditAlert({ auditId, alertId: req.params.alertId, actor: principal.actor, rationale, evidenceIds }));
+  });
+  app.get("/api/alerts/:alertId/trace", async (req, res) => {
+    const auditId = String(req.query.auditId ?? "").trim();
+    if (!auditId) return res.status(400).json({ error: "auditId is required" });
+    assertAuditPermission(await principalOrReadOnly(req, auditId), auditId, false);
+    res.json(await getAuditAlertTrace(auditId, req.params.alertId));
+  });
   app.get("/api/alerts/webhook/status", async (req, res) => {
     const auditId = String(req.query.auditId ?? "").trim();
     res.json({ ...webhookConfiguration(), auditId: auditId || null, deliveries: auditId ? await listAlertDeliveries(auditId) : [] });
@@ -1398,6 +1414,16 @@ async function startServer() {
       governanceReviewConfigured: configurationGovernanceConfigured(),
       reviewerRequirement: "A named, non-synthetic person with a current audit access grant that references retained qualification evidence.",
     });
+  }));
+  app.get("/api/configuration/diff", jsonRoute(async (req: any, res: any) => {
+    const kind = String(req.query.kind ?? "").trim();
+    const configId = String(req.query.configId ?? "").trim();
+    const beforeVersion = String(req.query.beforeVersion ?? "").trim();
+    const afterVersion = String(req.query.afterVersion ?? "").trim();
+    if (!kind || !configId || !beforeVersion || !afterVersion) {
+      return res.status(400).json({ ok: false, error: "kind, configId, beforeVersion and afterVersion are required." });
+    }
+    return res.json(await getConfigurationDiff(currentPrincipal() as any, { kind: kind as any, configId, beforeVersion, afterVersion }));
   }));
 
   app.post("/api/configuration/drafts", jsonRoute(async (req: any, res: any) => {

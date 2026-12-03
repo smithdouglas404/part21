@@ -590,3 +590,279 @@ kbd { margin-left: auto; border: 1px solid #2d4358; padding: 2px 5px; border-rad
 .field-kanban-note { display: flex; flex-direction: column; gap: 7px; margin-top: 3px; }
 .field-kanban-note textarea { width: 100%; padding: 9px; border: 1px solid rgba(144, 176, 207, .2); border-radius: 7px; color: #e8f2fa; background: #0a1725; font: inherit; resize: vertical; }
 @media (max-width: 900px) { .field-kanban-board { grid-template-columns: repeat(5, 195px); } .field-kanban-head-actions { align-items: flex-end; flex-direction: column; } }
+
+/* Skill detail logic view and governed draft editor */
+.skill-logic-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+  margin: 14px 0;
+}
+.skill-logic-card {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 12px;
+  border: 1px solid rgba(144, 176, 207, .16);
+  border-radius: 8px;
+  background: rgba(12, 28, 42, .62);
+}
+.skill-logic-card p {
+  margin: 0;
+  color: #c4d7e2;
+  font-size: 13.5px;
+  line-height: 1.55;
+}
+.skill-logic-card small {
+  color: #8098aa;
+  font-size: 12px;
+  line-height: 1.45;
+}
+.skill-chip-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin: 10px 0;
+}
+.skill-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 4px 8px;
+  border: 1px solid rgba(94, 200, 212, .32);
+  border-radius: 999px;
+  color: #9ed8de;
+  background: rgba(26, 70, 80, .4);
+  font-family: "IBM Plex Mono", monospace;
+  font-size: 11px;
+}
+.skill-governance-path {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 8px;
+  padding: 11px;
+  border: 1px solid rgba(144, 176, 207, .16);
+  border-radius: 8px;
+  background: rgba(8, 22, 34, .7);
+}
+.skill-governance-path > div {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  min-width: 0;
+}
+.skill-governance-path strong {
+  color: #d7e8f1;
+  font-size: 12.5px;
+  overflow-wrap: anywhere;
+}
+.skill-governance-path .skill-hash {
+  font-family: "IBM Plex Mono", monospace;
+  font-size: 10.5px;
+  color: #8fb8c4;
+}
+.skill-detail-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 9px;
+  margin: 12px 0;
+}
+.skill-detail-actions small {
+  flex: 1 1 280px;
+  color: #8098aa;
+  font-size: 12px;
+  line-height: 1.45;
+}
+.skill-required-evidence {
+  margin: 14px 0;
+  padding: 11px;
+  border-left: 2px solid #5dcbd5;
+  background: rgba(18, 54, 66, .45);
+}
+.skill-required-evidence ul {
+  margin: 7px 0 0;
+  padding-left: 18px;
+  color: #bcd4df;
+  font-size: 13px;
+  line-height: 1.55;
+}
+.skill-required-evidence p {
+  margin: 6px 0 0;
+  color: #8ba4b3;
+  font-size: 13px;
+}
+.skill-question-heading {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 18px 0 8px;
+  color: #d9eaf2;
+  font-size: 15px;
+}
+.skill-editor {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  margin: 14px 0;
+  padding: 14px;
+  border: 1px solid rgba(94, 200, 212, .3);
+  border-radius: 9px;
+  background: rgba(10, 30, 43, .82);
+}
+.skill-editor-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 9px;
+}
+.skill-editor-grid > label {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  color: #a9c0cd;
+  font-size: 12px;
+}
+.skill-editor-grid input,
+.skill-editor-grid textarea,
+.skill-question-editor input,
+.skill-question-editor textarea,
+.skill-question-editor select {
+  width: 100%;
+  padding: 8px;
+  border: 1px solid rgba(144, 176, 207, .22);
+  border-radius: 6px;
+  color: #e8f2fa;
+  background: #0a1725;
+  font: inherit;
+  font-size: 12.5px;
+  resize: vertical;
+}
+.skill-editor-questions {
+  display: flex;
+  flex-direction: column;
+  gap: 9px;
+}
+.skill-editor-questions-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.skill-question-editor {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px;
+  border: 1px solid rgba(144, 176, 207, .14);
+  border-radius: 7px;
+  background: rgba(8, 22, 34, .6);
+}
+.skill-question-editor-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  color: #8fb8c4;
+  font-family: "IBM Plex Mono", monospace;
+  font-size: 11px;
+}
+.skill-required-toggle {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  color: #a9c0cd;
+  font-size: 12px;
+}
+.skill-editor-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding-top: 10px;
+  border-top: 1px solid rgba(144, 176, 207, .14);
+}
+.skill-route-warning {
+  color: #e8c47c;
+  font-size: 11.5px;
+}
+.skill-draft-created {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 11px;
+  border: 1px solid rgba(90, 200, 150, .34);
+  border-radius: 7px;
+  background: rgba(20, 60, 45, .45);
+  color: #bfe7d3;
+  font-size: 13px;
+}
+.skill-diff-row {
+  display: grid;
+  grid-template-columns: minmax(140px, .7fr) 1.3fr;
+  gap: 9px;
+  padding: 6px 7px;
+  border-left: 2px solid #4ebdc9;
+  background: #102b36;
+  color: #a9c8d1;
+  font-size: 12px;
+}
+.skill-diff-row span {
+  font-family: "IBM Plex Mono", monospace;
+  color: #78a3af;
+  font-size: 11px;
+  overflow-wrap: anywhere;
+}
+.skill-diff-row strong {
+  color: #bedee2;
+  font-weight: 500;
+  overflow-wrap: anywhere;
+}
+@media (max-width: 900px) {
+  .skill-logic-grid,
+  .skill-editor-grid,
+  .skill-governance-path {
+    grid-template-columns: 1fr;
+  }
+}
+
+/* Inline alert center used by the workspace alerts destination */
+.audit-alert-inline {
+  display: block;
+  width: 100%;
+}
+.audit-alert-inline-panel {
+  width: 100%;
+  max-height: none;
+  overflow: visible;
+  border: 1px solid #1c3247;
+  border-radius: 8px;
+  background: linear-gradient(145deg, #101c2a, #0e1926);
+  padding: 16px;
+  box-shadow: 0 18px 45px #00000012;
+}
+.audit-alert-inline-panel .space-y-3 > div {
+  border-color: #27425a;
+  background: #0c1a28;
+}
+.audit-alert-inline-panel .space-y-3 > div:hover {
+  border-color: #3d6b84;
+}
+
+.skill-draft-requirements {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 11px;
+  border-left: 2px solid #5dcbd5;
+  background: rgba(18, 54, 66, .45);
+}
+.skill-draft-requirements strong {
+  color: #d7e8f1;
+  font-size: 12.5px;
+}
+.skill-draft-requirements p {
+  margin: 0;
+  color: #a9c8d1;
+  font-size: 12.5px;
+  line-height: 1.55;
+}

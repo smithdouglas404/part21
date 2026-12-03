@@ -34,6 +34,8 @@ describe("alert webhook signing", () => {
     expect(notificationCandidate(alert({ severity: "medium" }))).toBe(false);
     expect(notificationCandidate(alert({ severity: "low" }))).toBe(false);
     expect(notificationCandidate(alert({ status: "acknowledged" }))).toBe(false);
+    expect(notificationCandidate(alert({ status: "cleared" }))).toBe(false);
+    expect(notificationCandidate(alert({ status: "resolved" }))).toBe(false);
   });
 
   it("reports missing configuration honestly instead of pretending to be ready", () => {

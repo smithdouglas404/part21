@@ -84,4 +84,21 @@ describe("governed Claude mode registry", () => {
     expect(registry.drafts[0].status).toBe("draft");
     expect(registry.drafts[0].supersededBy).toBe("P21-CLAUDE-MODE-01.1");
   });
+
+  it("reports structured Part 21 and Appendix B citations in the registry proof", async () => {
+    const { regulatoryRefs: _regulatoryRefs, ...base } = claudePart21Modes[0];
+    const skill = {
+      ...base,
+      part21Sections: ["21.21(a)"],
+      appendixBCriteria: ["XV"],
+    } as any;
+    const registry = await getSkillRegistry({
+      rows: [governedRow(skill)],
+      routes: [skill.route],
+    });
+    expect(registry.skills[0].regulatoryRefs).toEqual([
+      "10 CFR 21.21(a)",
+      "10 CFR 50 Appendix B Criterion XV",
+    ]);
+  });
 });

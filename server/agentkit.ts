@@ -25,7 +25,18 @@ export function validateSkillAnswers(skill: AuditSkill, answers: Record<string, 
 export function selectGovernedSkill(rows: GovernedSkill[], input: Pick<AuditSkillInput, "skillId" | "skillVersion" | "mode">) {
   if (!input.skillId) throw new Error("The selected skillId is required; no first-skill fallback is allowed.");
   const candidates = rows.filter(row => row.configId === input.skillId && (!input.skillVersion || row.version === input.skillVersion) && (input.mode === "preview" ? row.status !== "retired" : row.kind === "skill" && row.status === "active"));
-  if (candidates.length !== 1) throw new Error(candidates.length ? "Skill revision is ambiguous; select an exact governed version." : `Selected skill ${input.skillId} is not available in database configuration.`);
+  if (candidates.length !== 1) {
+    if (candidates.length) throw new Error("Skill revision is ambiguous; select an exact governed version.");
+    const known = rows.find(row => row.configId === input.skillId && (!input.skillVersion || row.version === input.skillVersion));
+    if (known && known.status !== "active") {
+      const error = new Error(
+        `Skill revision ${known.version} is ${known.status}, not active. Review and activation are required before this revision can execute.`
+      );
+      (error as any).status = 409;
+      throw error;
+    }
+    throw new Error(`Selected skill ${input.skillId} is not available in database configuration.`);
+  }
   const row = candidates[0];
   if (row.payload.id !== row.configId || !row.version || !/^[a-f0-9]{64}$/i.test(row.sourceSha256)) throw new Error("Skill revision/hash/identity is invalid.");
   if (input.mode !== "preview" && (!row.approvedBy || !row.approvedAt || !row.approvalDecisionId || !row.governanceVerified)) throw new Error("Active skill has no qualified governance approval/activation proof; runtime execution blocked.");
@@ -173,7 +184,9 @@ function skillNarrative(input: AuditSkillInput, skill: AuditSkill, row: { versio
 
 async function executeSkill(input: AuditSkillInput, services: AgentServices, persist: boolean) {
   requireAgentScope(input, persist ? "agent:write" : "agent:read");
-  const row = selectGovernedSkill(await services.skills(input.mode === "preview"), input);
+  // Load drafts as well as active revisions so an attempted draft execution can be rejected
+  // with its actual status and required review path, rather than a misleading "not available".
+  const row = selectGovernedSkill(await services.skills(true), input);
   const skill = row.payload;
   const checked = validateSkillAnswers(skill, input.answers);
   const traceId = services.id();
