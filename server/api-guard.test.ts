@@ -2,9 +2,11 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import express from "express";
 import { createServer, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
-import { installApiBoundary, installApiErrorHandler, installCsrfBoundary } from "./api-guard";
+import { enforcePathPolicy, installApiBoundary, installApiErrorHandler, installCsrfBoundary } from "./api-guard";
+import type { AssurancePrincipal } from "./access-control";
 
 const app = express();
+app.set("case sensitive routing", true);
 app.use(express.json());
 app.use(express.urlencoded({ extended: true }));
 installCsrfBoundary(app);
@@ -47,6 +49,21 @@ describe("API boundary", () => {
     expect(response.status).toBe(401);
   });
 
+  it("rejects an upper-case alias of a protected API route", async () => {
+    const response = await fetch(`${baseUrl}/API/DOMAIN/AUDITS`);
+    expect(response.status).toBe(401);
+  });
+
+  it("rejects an upper-case alias of the event log", async () => {
+    const response = await fetch(`${baseUrl}/API/EVENTS`);
+    expect(response.status).toBe(401);
+  });
+
+  it("rejects an upper-case alias of the paid AI route", async () => {
+    const response = await fetch(`${baseUrl}/API/AI/ASK`, { method: "POST", headers: sameOriginHeaders(), body: JSON.stringify({ question: "test" }) });
+    expect(response.status).toBe(401);
+  });
+
   it("rejects anonymous operational reads", async () => {
     const response = await fetch(`${baseUrl}/api/alerts?auditId=AUD-001`);
     expect(response.status).toBe(401);
@@ -85,6 +102,46 @@ describe("API boundary", () => {
   it("does not grant the anonymous principal administrator access", async () => {
     const response = await fetch(`${baseUrl}/api/admin/status`);
     expect(response.status).toBe(401);
+  });
+});
+
+describe("operational audit scope", () => {
+  const principal: AssurancePrincipal = {
+    id: "scoped-auditor",
+    actor: "Scoped Auditor",
+    roleIds: ["auditor"],
+    auditIds: ["AUD-026"],
+    auditWriteIds: ["AUD-026"],
+    access: "make_changes",
+    isAdmin: false,
+    qualified: false,
+  };
+  const request = (path: string, auditId?: string, method = "GET") => ({
+    path,
+    method,
+    params: {},
+    query: auditId ? { auditId } : {},
+    body: auditId ? { auditId } : {},
+  } as any);
+
+  it("requires an explicit audit for audit-owned Part 21 routes", () => {
+    expect(() => enforcePathPolicy(request("/api/part21/method"), principal)).toThrow("explicit auditId");
+  });
+
+  it("rejects a cross-audit Part 21 method read", () => {
+    expect(() => enforcePathPolicy(request("/api/part21/method", "AUD-002"), principal)).toThrow("audit scope");
+  });
+
+  it("rejects a cross-audit governance board read", () => {
+    expect(() => enforcePathPolicy(request("/api/governance/board", "AUD-002"), principal)).toThrow("audit scope");
+  });
+
+  it("rejects a cross-audit governance decision", () => {
+    expect(() => enforcePathPolicy(request("/api/governance/decide", "AUD-002", "POST"), principal)).toThrow("audit scope");
+  });
+
+  it("allows the same route inside the granted audit", () => {
+    expect(() => enforcePathPolicy(request("/api/part21/method", "AUD-026"), principal)).not.toThrow();
   });
 });
 

@@ -4,10 +4,15 @@ import { authenticateApiRequest, assertAuditPermission, requireAdministrator, re
 const publicPaths = new Set(["/api/health", "/api/platform/config.js", "/api/v1/openapi.json", "/api/v1/studio/merge-status"]);
 const publicPrefixes = ["/api/oauth/", "/api/trpc", "/api/v1/connect/"];
 const localConnectorPaths = ["/api/v1/part21/", "/api/v1/connect/", "/api/v1/tools/", "/api/v1/field/", "/api/v1/audit/", "/api/v1/agent/"];
-const administrationPaths = ["/api/access/", "/api/admin/", "/api/approvals/", "/api/sync/", "/api/ai/config", "/api/ontology/sync", "/api/agents/control", "/api/configuration/drafts", "/api/configuration/review", "/api/configuration/activate", "/api/configuration/retire", "/api/regulatory/ingest", "/api/v1/connect/"];
-const operationalPaths = ["/api/domain/portfolio", "/api/kanban", "/api/evidence", "/api/documents", "/api/reports", "/api/alerts", "/api/graph/context", "/api/graph/export", "/api/graph/projection-events", "/api/ai/ask", "/api/ai/warnings", "/api/agent/dialogue", "/api/agentkit/run", "/api/agentkit/activity", "/api/agentkit/simulate", "/api/policy/evaluate", "/api/policy/coverage", "/api/regulatory/trace", "/api/regulatory/impact", "/api/regulatory/coverage", "/api/temporal/cases", "/api/events"];
-function pathUnder(path: string, prefix: string) { return path === prefix || path.startsWith(`${prefix.endsWith("/") ? prefix : prefix + "/"}`); }
-function isPublicPath(path: string) { return publicPaths.has(path) || publicPrefixes.some(prefix => pathUnder(path, prefix)); }
+const administrationPaths = ["/api/access/", "/api/admin/", "/api/approvals/", "/api/sync/", "/api/ai/config", "/api/ontology/sync", "/api/agents/control", "/api/configuration/drafts", "/api/configuration/review", "/api/configuration/activate", "/api/configuration/retire", "/api/regulatory/ingest", "/api/part21/clock-worker/run", "/api/v1/connect/"];
+const operationalPaths = ["/api/domain/portfolio", "/api/kanban", "/api/evidence", "/api/documents", "/api/reports", "/api/alerts", "/api/graph/context", "/api/graph/export", "/api/graph/projection-events", "/api/ai/ask", "/api/ai/warnings", "/api/agent/dialogue", "/api/agentkit/run", "/api/agentkit/activity", "/api/agentkit/simulate", "/api/policy", "/api/part21", "/api/governance", "/api/nuclear", "/api/agents", "/api/regulatory/trace", "/api/regulatory/impact", "/api/regulatory/coverage", "/api/temporal/cases", "/api/events"];
+const auditRequiredPrefixes = ["/api/part21", "/api/governance", "/api/nuclear", "/api/agents", "/api/policy", "/api/ai/ask", "/api/agent/dialogue", "/api/agentkit/run"];
+// Global reference/status reads that carry no audit-owned records. When an auditId is
+// supplied, enforcePathPolicy still checks it before the handler runs.
+const globalOperationalPaths = ["/api/nuclear/profiles", "/api/nuclear/skills", "/api/nuclear/status", "/api/part21/process", "/api/part21/regulatory-graph", "/api/part21/clock-worker", "/api/part21/rules", "/api/part21/citations", "/api/events", "/api/events/status", "/api/graph/projection-events"];
+function normalized(path: string) { return path.toLowerCase(); }
+function pathUnder(path: string, prefix: string) { const p = normalized(path); const q = normalized(prefix); return p === q || p.startsWith(`${q.endsWith("/") ? q : q + "/"}`); }
+function isPublicPath(path: string) { const p = normalized(path); return publicPaths.has(p) || publicPrefixes.some(prefix => pathUnder(p, prefix)); }
 function isReadMethod(method: string) { return method === "GET" || method === "HEAD" || method === "OPTIONS"; }
 export function auditIdFromRequest(req: Request): string {
   const fromPath = req.params.auditId;
@@ -19,7 +24,7 @@ export function guardRoute(handler: RequestHandler): RequestHandler {
 }
 export function installApiBoundary(app: Express) {
   app.use((req: Request, res: Response, next: NextFunction) => {
-    const path = req.path;
+    const path = normalized(req.path);
     const isMcp = path === "/mcp" || path === "/api/mcp" || path.startsWith("/api/mcp/");
     if ((!path.startsWith("/api/") && !isMcp) || isPublicPath(path)) return next();
     // Socra's original operations keep Socra's original authentication. Only local Part 21 operations use this boundary.
@@ -37,14 +42,16 @@ export function installApiBoundary(app: Express) {
     });
   });
 }
-function enforcePathPolicy(req: Request, principal: AssurancePrincipal) {
-  const path = req.path;
+export function enforcePathPolicy(req: Request, principal: AssurancePrincipal) {
+  const path = normalized(req.path);
   if (administrationPaths.some(prefix => pathUnder(path, prefix))) requireAdministrator(principal);
   if (operationalPaths.some(prefix => pathUnder(path, prefix)) && path !== "/api/evidence/vault/status") {
     const auditId = auditIdFromRequest(req);
-    // Some operational reads (for example the policy evaluator) are finding-scoped rather
-    // than audit-scoped. When an auditId is present, enforce it; otherwise the route's own
-    // validation and the authenticated principal remain in force.
+    const globalRead = !auditId && globalOperationalPaths.some(prefix => pathUnder(path, prefix));
+    if (globalRead) return;
+    // Audit-owned routes must name their audit. A missing auditId is not permission to
+    // return an unscoped cross-audit collection; the handler may still return 400.
+    if (!auditId && auditRequiredPrefixes.some(prefix => pathUnder(path, prefix))) throw new AssuranceAccessError("An explicit auditId is required for this operational route.", 400);
     if (auditId) assertAuditPermission(principal, auditId, !isReadMethod(req.method));
   }
 }
@@ -64,7 +71,7 @@ function sameHost(value: string, host: string) {
 export function installCsrfBoundary(app: Express) {
   app.use((req: Request, res: Response, next: NextFunction) => {
     if (isReadMethod(req.method)) return next();
-    if (req.path.startsWith("/api/oauth/")) return next();
+    if (normalized(req.path).startsWith("/api/oauth/")) return next();
     if (String(req.headers.authorization ?? "").trim() || String(req.headers["x-connect-admin-key"] ?? "").trim()) return next();
     const host = requestHost(req);
     const source = String(req.headers.origin ?? req.headers.referer ?? "");

@@ -5,6 +5,7 @@ import { getDomainPortfolio, listDomainRecords } from "./domain-store";
 import { listSourceSnapshots } from "./regulatory-source";
 import { part21ClockBrief } from "./part21-case";
 import { supervisionStatus } from "./part21-supervision";
+import { assertAuditPermission, type AssurancePrincipal } from "./access-control";
 
 type MethodStage = {
   stage: number;
@@ -180,9 +181,11 @@ function uniqueCitations(stages: MethodStage[]) {
   return [...new Set(stages.flatMap(stage => stage.regulatoryRefs ?? []))];
 }
 
-export async function getPart21Method(auditId: string) {
+export async function getPart21Method(auditId: string, principal?: AssurancePrincipal) {
   const scopedAuditId = String(auditId ?? "").trim();
   if (!scopedAuditId) throw new Error("An explicit auditId is required to load the Part 21 method map.");
+  if (!principal) throw new Error("A trusted audit-scoped principal is required to load the Part 21 method map.");
+  assertAuditPermission(principal, scopedAuditId, false);
 
   const pack = await getLatestControlledConfiguration<MethodPayload>("method", "part21-audit-method");
   const method = pack.payload;
@@ -196,7 +199,7 @@ export async function getPart21Method(auditId: string) {
     listKanbanItems(scopedAuditId),
     getDomainPortfolio(scopedAuditId),
     listSourceSnapshots(),
-    part21ClockBrief(scopedAuditId).catch(() => null),
+    part21ClockBrief(scopedAuditId, {}, principal).catch(() => null),
     listDomainRecords<Record<string, unknown>>("stage_instance", scopedAuditId).catch(() => []),
   ]);
   const stageInstanceByStage = new Map<number, Record<string, unknown>>();

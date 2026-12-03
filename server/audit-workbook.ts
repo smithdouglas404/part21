@@ -4,6 +4,7 @@ import { getPart21Method } from "./part21-method";
 import { part21ClockBrief } from "./part21-case";
 import { listDomainRecords, writeDomainRecord } from "./domain-store";
 import { createHitlItem, type HitlPriority } from "./hitl-store";
+import type { AssurancePrincipal } from "./access-control";
 
 const MAX_ROWS = 600;
 
@@ -21,15 +22,15 @@ function auditRecord(audits: any[], auditId: string) {
   return audits.find(audit => String(audit.id ?? audit.auditId ?? "") === auditId) ?? null;
 }
 
-export async function buildAuditWorkbook(input: { auditId: string; stageScope?: string }) {
+export async function buildAuditWorkbook(input: { auditId: string; stageScope?: string; principal: AssurancePrincipal }) {
   const auditId = input.auditId?.trim();
   if (!auditId) throw new Error("auditId is required to build an audit workbook.");
   const scope = input.stageScope && input.stageScope !== "all" ? Number(input.stageScope) : "all";
   if (scope !== "all" && (!Number.isInteger(scope) || scope < 1 || scope > 11)) throw new Error("stageScope must be all or a stage number from 1 to 11.");
   const [method, audits, clock] = await Promise.all([
-    getPart21Method(auditId),
+    getPart21Method(auditId, input.principal),
     listDomainRecords<any>("audit").catch(() => []),
-    part21ClockBrief(auditId).catch(() => null),
+    part21ClockBrief(auditId, {}, input.principal).catch(() => null),
   ]);
   const audit = auditRecord(audits, auditId) ?? { id: auditId, title: auditId, scope: "Scope not recorded", standard: "10 CFR Part 21 / Appendix B", owner: "Not recorded" };
   const stages = (method.stages ?? []).filter((stage: any) => scope === "all" || Number(stage.stage) === scope);

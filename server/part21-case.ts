@@ -377,14 +377,14 @@ export const PART21_BRANCH_SKILLS: Record<string, string[]> = {
   "nrc-initial": ["part21-notification"],
   "nrc-written": ["part21-notification"],
 };
-const AGENT_READ_PRINCIPAL: AssurancePrincipal = { id: "grounded-agent-read", actor: "Grounded agent (read-only)", roleIds: [], isAdmin: false, qualified: false, access: "look_only", auditIds: [], auditWriteIds: [], qualifiedAuditIds: [] };
 /**
  * Computes the live Part 21 clock state for an audit so the agent reasons over real branches
  * instead of inventing deadlines. Read-only: it starts no clock and writes nothing.
  */
-export async function part21ClockBrief(auditId: string, calendar: Partial<DeclaredCalendar> = {}) {
+export async function part21ClockBrief(auditId: string, calendar: Partial<DeclaredCalendar> = {}, principal?: AssurancePrincipal) {
   if (!auditId.trim()) throw new Error("An explicit auditId is required to compute Part 21 clocks.");
-  const principal = { ...AGENT_READ_PRINCIPAL, auditIds: [auditId] };
+  if (!principal) throw new AssuranceAccessError("A trusted audit-scoped principal is required to compute Part 21 clocks.", 401);
+  assertAuditPermission(principal, auditId, false);
   const records = await listPart21Cases(auditId, principal);
   const cases = [];
   for (const record of records) {

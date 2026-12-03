@@ -1,6 +1,7 @@
 import { readFileSync } from "node:fs";
 import path from "node:path";
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import type { AssurancePrincipal } from "./access-control";
 
 const state = vi.hoisted(() => ({
   pack: null as any,
@@ -237,9 +238,20 @@ describe("current-stage derivation", () => {
   });
 });
 
+const testPrincipal: AssurancePrincipal = {
+  id: "test-principal",
+  actor: "Test Auditor",
+  roleIds: ["auditor"],
+  auditIds: ["AUD-026"],
+  auditWriteIds: ["AUD-026"],
+  access: "make_changes",
+  isAdmin: false,
+  qualified: false,
+};
+
 describe("GET /api/part21/method contract", () => {
   it("returns eleven stages, eight governors, three gaps, three mismatches and 26 resolved citations", async () => {
-    const result = await getPart21Method("AUD-026");
+    const result = await getPart21Method("AUD-026", testPrincipal);
     expect(result.readOnly).toBe(true);
     expect(result.source).toBe("mysql-database");
     expect(result.method.status).toBe("draft");
@@ -268,7 +280,7 @@ describe("GET /api/part21/method contract", () => {
   });
 
   it("derives the findings stage as current and never fabricates stage completion", async () => {
-    const result = await getPart21Method("AUD-026");
+    const result = await getPart21Method("AUD-026", testPrincipal);
     expect(result.currentStage?.stage).toBe(9);
     expect(result.currentStage?.methodState).toBe("gate_pending");
     expect(result.currentStage?.humanGate).toMatchObject({
@@ -282,7 +294,7 @@ describe("GET /api/part21/method contract", () => {
   });
 
   it("exposes whether the phase card is bound to the stage governor", async () => {
-    const result = await getPart21Method("AUD-026");
+    const result = await getPart21Method("AUD-026", testPrincipal);
     const scope = result.stages.find((stage: any) => stage.stage === 1);
     const evidence = result.stages.find((stage: any) => stage.stage === 5);
     expect(scope!.phaseCard).toMatchObject({
@@ -297,5 +309,12 @@ describe("GET /api/part21/method contract", () => {
 
   it("requires an explicit audit scope", async () => {
     await expect(getPart21Method("")).rejects.toThrow("explicit auditId");
+  });
+
+  it("refuses to load the method map for an audit outside the principal's grant", async () => {
+    await expect(getPart21Method("AUD-002", testPrincipal)).rejects.toMatchObject({
+      name: "AssuranceAccessError",
+      status: 404,
+    });
   });
 });

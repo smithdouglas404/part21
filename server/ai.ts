@@ -64,7 +64,10 @@ async function invokeGrounded(run: Awaited<ReturnType<typeof previewAuditSkill>>
     const content = response.choices?.[0]?.message?.content;
     if (typeof content !== "string" || !content.trim()) throw new Error("Provider returned no narrative; no substitute recommendation is generated.");
     let narrative = content;
-    if (!narrativeShape(content).compliant) {
+    // One user request must not bill a second completion for a long answer that only
+    // needs cosmetic reshaping. The system prompt already requires three paragraphs;
+    // the repair pass is reserved for genuinely short answers.
+    if (narrativeShape(content).words < 120) {
       const expansion = await services.invoke({ model: requestedModel, maxTokens: 1200, messages: [
         { role: "system", content: "You rewrite a terse nuclear assurance answer as narrative prose. Preserve every fact, record ID, citation and uncertainty exactly; add no new facts, clocks or conclusions. Produce at least three paragraphs and roughly 220 to 400 words in complete sentences with no bullet lists: first what the records show, second what prior audits show or that no precedent exists, third the recommendation, the supporting citation, the missing evidence and the human decision required, ending with two specific questions tied to packet records." },
         { role: "user", content: `Question: ${question}\n\nGrounded packet:\n${JSON.stringify(packet)}\n\nTerse answer to rewrite:\n${content}` },
@@ -175,7 +178,7 @@ async function intakeDialogue(input: FindingIntakeInput, services: AgentServices
     const approved = decisions.find(row => row.id === input.approvalDecisionId);
     if (!approved || approved.auditId !== input.auditId || approved.status !== "approved" || approved.principalId !== context.scope.principal.id || approved.artifactSha256 !== approvedDraft.artifactSha256) throw new Error("Persisted finding approval decision does not authorize this exact draft/principal; no finalization performed.");
   }
-  const part21Clocks = await part21ClockBrief(input.auditId).catch(() => null);
+  const part21Clocks = await part21ClockBrief(input.auditId, {}, context.scope.principal as any).catch(() => null);
   const runs = [];
   for (const row of context.selections) {
     const request: AuditSkillInput = { ...context.scope, skillId: row.configId, skillVersion: row.version, answers: input.answers ?? {}, evidenceBindings: input.evidenceBindings, mode: row.kind === "skill_candidate" || !row.approvedBy || !row.approvedAt ? "preview" : "runtime" };

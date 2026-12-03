@@ -21,6 +21,7 @@ import { ontologyStorageStatus, syncOntologySnapshot } from "../ontology-store";
 import { getReportDraft, registerEvidence } from "../evidence";
 import { assessControlledRemediationImpact, getAuditProfiles, getControlledRegulatoryPack, traverseControlledRegulatoryTree } from "../regulatory-runtime";
 import { acknowledgeComplianceWarning, answerGroundedQuestion, answerLiveGroundedQuestion, configureAiProvider, getAiStatus, runFindingIntakeDialogue } from "../ai";
+import { aiAnswerCacheKey, consumeAiQuota, readAiAnswerCache, writeAiAnswerCache } from "../ai-usage";
 import { getEccCatalog, getEmbeddedEccModule } from "../../shared/ecc";
 import { decideGovernanceItem, getGovernanceBoard, moveGovernanceItem } from "../governance-store";
 import { controlAgent, getAgentRegistry } from "../agent-runtime";
@@ -153,10 +154,18 @@ function respondWithError(res: any, error: unknown) {
   res.status(status).json({ ok: false, error: message });
 }
 
+const jsonRoute = (handler: (req: any, res: any) => Promise<unknown>) => async (req: any, res: any) => {
+  try { await handler(req, res); }
+  catch (error) { respondWithError(res, error); }
+};
+
 async function startServer() {
   const app = express();
   const server = createServer(app);
   configurePart21ConfigurationGovernance();
+  // The API boundary compares lower-cased paths, but Express must not route an
+  // upper-case alias to a lower-case handler before that boundary can reject it.
+  app.set("case sensitive routing", true);
   // Configure body parser with larger size limit for file uploads
   app.use(express.json({ limit: "50mb" }));
   app.use(express.urlencoded({ limit: "50mb", extended: true }));
@@ -214,12 +223,11 @@ async function startServer() {
     // Authorization is resolved from the database on every request, so a grant issued after the
     // browser loaded its session is visible on the next register refresh. Returning the whole
     // register and hiding rows client-side made a stale session look like an empty portfolio.
-    let principal: ReturnType<typeof currentPrincipal> | null = null;
-    try { principal = currentPrincipal(); } catch { principal = null; }
-    const visible = principal && !principal.isAdmin
-      ? audits.filter((audit: any) => principal!.auditIds.includes(String(audit.id)))
-      : audits;
-    return res.json({ source: "mysql-database", audits: visible, authorized: Boolean(principal), total: audits.length });
+    const principal = currentPrincipal();
+    const visible = principal.isAdmin
+      ? audits
+      : audits.filter((audit: any) => principal.auditIds.includes(String(audit.id)));
+    return res.json({ source: "mysql-database", audits: visible, authorized: true, total: visible.length });
   });
   // Governed audit profiles come from the controlled configuration table, never from fixtures.
   // The launch screen needs this before an audit exists, so it is not audit-scoped.
@@ -387,8 +395,22 @@ async function startServer() {
     res.type("application/json").json(result);
   });
   app.get("/api/events/status", async (_req, res) => res.json(await getEventStoreStatus()));
-  app.get("/api/events", async (req, res) => res.json(await listAssuranceEvents({ type: typeof req.query.type === "string" ? req.query.type : undefined, entityId: typeof req.query.entityId === "string" ? req.query.entityId : undefined, auditId: typeof req.query.auditId === "string" ? req.query.auditId : undefined })));
-  app.get("/api/graph/projection-events", async (req, res) => res.json(await listAssuranceEvents({ type: "graph_projection_completed", auditId: typeof req.query.auditId === "string" ? req.query.auditId : undefined, entityId: typeof req.query.entityId === "string" ? req.query.entityId : undefined })));
+  app.get("/api/events", jsonRoute(async (req: any, res: any) => {
+    const principal = currentPrincipal();
+    const auditId = typeof req.query.auditId === "string" ? req.query.auditId.trim() : "";
+    if (auditId) assertAuditPermission(principal, auditId, false);
+    const events = await listAssuranceEvents({ type: typeof req.query.type === "string" ? req.query.type : undefined, entityId: typeof req.query.entityId === "string" ? req.query.entityId : undefined, auditId: auditId || undefined });
+    const visible = principal.isAdmin ? events : events.filter(event => event.auditId && principal.auditIds.includes(event.auditId));
+    res.json(visible);
+  }));
+  app.get("/api/graph/projection-events", jsonRoute(async (req: any, res: any) => {
+    const principal = currentPrincipal();
+    const auditId = typeof req.query.auditId === "string" ? req.query.auditId.trim() : "";
+    if (auditId) assertAuditPermission(principal, auditId, false);
+    const events = await listAssuranceEvents({ type: "graph_projection_completed", auditId: auditId || undefined, entityId: typeof req.query.entityId === "string" ? req.query.entityId : undefined });
+    const visible = principal.isAdmin ? events : events.filter(event => event.auditId && principal.auditIds.includes(event.auditId));
+    res.json(visible);
+  }));
   app.post("/api/sync/weekly", async (_req, res) => {
     const principal = requireWritePrincipal();
     requireAdministrator(principal);
@@ -447,7 +469,7 @@ async function startServer() {
       const auditId = String(req.query.auditId ?? "").trim();
       const principal = await resolveRequestPrincipal(req);
       assertAuditPermission(principal, auditId, false);
-      const file = await buildAuditWorkbook({ auditId, stageScope: String(req.query.stage ?? "all") });
+      const file = await buildAuditWorkbook({ auditId, stageScope: String(req.query.stage ?? "all"), principal });
       res.setHeader("Content-Type", "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet");
       res.setHeader("Content-Disposition", `attachment; filename="${file.filename}"`);
       res.setHeader("X-Workbook-Sheets", file.sheets.join(","));
@@ -551,6 +573,8 @@ async function startServer() {
       const auditId = String(req.body?.auditId ?? "").trim();
       const skillId = String(req.body?.skillId ?? "").trim();
       if (!auditId || !skillId) throw new Error("auditId and skillId are required for a governed skill run.");
+      assertAuditPermission(principal, auditId, true);
+      await consumeAiQuota(principal.id, "agentkit.run");
       const result = await runAuditSkill({
         auditId,
         findingId: String(req.body?.findingId ?? "").trim() || undefined,
@@ -620,10 +644,6 @@ async function startServer() {
    * throws would become an unhandled rejection and terminate the process. Every route that can
    * fail at runtime is wrapped here and answers JSON.
    */
-  const jsonRoute = (handler: (req: any, res: any) => Promise<unknown>) => async (req: any, res: any) => {
-    try { await handler(req, res); }
-    catch (error) { respondWithError(res, error); }
-  };
 
   app.get("/api/kanban", jsonRoute(async (req: any, res: any) => {
     const auditId = String(req.query.auditId ?? "").trim();
@@ -739,25 +759,53 @@ async function startServer() {
       respondWithError(res, error);
     }
   });
-  app.post("/api/ai/ask", async (req, res) => {
-    const question = String(req.body?.question ?? "");
-    const audits = await listAudits();
-    let auditId = String(req.body?.auditId ?? "");
-    let portfolio = auditId ? await getDomainPortfolio(auditId) : null;
-    if (!auditId || !(portfolio?.findings as any[])?.length) {
-      for (const candidate of audits as any[]) {
-        const candidatePortfolio = await getDomainPortfolio(candidate.id);
-        if ((candidatePortfolio.findings as any[])?.length) { auditId = candidate.id; portfolio = candidatePortfolio; break; }
+  app.post("/api/ai/ask", jsonRoute(async (req: any, res: any) => {
+    const principal = currentPrincipal();
+    const auditId = String(req.body?.auditId ?? "").trim();
+    if (!auditId) return res.status(400).json({ ok: false, error: "auditId is required; the server will not choose an audit for a paid AI question." });
+    assertAuditPermission(principal, auditId, false);
+    const question = String(req.body?.question ?? "").trim();
+    if (!question) return res.status(400).json({ ok: false, error: "question is required." });
+    if (question.length > 2000) return res.status(400).json({ ok: false, error: "question exceeds the 2000 character AI input limit." });
+    const portfolio = await getDomainPortfolio(auditId);
+    const findings = (portfolio.findings as any[]) ?? [];
+    const requestedFindingId = String(req.body?.findingId ?? "").trim();
+    const findingId = requestedFindingId || String(findings[0]?.id ?? "");
+    if (!findingId || !findings.some(finding => String(finding.id) === findingId)) {
+      return res.status(404).json({ ok: false, error: "The selected finding does not exist in this authorized audit. No AI answer was generated." });
+    }
+    if (req.body?.mode === "live") {
+      const cacheKey = aiAnswerCacheKey(principal.id, auditId, findingId, question);
+      const cached = await readAiAnswerCache(cacheKey);
+      if (cached) return res.json({ ...cached, auditId, findingId, cacheHit: true, cacheSource: "mysql-database" });
+      await consumeAiQuota(principal.id, "ai.ask");
+      try {
+        const result = await answerLiveGroundedQuestion(question, auditId, findingId, { principal });
+        const liveResult = result as any;
+        if (liveResult.llmInvoked === true) {
+          await writeAiAnswerCache({
+            cacheKey, principalId: principal.id, auditId, findingId,
+            payload: {
+              answer: liveResult.answer,
+              narrative: liveResult.narrative ?? null,
+              model: liveResult.model ?? null,
+              requestedModel: liveResult.requestedModel ?? null,
+              usage: liveResult.usage ?? null,
+              provider: liveResult.provider ?? null,
+              llmInvoked: true,
+              humanReviewRequired: true,
+              warning: liveResult.warning ?? null,
+              groundedAt: new Date().toISOString(),
+            },
+          });
+        }
+        return res.json(result);
+      } catch (error) {
+        return res.status(502).json({ ok: false, error: error instanceof Error ? error.message : "Live grounded LLM invocation failed", databaseGroundingRequired: true });
       }
     }
-    portfolio = portfolio ?? await getDomainPortfolio(auditId);
-    const findingId = String(req.body?.findingId ?? (portfolio.findings as any[])[0]?.id ?? "");
-    if (req.body?.mode === "live") {
-      try { return res.json(await answerLiveGroundedQuestion(question, auditId, findingId)); }
-      catch (error) { return res.status(502).json({ ok: false, error: error instanceof Error ? error.message : "Live grounded LLM invocation failed", databaseGroundingRequired: true }); }
-    }
-    return res.json(await answerGroundedQuestion(question, auditId, findingId));
-  });
+    return res.json(await answerGroundedQuestion(question, auditId, findingId, { principal }));
+  }));
   app.get("/api/alerts", async (req, res) => {
     const auditId = String(req.query.auditId ?? "").trim();
     if (!auditId) return res.status(400).json({ error: "auditId is required" });
@@ -815,48 +863,68 @@ async function startServer() {
   app.get("/ecc/", (_req, res) => res.type("html").send(renderEmbeddedEccDashboard()));
   app.get("/api/activity", (_req, res) => res.json({ entries: [] }));
   app.get("/api/governance/board", jsonRoute(async (req: any, res: any) => {
+    const principal = currentPrincipal();
     const auditId = String(req.query.auditId ?? "").trim();
     if (!auditId) return res.status(400).json({ ok: false, error: "auditId is required for the governance board." });
+    assertAuditPermission(principal, auditId, false);
     return res.json(await getGovernanceBoard(auditId));
   }));
   app.post("/api/governance/move", jsonRoute(async (req: any, res: any) => {
-    requireWritePrincipal();
+    const principal = requireWritePrincipal();
     await requireArea("governance", "decide");
     const auditId = String(req.body?.auditId ?? "").trim();
-    const result = await moveGovernanceItem(auditId, String(req.body?.id ?? ""), req.body?.target, currentPrincipal().actor);
+    if (!auditId) return res.status(400).json({ ok: false, error: "auditId is required for a governance move." });
+    assertAuditPermission(principal, auditId, true);
+    const result = await moveGovernanceItem(auditId, String(req.body?.id ?? ""), req.body?.target, principal.actor);
     if ((result as any)?.ok === false) return res.status(400).json(result);
     return res.json(result);
   }));
   app.post("/api/governance/decide", jsonRoute(async (req: any, res: any) => {
-    requireWritePrincipal();
+    const principal = requireWritePrincipal();
     await requireArea("governance", "decide");
     const auditId = String(req.body?.auditId ?? "").trim();
-    const result = await decideGovernanceItem(auditId, String(req.body?.id ?? ""), req.body?.action, String(req.body?.note ?? ""), req.body?.deferUntil, currentPrincipal().actor);
+    if (!auditId) return res.status(400).json({ ok: false, error: "auditId is required for a governance decision." });
+    assertAuditPermission(principal, auditId, true);
+    const result = await decideGovernanceItem(auditId, String(req.body?.id ?? ""), req.body?.action, String(req.body?.note ?? ""), req.body?.deferUntil, principal.actor);
     if ((result as any)?.ok === false) return res.status(400).json(result);
     return res.json(result);
   }));
-  app.get("/api/agents/registry", async (req, res) => {
+  app.get("/api/agents/registry", jsonRoute(async (req: any, res: any) => {
+    const principal = currentPrincipal();
     const auditId = String(req.query.auditId ?? "").trim();
     if (!auditId) return res.status(400).json({ ok: false, error: "auditId is required for the agent registry." });
+    assertAuditPermission(principal, auditId, false);
     res.json(await getAgentRegistry(auditId));
-  });
+  }));
   app.post("/api/agents/control", async (req, res) => { requireAdministrator(currentPrincipal()); res.json(await controlAgent(String(req.body?.agentId ?? ""), req.body?.action, String(req.body?.reason ?? ""))); });
-  app.get("/api/policy/part21", async (req, res) => {
+  app.get("/api/policy/part21", jsonRoute(async (req: any, res: any) => {
+    const principal = currentPrincipal();
     const auditId = String(req.query.auditId ?? "").trim();
     if (!auditId) return res.status(400).json({ ok: false, error: "auditId is required for the controlled policy pack." });
+    assertAuditPermission(principal, auditId, false);
     res.json(await getControlledPolicyPack(auditId));
-  });
-  app.get("/api/policy/graph", async (req, res) => {
+  }));
+  app.get("/api/policy/graph", jsonRoute(async (req: any, res: any) => {
+    const principal = currentPrincipal();
     const auditId = String(req.query.auditId ?? "").trim();
     if (!auditId) return res.status(400).json({ ok: false, error: "auditId is required for the policy graph." });
+    assertAuditPermission(principal, auditId, false);
     res.json(await buildControlledPolicyGraph(auditId));
-  });
-  app.get("/api/policy/coverage", async (req, res) => res.json(await getControlledPolicyCoverage(String(req.query.auditId ?? ""))));
-  app.post("/api/policy/evaluate", async (req, res) => {
+  }));
+  app.get("/api/policy/coverage", jsonRoute(async (req: any, res: any) => {
+    const principal = currentPrincipal();
+    const auditId = String(req.query.auditId ?? "").trim();
+    if (!auditId) return res.status(400).json({ ok: false, error: "auditId is required for policy coverage." });
+    assertAuditPermission(principal, auditId, false);
+    res.json(await getControlledPolicyCoverage(auditId));
+  }));
+  app.post("/api/policy/evaluate", jsonRoute(async (req: any, res: any) => {
+    const principal = currentPrincipal();
     const auditId = String(req.body?.auditId ?? "").trim();
     if (!auditId) return res.status(400).json({ ok: false, error: "auditId is required for policy evaluation." });
+    assertAuditPermission(principal, auditId, false);
     res.json(await evaluateControlledPolicy(String(req.body?.findingId ?? ""), String(req.body?.asOf ?? new Date().toISOString().slice(0, 10)), auditId));
-  });
+  }));
   app.post("/api/policy/compile", async (req, res) => {
     requireAdministrator(requireWritePrincipal());
     res.json(await compileControlledDocumentToPolicy(String(req.body?.documentId ?? "10-cfr-part-21")));
@@ -867,14 +935,22 @@ async function startServer() {
   app.post("/api/ontology/sync", async (_req, res) => {
     res.json(await syncOntologySnapshot());
   });
-  app.get("/api/reports/audit-readiness", async (req, res) => {
-    res.json(await buildAuditReadinessReport(typeof req.query.auditId === "string" ? req.query.auditId : ""));
-  });
-  app.get("/api/reports/audit-readiness.csv", async (req, res) => {
-    const report = await buildAuditReadinessReport(typeof req.query.auditId === "string" ? req.query.auditId : "");
+  app.get("/api/reports/audit-readiness", jsonRoute(async (req: any, res: any) => {
+    const principal = currentPrincipal();
+    const auditId = typeof req.query.auditId === "string" ? req.query.auditId.trim() : "";
+    if (!auditId) return res.status(400).json({ ok: false, error: "auditId is required for an audit-readiness report." });
+    assertAuditPermission(principal, auditId, false);
+    res.json(await buildAuditReadinessReport(auditId));
+  }));
+  app.get("/api/reports/audit-readiness.csv", jsonRoute(async (req: any, res: any) => {
+    const principal = currentPrincipal();
+    const auditId = typeof req.query.auditId === "string" ? req.query.auditId.trim() : "";
+    if (!auditId) return res.status(400).json({ ok: false, error: "auditId is required for an audit-readiness report." });
+    assertAuditPermission(principal, auditId, false);
+    const report = await buildAuditReadinessReport(auditId);
     res.setHeader("Content-Disposition", `attachment; filename=part21-${report.audit.id.toLowerCase()}-readiness.csv`);
     res.type("text/csv").send(reportToCsv(report));
-  });
+  }));
 
   async function withPrincipal(req: Request, res: Response, work: (getPrincipal: () => Promise<Awaited<ReturnType<typeof resolveRequestPrincipal>>>) => Promise<unknown>) {
     try {
@@ -908,6 +984,7 @@ async function startServer() {
   app.get("/api/nuclear/status", async (req, res) => {
     try {
       const auditId = typeof req.query.auditId === "string" ? req.query.auditId : "";
+      if (auditId) assertAuditPermission(currentPrincipal(), auditId, false);
       const part21 = await listSourceSnapshots("ecfr-part-21");
       const snapshot = part21[0] ?? null;
       const verification = snapshot ? verifyProcessCitations(await getRegulatorySnapshot(snapshot.id)) : null;
@@ -958,14 +1035,20 @@ async function startServer() {
         },
         humanReviewRequired: true,
       });
-    } catch (error) { res.status(503).json({ ok: false, error: error instanceof Error ? error.message : "Nuclear status unavailable" }); }
+    } catch (error) { return respondWithError(res, error); }
   });
   app.get("/api/settings/muse", async (req, res) => withPrincipal(req, res, async () => { const principal = await principalOrReadOnly(req, ""); return museReadiness(principal.id); }));
   app.put("/api/settings/muse", async (req, res) => withPrincipal(req, res, async () => { const principal = await principalOrReadOnly(req, ""); if (!principal.isAdmin || principal.id === "read-only-visitor") throw new Error("Administrator identity is required to change Muse sharing."); return setMuseSettings(req.body ?? {}, principal.actor); }));
   app.get("/api/me/muse", async (req, res) => withPrincipal(req, res, async () => { const principal = await principalOrReadOnly(req, ""); return getUserConnectorStatus(principal.id); }));
   app.put("/api/me/muse", async (req, res) => withPrincipal(req, res, async () => { const principal = await principalOrReadOnly(req, ""); if (principal.id === "read-only-visitor") throw new Error("Sign in to connect your own Muse connector."); return setUserConnector(principal.id, req.body ?? {}); }));
   app.delete("/api/me/muse", async (req, res) => withPrincipal(req, res, async () => { const principal = await principalOrReadOnly(req, ""); if (principal.id === "read-only-visitor") throw new Error("Sign in to remove a Muse connector."); return deleteUserConnector(principal.id); }));
-  app.get("/api/part21/cases/:caseId/supervision", async (req, res) => withPrincipal(req, res, async () => supervisionStatus(req.params.caseId)));
+  app.get("/api/part21/cases/:caseId/supervision", async (req, res) => withPrincipal(req, res, async () => {
+    const auditId = String(req.query.auditId ?? "").trim();
+    const principal = await principalOrReadOnly(req, auditId);
+    assertAuditPermission(principal, auditId, false);
+    await getPart21Case(auditId, req.params.caseId, principal, calendarFrom(req));
+    return supervisionStatus(req.params.caseId);
+  }));
   app.get("/api/nuclear/skills", async (_req, res) => {
     try {
       const active = (await listControlledConfigurationPayloads<any>("skill")).map(row => ({ kind: row.kind, configId: row.configId, version: row.version, status: row.status, approvedBy: row.approvedBy, approvedAt: row.approvedAt, payload: row.payload }));
@@ -990,28 +1073,34 @@ async function startServer() {
     if (!existsSync(file)) return res.status(503).json({ ok: false, error: "Claude export has not been generated. Run pnpm export:claude." });
     res.download(file, "nuclear-part21-audit.zip");
   });
-  app.get("/api/part21/agent-brief", async (req, res) => {
-    try {
-      const auditId = String(req.query.auditId ?? "");
-      res.json(await part21ClockBrief(auditId, calendarFrom(req)));
-    } catch (error) { res.status(409).json({ ok: false, error: error instanceof Error ? error.message : "Agent clock brief unavailable" }); }
-  });
+  app.get("/api/part21/agent-brief", async (req, res) => withPrincipal(req, res, async getPrincipal => {
+    const auditId = String(req.query.auditId ?? "").trim();
+    if (!auditId) throw new Error("auditId is required for the agent clock brief.");
+    const principal = await getPrincipal();
+    assertAuditPermission(principal, auditId, false);
+    return part21ClockBrief(auditId, calendarFrom(req), principal);
+  }));
   app.get("/api/part21/process", async (req, res) => res.json(await part21ProcessReference(calendarFrom(req))));
   app.get("/api/part21/method", async (req, res) => {
     try {
       const auditId = String(req.query.auditId ?? "").trim();
       if (!auditId) return res.status(400).json({ ok: false, error: "auditId is required to load the Part 21 method map." });
-      res.json(await getPart21Method(auditId));
-    } catch (error) {
-      res.status(503).json({ ok: false, error: error instanceof Error ? error.message : "Part 21 method map unavailable." });
-    }
+      const principal = currentPrincipal();
+      assertAuditPermission(principal, auditId, false);
+      res.json(await getPart21Method(auditId, principal));
+    } catch (error) { return respondWithError(res, error); }
   });
   app.get("/api/part21/operations", async (req, res) => withPrincipal(req, res, async () => {
     const auditId = String(req.query.auditId ?? "").trim();
+    assertAuditPermission(await principalOrReadOnly(req, auditId), auditId, false);
     const type = req.query.type ? requireOperationRecordType(req.query.type) : undefined;
     return listOperations(auditId, type);
   }));
-  app.get("/api/part21/operations/:type/:id", async (req, res) => withPrincipal(req, res, async () => getOperation(String(req.query.auditId ?? ""), requireOperationRecordType(req.params.type), req.params.id)));
+  app.get("/api/part21/operations/:type/:id", async (req, res) => withPrincipal(req, res, async () => {
+    const auditId = String(req.query.auditId ?? "").trim();
+    assertAuditPermission(await principalOrReadOnly(req, auditId), auditId, false);
+    return getOperation(auditId, requireOperationRecordType(req.params.type), req.params.id);
+  }));
   app.get("/api/part21/operations/:type/:id/export", async (req, res) => {
     try {
       const auditId = String(req.query.auditId ?? "").trim();
@@ -1022,20 +1111,34 @@ async function startServer() {
       res.setHeader("Content-Type", file.contentType);
       res.setHeader("Content-Disposition", `attachment; filename="${file.filename}"`);
       res.send(file.buffer);
-    } catch (error) {
-      res.status(409).json({ ok: false, error: error instanceof Error ? error.message : "Controlled output generation failed." });
-    }
+    } catch (error) { return respondWithError(res, error); }
   });
   app.post("/api/part21/operations", async (req, res) => withPrincipal(req, res, async getPrincipal => saveOperation(req.body ?? {}, await getPrincipal())));
   app.post("/api/part21/operations/:type/:id/transition", async (req, res) => withPrincipal(req, res, async getPrincipal => transitionOperation({ ...(req.body ?? {}), recordType: req.params.type, recordId: req.params.id }, await getPrincipal())));
-  app.get("/api/part21/stages", async (req, res) => withPrincipal(req, res, async () => listStages(String(req.query.auditId ?? ""))));
+  app.get("/api/part21/stages", async (req, res) => withPrincipal(req, res, async () => {
+    const auditId = String(req.query.auditId ?? "").trim();
+    assertAuditPermission(await principalOrReadOnly(req, auditId), auditId, false);
+    return listStages(auditId);
+  }));
   app.post("/api/part21/stages/initialize", async (req, res) => withPrincipal(req, res, async getPrincipal => initializeStages(String(req.body?.auditId ?? ""), await getPrincipal())));
   app.post("/api/part21/stages/:stage/start", async (req, res) => withPrincipal(req, res, async getPrincipal => startStage(String(req.body?.auditId ?? ""), Number(req.params.stage), await getPrincipal())));
   app.post("/api/part21/stages/:stage/evidence", async (req, res) => withPrincipal(req, res, async getPrincipal => recordStageEvidence({ ...(req.body ?? {}), auditId: String(req.body?.auditId ?? ""), stage: Number(req.params.stage) }, await getPrincipal())));
   app.post("/api/part21/stages/:stage/gate", async (req, res) => withPrincipal(req, res, async getPrincipal => decideStageGate({ ...(req.body ?? {}), auditId: String(req.body?.auditId ?? ""), stage: Number(req.params.stage) }, await getPrincipal())));
-  app.get("/api/part21/program-dashboard", async (req, res) => withPrincipal(req, res, async () => programDashboard(String(req.query.auditId ?? ""))));
-  app.get("/api/part21/rules", async (req, res) => withPrincipal(req, res, async () => rulesReference(String(req.query.auditId ?? ""))));
-  app.get("/api/part21/citations", async (req, res) => withPrincipal(req, res, async () => normalizePart21Citations(String(req.query.auditId ?? ""))));
+  app.get("/api/part21/program-dashboard", async (req, res) => withPrincipal(req, res, async () => {
+    const auditId = String(req.query.auditId ?? "").trim();
+    assertAuditPermission(await principalOrReadOnly(req, auditId), auditId, false);
+    return programDashboard(auditId);
+  }));
+  app.get("/api/part21/rules", async (req, res) => withPrincipal(req, res, async () => {
+    const auditId = String(req.query.auditId ?? "").trim();
+    if (auditId) assertAuditPermission(await principalOrReadOnly(req, auditId), auditId, false);
+    return rulesReference(auditId);
+  }));
+  app.get("/api/part21/citations", async (req, res) => withPrincipal(req, res, async () => {
+    const auditId = String(req.query.auditId ?? "").trim();
+    if (auditId) assertAuditPermission(await principalOrReadOnly(req, auditId), auditId, false);
+    return normalizePart21Citations(auditId);
+  }));
   app.get("/api/part21/regulatory-graph", async (_req, res) => {
     try {
       const [headers, snapshots] = await Promise.all([listControlledConfigurations("ontology"), listSourceSnapshots()]);
@@ -1062,7 +1165,8 @@ async function startServer() {
   app.get("/api/part21/regulatory-graph/provisions", async (req, res) => withPrincipal(req, res, async () => {
     const auditId = String(req.query.auditId ?? "").trim();
     if (!auditId) throw new Error("auditId is required for the audit-scoped regulatory graph.");
-    const activation = await activateRegulatoryGraphForAudit(auditId);
+    const principal = await principalOrReadOnly(req, auditId);
+    assertAuditPermission(principal, auditId, false);
     const projection = await listAuditGraphProjection(auditId);
     const regulatoryNodes = projection.nodes.filter((node: any) => ["regulation", "provision"].includes(String(node.type).toLowerCase()));
     const regulatoryEdges = projection.edges.filter((edge: any) => ["cites", "partOf", "derivedFrom"].includes(String(edge.relation)));
@@ -1070,7 +1174,6 @@ async function startServer() {
     return {
       source: "mysql-database",
       auditId,
-      activation,
       counts: { regulationNodes: regulatoryNodes.filter((node: any) => String(node.type).toLowerCase() === "regulation").length, provisionNodes: regulatoryNodes.filter((node: any) => String(node.type).toLowerCase() === "provision").length, regulatoryEdges: regulatoryEdges.length },
       nodes: regulatoryNodes.slice(0, 40),
       edges: regulatoryEdges.slice(0, 60),
@@ -1088,8 +1191,16 @@ async function startServer() {
     return activateRegulatoryGraphForAudit(auditId, { force: true });
   }));
   app.get("/api/part21/clock-worker", async (_req, res) => res.json(await clockWorkerStatus()));
-  app.post("/api/part21/clock-worker/run", async (req, res) => withPrincipal(req, res, async () => runClockWorkerOnce("manual")));
-  app.get("/api/part21/cases", async (req, res) => withPrincipal(req, res, async () => { const auditId = String(req.query.auditId ?? ""); const principal = await principalOrReadOnly(req, auditId); return listPart21Cases(auditId, principal); }));
+  app.post("/api/part21/clock-worker/run", async (req, res) => withPrincipal(req, res, async getPrincipal => {
+    requireAdministrator(await getPrincipal());
+    return runClockWorkerOnce("manual");
+  }));
+  app.get("/api/part21/cases", async (req, res) => withPrincipal(req, res, async () => {
+    const auditId = String(req.query.auditId ?? "").trim();
+    const principal = await principalOrReadOnly(req, auditId);
+    assertAuditPermission(principal, auditId, false);
+    return listPart21Cases(auditId, principal);
+  }));
   app.get("/api/part21/cases/:caseId", async (req, res) => withPrincipal(req, res, async () => { const auditId = String(req.query.auditId ?? ""); const principal = await principalOrReadOnly(req, auditId); const view = await getPart21Case(auditId, req.params.caseId, principal, calendarFrom(req));
       let supervision: any = null;
       if (process.env.PART21_AUTO_SUPERVISE === "true" && await temporalIsConfigured()) {
@@ -1283,6 +1394,8 @@ async function startServer() {
     if (message.length > 8000) return res.status(400).json({ ok: false, error: "message exceeds the 8000 character intake limit" });
     if (body.expectedRevision !== undefined && (!Number.isInteger(Number(body.expectedRevision)) || Number(body.expectedRevision) < 0)) return res.status(400).json({ ok: false, error: "expectedRevision must be a non-negative integer" });
     const principal = currentPrincipal();
+    assertAuditPermission(principal, auditId, true);
+    await consumeAiQuota(principal.id, "agent.dialogue");
     const result = await runFindingIntakeDialogue({
       auditId,
       message,
@@ -1294,7 +1407,7 @@ async function startServer() {
       draftTitle: body.draftTitle ? String(body.draftTitle) : undefined,
       draftDescription: body.draftDescription ? String(body.draftDescription) : undefined,
       approvalDecisionId: body.approvalDecisionId ? String(body.approvalDecisionId) : undefined,
-      principal: { ...principal, auditIds: [auditId], auditWriteIds: [auditId] } as any,
+      principal,
     } as any);
     return res.json(result);
   }));

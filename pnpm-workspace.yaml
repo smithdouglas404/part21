@@ -3,6 +3,7 @@ packages:
 patchedDependencies:
   wouter@3.7.1: patches/wouter@3.7.1.patch
 overrides:
+  katex: 0.18.2
   tailwindcss>nanoid: 3.3.7
   mdast-util-to-hast: 13.2.2
   postcss: 8.5.34

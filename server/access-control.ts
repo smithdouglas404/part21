@@ -51,13 +51,13 @@ export function requireQualifiedReviewer(principal: AssurancePrincipal, auditId:
 }
 async function applyGrants(base: AssurancePrincipal): Promise<AssurancePrincipal> {
   const grants = (await listDomainRecords<AuditAccessGrant>("access_grant")).filter(g => g.active && g.principalId === base.id);
-  // The auditor who opened an engagement is accountable for it, so ownership confers scope even
-  // before an administrator issues an explicit grant. Connector tokens never gain this: their
-  // scope must remain exactly the audit the token was minted for.
+  // Ownership is keyed only on identifiers the account cannot choose. A display name is
+  // mutable profile text, so it can never confer audit scope. Connector tokens never gain
+  // ownership: their scope must remain exactly the audit the token was minted for.
   const owned = base.id.startsWith("connector:")
     ? []
     : (await listDomainRecords<any>("audit"))
-      .filter(audit => audit.ownerPrincipalId === base.id || audit.ownerOpenId === base.id || (!!base.actor && audit.owner === base.actor))
+      .filter(audit => audit.ownerPrincipalId === base.id || audit.ownerOpenId === base.id)
       .map(audit => String(audit.id));
   const scoped = [...new Set([...base.auditIds, ...owned])];
   const qualified = grants.filter(g => g.personId && g.qualificationEvidenceId && g.qualifiedUntil && Date.parse(g.qualifiedUntil) > Date.now());
