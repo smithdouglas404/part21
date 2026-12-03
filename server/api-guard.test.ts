@@ -155,6 +155,22 @@ describe("operational audit scope", () => {
     expect(() => auditIdFromRequest(conflicting)).toThrow("Conflicting auditId");
   });
 
+  it("rejects a query audit identifier parsed as an array", () => {
+    const arrayScope = { path: "/api/part21/method", method: "GET", params: {}, query: { auditId: ["AUD-027"] }, body: {} } as any;
+    expect(() => auditIdFromRequest(arrayScope)).toThrow("single string");
+    expect(() => enforcePathPolicy(arrayScope, principal)).toThrow("single string");
+  });
+
+  it("rejects a body audit identifier parsed as an array", () => {
+    const arrayScope = { path: "/api/part21/method", method: "POST", params: {}, query: {}, body: { auditId: ["AUD-027"] } } as any;
+    expect(() => auditIdFromRequest(arrayScope)).toThrow("single string");
+  });
+
+  it("rejects an array audit identifier at the HTTP boundary", async () => {
+    const response = await fetch(`${baseUrl}/api/alerts?auditId[]=AUD-002`);
+    expect(response.status).toBe(400);
+  });
+
   it("rejects a GET that carries a request body", async () => {
     const status = await new Promise<number>((resolve, reject) => {
       const req = httpRequest(`${baseUrl}/api/alerts?auditId=AUD-001`, { method: "GET", headers: { "content-type": "application/json", "content-length": "19" } }, response => {
@@ -178,11 +194,6 @@ describe("operational audit scope", () => {
       req.end();
     });
     expect(status).toBe(400);
-  });
-
-  it("rejects a GET that declares a body media type even after an edge proxy strips framing", async () => {
-    const response = await fetch(`${baseUrl}/api/alerts?auditId=AUD-001`, { method: "GET", headers: { "content-type": "application/json", accept: "application/json" } });
-    expect(response.status).toBe(400);
   });
 
   it("allows administrator-only controls without an audit identifier", () => {

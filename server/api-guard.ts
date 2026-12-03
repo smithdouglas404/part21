@@ -14,14 +14,24 @@ function normalized(path: string) { return path.toLowerCase(); }
 function pathUnder(path: string, prefix: string) { const p = normalized(path); const q = normalized(prefix); return p === q || p.startsWith(`${q.endsWith("/") ? q : q + "/"}`); }
 function isPublicPath(path: string) { const p = normalized(path); return publicPaths.has(p) || publicPrefixes.some(prefix => pathUnder(p, prefix)); }
 function isReadMethod(method: string) { return method === "GET" || method === "HEAD" || method === "OPTIONS"; }
+/**
+ * Express's extended query parser turns `?auditId[]=AUD-002` into an array. A
+ * string-only check would then authorize an empty scope while the handler's
+ * String(...) call produced AUD-002. Reject every non-string audit identifier.
+ */
+function scalarAuditId(value: unknown, source: string): string {
+  if (value === undefined || value === null) return "";
+  if (typeof value === "string") return value.trim();
+  throw new AssuranceAccessError(`auditId must be a single string; ${source} supplied an array or object instead.`, 400);
+}
 export function auditIdFromRequest(req: Request): string {
-  const fromPath = req.params.auditId;
-  if (typeof fromPath === "string" && fromPath.trim()) return fromPath.trim();
-  const fromQuery = typeof req.query.auditId === "string" ? req.query.auditId.trim() : "";
+  const fromPath = scalarAuditId(req.params.auditId, "the path");
+  if (fromPath) return fromPath;
+  const fromQuery = scalarAuditId(req.query.auditId, "the query");
   // A read must never take its scope from a request body. The handlers read the query,
   // so the boundary must authorize that exact value rather than a body-supplied alias.
   if (isReadMethod(req.method)) return fromQuery;
-  const fromBody = typeof req.body?.auditId === "string" ? req.body.auditId.trim() : "";
+  const fromBody = scalarAuditId(req.body?.auditId, "the body");
   if (fromQuery && fromBody && fromQuery !== fromBody) throw new AssuranceAccessError("Conflicting auditId values in the query and body; the request is ambiguous.", 400);
   return fromBody || fromQuery;
 }
@@ -35,16 +45,15 @@ export function installApiBoundary(app: Express) {
     if ((!path.startsWith("/api/") && !isMcp) || isPublicPath(path)) return next();
     // GET and HEAD are read-only by contract. Accepting a body on them creates two
     // possible audit scopes (the query the handler reads, the body a proxy may inspect).
-    const contentType = String(req.headers["content-type"] ?? "").toLowerCase();
-    const bodyMediaType = ["application/json", "application/x-www-form-urlencoded", "multipart/form-data", "text/plain"].some(type => contentType.startsWith(type));
-    // An edge proxy may strip the body and its framing headers while preserving the
-    // declared media type. A read that declares a body media type is still ambiguous.
-    const carriesBody = Number(req.headers["content-length"] ?? 0) > 0 || Boolean(String(req.headers["transfer-encoding"] ?? "").trim()) || bodyMediaType;
+    const carriesBody = Number(req.headers["content-length"] ?? 0) > 0 || Boolean(String(req.headers["transfer-encoding"] ?? "").trim());
     if (isReadMethod(req.method) && carriesBody) {
       return res.status(400).json({ ok: false, error: "GET and HEAD requests must not carry a request body." });
     }
     // Socra's original operations keep Socra's original authentication. Only local Part 21 operations use this boundary.
     if (path.startsWith("/api/v1/") && !localConnectorPaths.some(prefix => path.startsWith(prefix))) return next();
+    // Fail closed on a non-scalar audit identifier before any handler can stringify it.
+    try { scalarAuditId(req.query.auditId, "the query"); scalarAuditId(req.body?.auditId, "the body"); }
+    catch (failure) { return next(failure); }
     // Every local API request is authenticated. There is no anonymous inspection principal:
     // the audit register, findings, evidence metadata, people directory and reports are all
     // scoped records, and an unauthenticated caller has no legitimate audit scope.

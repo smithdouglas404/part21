@@ -53,7 +53,9 @@ class MysqlTransaction implements EvidenceTransaction {
     const { bytes, external:_untrustedExternal, externalError:_untrustedExternalError, ...metadata } = input;
     if (bytes.length > MAX_EVIDENCE_BYTES) throw uploadLimit(`A single evidence file may not exceed ${Math.floor(MAX_EVIDENCE_BYTES / 1024 / 1024)} MiB.`);
     // Serialize quota checks on the audit row so concurrent uploads cannot both pass.
-    const [auditRows] = await this.db.query("SELECT record_id FROM part21_domain_records WHERE record_type='audit' AND record_id=? AND audit_id=? FOR UPDATE", [input.auditId, input.auditId]);
+    // requireAudit() treats a null audit_id on a legacy audit row as valid, so the
+    // quota lock must use the same ownership predicate or those audits cannot upload.
+    const [auditRows] = await this.db.query("SELECT record_id FROM part21_domain_records WHERE record_type='audit' AND record_id=? AND (audit_id=? OR audit_id IS NULL) FOR UPDATE", [input.auditId, input.auditId]);
     if (!auditRows.length) throw new Error("Audit not found in configured database");
     const [auditUsage] = await this.db.query("SELECT COUNT(*) AS files, COALESCE(SUM(size_bytes),0) AS bytes FROM part21_evidence_versions WHERE audit_id=?", [input.auditId]);
     if (Number(auditUsage[0]?.bytes ?? 0) + bytes.length > MAX_AUDIT_EVIDENCE_BYTES) throw uploadLimit(`The audit evidence store is at its ${Math.floor(MAX_AUDIT_EVIDENCE_BYTES / 1024 / 1024)} MiB limit. Archive or retire evidence before uploading more.`);
