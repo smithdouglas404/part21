@@ -167,6 +167,19 @@ describe("operational audit scope", () => {
     expect(status).toBe(400);
   });
 
+  it("rejects a chunked GET body without a content-length header", async () => {
+    const status = await new Promise<number>((resolve, reject) => {
+      const req = httpRequest(`${baseUrl}/api/alerts?auditId=AUD-001`, { method: "GET", headers: { "content-type": "application/json", "transfer-encoding": "chunked" } }, response => {
+        response.resume();
+        resolve(response.statusCode ?? 0);
+      });
+      req.on("error", reject);
+      req.write(JSON.stringify({ auditId: "AUD-002" }));
+      req.end();
+    });
+    expect(status).toBe(400);
+  });
+
   it("allows administrator-only controls without an audit identifier", () => {
     const admin = { ...principal, isAdmin: true, access: "make_changes" as const };
     expect(() => enforcePathPolicy(request("/api/agents/control", undefined, "POST"), admin)).not.toThrow();

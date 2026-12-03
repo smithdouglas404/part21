@@ -35,7 +35,8 @@ export function installApiBoundary(app: Express) {
     if ((!path.startsWith("/api/") && !isMcp) || isPublicPath(path)) return next();
     // GET and HEAD are read-only by contract. Accepting a body on them creates two
     // possible audit scopes (the query the handler reads, the body a proxy may inspect).
-    if (isReadMethod(req.method) && Number(req.headers["content-length"] ?? 0) > 0) {
+    const carriesBody = Number(req.headers["content-length"] ?? 0) > 0 || Boolean(String(req.headers["transfer-encoding"] ?? "").trim());
+    if (isReadMethod(req.method) && carriesBody) {
       return res.status(400).json({ ok: false, error: "GET and HEAD requests must not carry a request body." });
     }
     // Socra's original operations keep Socra's original authentication. Only local Part 21 operations use this boundary.
