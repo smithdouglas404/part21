@@ -16,8 +16,14 @@ function isPublicPath(path: string) { const p = normalized(path); return publicP
 function isReadMethod(method: string) { return method === "GET" || method === "HEAD" || method === "OPTIONS"; }
 export function auditIdFromRequest(req: Request): string {
   const fromPath = req.params.auditId;
-  const value = fromPath ?? req.body?.auditId ?? req.query.auditId;
-  return typeof value === "string" ? value.trim() : "";
+  if (typeof fromPath === "string" && fromPath.trim()) return fromPath.trim();
+  const fromQuery = typeof req.query.auditId === "string" ? req.query.auditId.trim() : "";
+  // A read must never take its scope from a request body. The handlers read the query,
+  // so the boundary must authorize that exact value rather than a body-supplied alias.
+  if (isReadMethod(req.method)) return fromQuery;
+  const fromBody = typeof req.body?.auditId === "string" ? req.body.auditId.trim() : "";
+  if (fromQuery && fromBody && fromQuery !== fromBody) throw new AssuranceAccessError("Conflicting auditId values in the query and body; the request is ambiguous.", 400);
+  return fromBody || fromQuery;
 }
 export function guardRoute(handler: RequestHandler): RequestHandler {
   return (req, res, next) => { Promise.resolve(handler(req, res, next)).catch(next); };
@@ -27,6 +33,11 @@ export function installApiBoundary(app: Express) {
     const path = normalized(req.path);
     const isMcp = path === "/mcp" || path === "/api/mcp" || path.startsWith("/api/mcp/");
     if ((!path.startsWith("/api/") && !isMcp) || isPublicPath(path)) return next();
+    // GET and HEAD are read-only by contract. Accepting a body on them creates two
+    // possible audit scopes (the query the handler reads, the body a proxy may inspect).
+    if (isReadMethod(req.method) && Number(req.headers["content-length"] ?? 0) > 0) {
+      return res.status(400).json({ ok: false, error: "GET and HEAD requests must not carry a request body." });
+    }
     // Socra's original operations keep Socra's original authentication. Only local Part 21 operations use this boundary.
     if (path.startsWith("/api/v1/") && !localConnectorPaths.some(prefix => path.startsWith(prefix))) return next();
     // Every local API request is authenticated. There is no anonymous inspection principal:

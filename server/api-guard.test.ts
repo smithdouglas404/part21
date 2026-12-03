@@ -1,8 +1,8 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import express from "express";
-import { createServer, type Server } from "node:http";
+import { createServer, request as httpRequest, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
-import { enforcePathPolicy, installApiBoundary, installApiErrorHandler, installCsrfBoundary } from "./api-guard";
+import { auditIdFromRequest, enforcePathPolicy, installApiBoundary, installApiErrorHandler, installCsrfBoundary } from "./api-guard";
 import type { AssurancePrincipal } from "./access-control";
 
 const app = express();
@@ -142,6 +142,29 @@ describe("operational audit scope", () => {
 
   it("allows the same route inside the granted audit", () => {
     expect(() => enforcePathPolicy(request("/api/part21/method", "AUD-026"), principal)).not.toThrow();
+  });
+
+  it("authorizes the query audit for a GET even when the body names another audit", () => {
+    const ambiguous = { path: "/api/part21/method", method: "GET", params: {}, query: { auditId: "AUD-026" }, body: { auditId: "AUD-027" } } as any;
+    expect(auditIdFromRequest(ambiguous)).toBe("AUD-026");
+    expect(() => enforcePathPolicy(ambiguous, principal)).not.toThrow();
+  });
+
+  it("rejects conflicting query and body audit identifiers on a mutation", () => {
+    const conflicting = { path: "/api/part21/method", method: "POST", params: {}, query: { auditId: "AUD-026" }, body: { auditId: "AUD-027" } } as any;
+    expect(() => auditIdFromRequest(conflicting)).toThrow("Conflicting auditId");
+  });
+
+  it("rejects a GET that carries a request body", async () => {
+    const status = await new Promise<number>((resolve, reject) => {
+      const req = httpRequest(`${baseUrl}/api/alerts?auditId=AUD-001`, { method: "GET", headers: { "content-type": "application/json", "content-length": "19" } }, response => {
+        response.resume();
+        resolve(response.statusCode ?? 0);
+      });
+      req.on("error", reject);
+      req.end(JSON.stringify({ auditId: "AUD-002" }));
+    });
+    expect(status).toBe(400);
   });
 
   it("allows administrator-only controls without an audit identifier", () => {

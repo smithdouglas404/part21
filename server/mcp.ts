@@ -196,7 +196,6 @@ export async function callMcpTool(name: string, args: Record<string, unknown> = 
       };
     }
     case "audit_brief_agent": {
-      await consumeAiQuota(principal!.id, "mcp.audit_brief_agent");
       return buildLiveAuditBriefAgent(String(args.auditId ?? ""), String(args.question ?? "Give me a complete fact-based audit brief."), { principal: principal as any, actor: principal!.actor });
     }
     case "agent_intake": {
@@ -204,11 +203,11 @@ export async function callMcpTool(name: string, args: Record<string, unknown> = 
       return runFindingIntakeDialogue({ auditId: String(args.auditId ?? ""), message: String(args.message ?? ""), conversationId: args.conversationId ? String(args.conversationId) : undefined, finalize: args.finalize === true, draftTitle: args.draftTitle ? String(args.draftTitle) : undefined, draftDescription: args.draftDescription ? String(args.draftDescription) : undefined, severity: args.severity ? String(args.severity) : undefined, actor: principal!.actor, principal: principal as any });
     }
     case "field_kanban_create":
-      return createKanbanItem({ auditId: String(args.auditId ?? ""), title: String(args.title ?? ""), description: String(args.description ?? ""), status: (args.status as any) ?? "backlog", priority: (args.priority as any) ?? "medium", attention: true, source: "field", ownerPersonId: args.ownerPersonId ? String(args.ownerPersonId) : undefined, findingId: args.findingId ? String(args.findingId) : undefined, productId: args.productId ? String(args.productId) : undefined, sourceRecordId: args.sourceRecordId ? String(args.sourceRecordId) : undefined, observedAt: args.observedAt ? String(args.observedAt) : undefined, createdBy: principal!.actor }, principal);
+      return createKanbanItem({ auditId: String(args.auditId ?? ""), title: String(args.title ?? ""), description: String(args.description ?? ""), status: (args.status as any) ?? "backlog", priority: (args.priority as any) ?? "medium", attention: true, source: "field", ownerPersonId: args.ownerPersonId ? String(args.ownerPersonId) : undefined, findingId: args.findingId ? String(args.findingId) : undefined, productId: args.productId ? String(args.productId) : undefined, sourceRecordId: args.sourceRecordId ? String(args.sourceRecordId) : undefined, observedAt: args.observedAt ? String(args.observedAt) : undefined, createdBy: principal!.actor }, principal!);
     case "field_kanban_move":
       return moveKanbanItem(String(args.itemId ?? ""), (String(args.status ?? "backlog").toLowerCase() === "active" ? "in_progress" : String(args.status ?? "backlog").toLowerCase()) as any, principal!.actor, undefined, undefined, undefined, principal);
     case "field_kanban_attach":
-      return attachKanbanAsset({ itemId: String(args.itemId ?? ""), auditId: String(args.auditId ?? ""), filename: String(args.filename ?? "field-attachment"), mediaType: String(args.mediaType ?? "application/octet-stream"), kind: (args.kind as any) ?? "document", base64: args.base64 ? String(args.base64) : undefined, transcript: args.transcript ? String(args.transcript) : undefined, createdBy: principal!.actor }, principal);
+      return attachKanbanAsset({ itemId: String(args.itemId ?? ""), auditId: String(args.auditId ?? ""), filename: String(args.filename ?? "field-attachment"), mediaType: String(args.mediaType ?? "application/octet-stream"), kind: (args.kind as any) ?? "document", base64: args.base64 ? String(args.base64) : undefined, transcript: args.transcript ? String(args.transcript) : undefined, createdBy: principal!.actor }, principal!);
     default:
       return { error: `Unknown tool: ${name}`, availableTools: mcpTools.map((tool) => tool.name) };
   }

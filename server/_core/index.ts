@@ -12,7 +12,7 @@ import { appRouter } from "../routers";
 import { callMcpTool, getMcpManifest } from "../mcp";
 import { buildAuditReadinessReport, exportBitemporalGraph, finalizeAuditReport, getAgentActivity, getAgentKitManifest, reportToCsv, runAuditSkill, simulateCustomAuditExecution, simulateFullAuditExecution } from "../agentkit";
 import { approveRoutedFinalReport, listReportApprovalTasks, routeFinalReportApproval } from "../report-approval";
-import { listAssurancePeople } from "../people";
+import { listAssurancePeople, shapePeopleDirectory } from "../people";
 import { listApprovalRules } from "../approval-rules";
 import { appendKanbanCommunication, attachKanbanAsset, createKanbanItem, listKanbanItems, moveKanbanItem, recordKanbanSkillRun } from "../kanban-store";
 import { activateCardSkill } from "../kanban-skill";
@@ -167,8 +167,10 @@ async function startServer() {
   // upper-case alias to a lower-case handler before that boundary can reject it.
   app.set("case sensitive routing", true);
   // Configure body parser with larger size limit for file uploads
-  app.use(express.json({ limit: "50mb" }));
-  app.use(express.urlencoded({ limit: "50mb", extended: true }));
+  // Evidence is capped at 10 MiB after base64 decoding; 16 MiB admits the encoded form
+  // with JSON overhead without allowing arbitrary multi-megabyte request bodies.
+  app.use(express.json({ limit: "16mb" }));
+  app.use(express.urlencoded({ limit: "16mb", extended: true }));
   installCsrfBoundary(app);
   installApiBoundary(app);
   for (const method of ["get", "post", "put", "patch", "delete"] as const) {
@@ -637,7 +639,11 @@ async function startServer() {
   });
   app.get("/api/reports/draft", async (req, res) => res.json(await getReportDraft(typeof req.query.findingId === "string" ? req.query.findingId : undefined)));
   app.post("/api/reports/finalize", async (req, res) => { try { const principal = requireWritePrincipal(); await requireArea("reports", "approve"); res.json(await finalizeAuditReport(String(req.body?.auditId ?? ""), principal.actor, String(req.body?.auditorNarrative ?? ""), req.body?.approved === true)); } catch (error) { if (error instanceof AssuranceAccessError) return respondWithError(res, error); res.status(409).json({ ok: false, error: error instanceof Error ? error.message : "Report finalization blocked", authoritativeGraphWrite: false }); } });
-  app.get("/api/people", async (req, res) => res.json(await listAssurancePeople(typeof req.query.roleId === "string" ? req.query.roleId : undefined)));
+  app.get("/api/people", jsonRoute(async (req: any, res: any) => {
+    const principal = currentPrincipal();
+    const directory = await listAssurancePeople(typeof req.query.roleId === "string" ? req.query.roleId : undefined);
+    return res.json(shapePeopleDirectory(directory, principal.isAdmin));
+  }));
   app.get("/api/approval-rules", async (req, res) => res.json({ source: "mysql-domain-records", rules: await listApprovalRules(typeof req.query.decisionType === "string" ? req.query.decisionType as any : undefined) }));
   /**
    * Express 4 does not forward rejected promises to error middleware, so an async handler that

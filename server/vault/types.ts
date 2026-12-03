@@ -3,6 +3,10 @@ import type { ImmudbAdapter } from "./immudb";
 
 export type EvidencePrincipal = { id: string };
 export type EvidenceAction = "read" | "write" | "download" | "hold" | "review";
+export const MAX_EVIDENCE_BYTES = 10 * 1024 * 1024;
+export const MAX_AUDIT_EVIDENCE_BYTES = 250 * 1024 * 1024;
+export const MAX_PRINCIPAL_DAILY_EVIDENCE_BYTES = 50 * 1024 * 1024;
+export const MAX_PRINCIPAL_DAILY_EVIDENCE_FILES = 100;
 export type RetentionPolicy = {
   status: "assigned" | "unknown";
   policyId?: string;
@@ -92,9 +96,27 @@ export function canonicalJson(value: unknown): string {
 }
 export function decodeEvidenceBase64(input: string): Buffer {
   const raw = input.replace(/^data:[^,]*;base64,/, "");
-  if (!raw || !/^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$/.test(raw)) throw new Error("Valid non-empty canonical base64 bytes are required.");
+  // A backtracking regex over a multi-megabyte payload can exhaust the call stack,
+  // so validate the alphabet and padding shape with a single linear pass instead.
+  if (!raw || raw.length % 4 !== 0) throw new Error("Valid non-empty canonical base64 bytes are required.");
+  for (let index = 0; index < raw.length; index += 1) {
+    const code = raw.charCodeAt(index);
+    const alphabet = (code >= 65 && code <= 90) || (code >= 97 && code <= 122) || (code >= 48 && code <= 57) || code === 43 || code === 47;
+    const padding = code === 61 && index >= raw.length - 2;
+    if (!alphabet && !padding) throw new Error("Valid non-empty canonical base64 bytes are required.");
+  }
+  if (raw.length > Math.ceil(MAX_EVIDENCE_BYTES * 4 / 3) + 4) {
+    const error = new Error(`Evidence files may not exceed ${Math.floor(MAX_EVIDENCE_BYTES / 1024 / 1024)} MiB.`);
+    (error as Error & { status?: number }).status = 413;
+    throw error;
+  }
   const bytes = Buffer.from(raw, "base64");
   if (bytes.toString("base64") !== raw) throw new Error("Non-canonical base64 payload");
+  if (bytes.length > MAX_EVIDENCE_BYTES) {
+    const error = new Error(`Evidence files may not exceed ${Math.floor(MAX_EVIDENCE_BYTES / 1024 / 1024)} MiB.`);
+    (error as Error & { status?: number }).status = 413;
+    throw error;
+  }
   return bytes;
 }
 export function validateRetention(policy: RetentionPolicy): RetentionPolicy {

@@ -31,9 +31,11 @@ export function createKanbanService(vault: EvidenceVaultService) {
       const [items,attachments,communications] = await Promise.all([vault.deps.repository.listRecords("kanban_item",auditId),vault.deps.repository.listRecords("kanban_attachment",auditId),vault.deps.repository.listRecords("kanban_communication",auditId)]);
       return { source:"mysql-domain-records",auditId,items:items as KanbanItem[],attachments:attachments.map(a => ({ ...a,originalStatus:a.assetId ? a.originalStatus : "original_missing",storageStatus:a.assetId ? a.storageStatus : "original_missing" })) as KanbanAttachment[],communications:communications as KanbanCommunication[] };
     },
-    async createKanbanItem(input:KanbanCreateInput, principal?:EvidencePrincipal) {
-      const actor = principal?.id ?? required(input.createdBy,"createdBy");
-      await vault.authorize(input.auditId,"write",principal ?? { id:actor });
+    async createKanbanItem(input:KanbanCreateInput, principal:EvidencePrincipal) {
+      // The persisted actor is always the authenticated principal. A client-supplied
+      // createdBy field is never accepted as identity.
+      const actor = required(principal?.id,"authenticated principal");
+      await vault.authorize(input.auditId,"write",principal);
       if (typeof input.title !== "string") throw new Error("title must be a string");
       required(input.title,"title");
       if (input.status && !statuses.includes(input.status)) throw new Error("Invalid Kanban status");
@@ -46,10 +48,10 @@ export function createKanbanService(vault: EvidenceVaultService) {
         if (input.findingId) await vault.owner(tx,"finding",input.findingId,input.auditId);
         if (input.productId) await vault.owner(tx,"product",input.productId,input.auditId);
         const now = await tx.now();
-        let item:KanbanItem = { ...input,id,auditId:input.auditId,title:input.title!,description:input.description ?? "",status:input.status ?? "backlog",priority:input.priority ?? "medium",attention:input.attention ?? true,source:input.source ?? "field",createdBy:input.createdBy,createdAt:now,updatedAt:now,attachmentIds:[] };
-        if (input.conversationId) await conversation(tx,item,input.conversationId,input.createdBy);
-        item = await tx.putRecord("kanban_item",id,input.auditId,item,input.createdBy,0) as KanbanItem;
-        const event = await tx.appendEvent({ type:"kanban_item_created",actor:input.createdBy,auditId:input.auditId,entityId:id,revision:item.recordRevision!,payload:{ recordRevision:item.recordRevision,status:item.status,priority:item.priority,source:item.source,conversationId:item.conversationId ?? null,skillIds:item.skillIds ?? [] } });
+        let item:KanbanItem = { ...input,id,auditId:input.auditId,title:input.title!,description:input.description ?? "",status:input.status ?? "backlog",priority:input.priority ?? "medium",attention:input.attention ?? true,source:input.source ?? "field",createdBy:actor,createdAt:now,updatedAt:now,attachmentIds:[] };
+        if (input.conversationId) await conversation(tx,item,input.conversationId,actor);
+        item = await tx.putRecord("kanban_item",id,input.auditId,item,actor,0) as KanbanItem;
+        const event = await tx.appendEvent({ type:"kanban_item_created",actor,auditId:input.auditId,entityId:id,revision:item.recordRevision!,payload:{ recordRevision:item.recordRevision,status:item.status,priority:item.priority,source:item.source,conversationId:item.conversationId ?? null,skillIds:item.skillIds ?? [] } });
         return { ok:true,item,event,source:"mysql-domain-records" };
       });
     },
@@ -117,8 +119,9 @@ export function createKanbanService(vault: EvidenceVaultService) {
         return { ok:true,communication,item:updated,event,source:"mysql-domain-records" };
       });
     },
-    async attachKanbanAsset(input:KanbanAssetInput, principal?:EvidencePrincipal) {
-      await vault.authorize(input.auditId,"write",principal ?? { id:required(input.createdBy,"createdBy") });
+    async attachKanbanAsset(input:KanbanAssetInput, principal:EvidencePrincipal) {
+      const actor = required(principal?.id,"authenticated principal");
+      await vault.authorize(input.auditId,"write",principal);
       required(input.filename,"filename"); required(input.mediaType,"mediaType");
       if (!["photo","document","voice"].includes(input.kind)) throw new Error("Invalid attachment kind");
       const result = await vault.deps.repository.transaction(async tx => {
@@ -133,21 +136,21 @@ export function createKanbanService(vault: EvidenceVaultService) {
           if (!source || source.asset.ownerId !== item.id || source.asset.ownerType !== "kanban_item") throw new Error("Derivative source asset does not belong to this card/audit");
         }
         const id = `KBA-${randomUUID()}`;
-        const asset = await vault.preserve(tx,{ assetId:id,auditId:input.auditId,ownerType:"kanban_item",ownerId:item.id,filename:transcriptOnly ? `${input.filename}.transcript.txt` : input.filename,mediaType:transcriptOnly ? "text/plain; charset=utf-8" : input.mediaType,bytes,actor:input.createdBy,representation:transcriptOnly ? "derivative" : "original",originalStatus:transcriptOnly ? "original_missing" : "present",derivedFromAssetId:input.derivedFromAssetId });
-        const attachment = await tx.putRecord("kanban_attachment",id,input.auditId,{ id,itemId:item.id,auditId:input.auditId,filename:asset.filename,mediaType:asset.mediaType,kind:input.kind,sizeBytes:asset.sizeBytes,sha256:asset.sha256,transcript:input.transcript,createdBy:input.createdBy,createdAt:asset.recordedAt,assetId:asset.assetId,assetRevision:asset.revision,representation:asset.representation,originalStatus:asset.originalStatus,storageStatus:asset.storageStatus },input.createdBy,0) as KanbanAttachment;
+        const asset = await vault.preserve(tx,{ assetId:id,auditId:input.auditId,ownerType:"kanban_item",ownerId:item.id,filename:transcriptOnly ? `${input.filename}.transcript.txt` : input.filename,mediaType:transcriptOnly ? "text/plain; charset=utf-8" : input.mediaType,bytes,actor,representation:transcriptOnly ? "derivative" : "original",originalStatus:transcriptOnly ? "original_missing" : "present",derivedFromAssetId:input.derivedFromAssetId });
+        const attachment = await tx.putRecord("kanban_attachment",id,input.auditId,{ id,itemId:item.id,auditId:input.auditId,filename:asset.filename,mediaType:asset.mediaType,kind:input.kind,sizeBytes:asset.sizeBytes,sha256:asset.sha256,transcript:input.transcript,createdBy:actor,createdAt:asset.recordedAt,assetId:asset.assetId,assetRevision:asset.revision,representation:asset.representation,originalStatus:asset.originalStatus,storageStatus:asset.storageStatus },actor,0) as KanbanAttachment;
         const derivatives: { asset:typeof asset;bytes:Buffer;attachment:KanbanAttachment }[] = [];
         if (input.base64 && input.kind === "voice" && input.transcript) {
           const transcriptId = `KBA-${randomUUID()}`;
           const transcriptBytes = Buffer.from(input.transcript,"utf8");
-          const transcriptAsset = await vault.preserve(tx,{ assetId:transcriptId,auditId:input.auditId,ownerType:"kanban_item",ownerId:item.id,filename:`${input.filename}.transcript.txt`,mediaType:"text/plain; charset=utf-8",bytes:transcriptBytes,actor:input.createdBy,representation:"derivative",originalStatus:"present",derivedFromAssetId:asset.assetId });
-          const transcriptAttachment = await tx.putRecord("kanban_attachment",transcriptId,input.auditId,{ id:transcriptId,itemId:item.id,auditId:input.auditId,filename:transcriptAsset.filename,mediaType:transcriptAsset.mediaType,kind:"voice",sizeBytes:transcriptBytes.length,sha256:transcriptAsset.sha256,createdBy:input.createdBy,createdAt:transcriptAsset.recordedAt,assetId:transcriptId,assetRevision:transcriptAsset.revision,representation:"derivative",originalStatus:"present",storageStatus:transcriptAsset.storageStatus,derivedFromAssetId:asset.assetId },input.createdBy,0) as KanbanAttachment;
+          const transcriptAsset = await vault.preserve(tx,{ assetId:transcriptId,auditId:input.auditId,ownerType:"kanban_item",ownerId:item.id,filename:`${input.filename}.transcript.txt`,mediaType:"text/plain; charset=utf-8",bytes:transcriptBytes,actor:actor,representation:"derivative",originalStatus:"present",derivedFromAssetId:asset.assetId });
+          const transcriptAttachment = await tx.putRecord("kanban_attachment",transcriptId,input.auditId,{ id:transcriptId,itemId:item.id,auditId:input.auditId,filename:transcriptAsset.filename,mediaType:transcriptAsset.mediaType,kind:"voice",sizeBytes:transcriptBytes.length,sha256:transcriptAsset.sha256,createdBy:actor,createdAt:transcriptAsset.recordedAt,assetId:transcriptId,assetRevision:transcriptAsset.revision,representation:"derivative",originalStatus:"present",storageStatus:transcriptAsset.storageStatus,derivedFromAssetId:asset.assetId },actor,0) as KanbanAttachment;
           derivatives.push({ asset:transcriptAsset,bytes:transcriptBytes,attachment:transcriptAttachment });
-          await tx.appendEvent({ type:"evidence.transcript_derivative_preserved",actor:input.createdBy,auditId:input.auditId,entityId:transcriptId,revision:transcriptAsset.revision,payload:{ originalAssetId:asset.assetId,originalAssetRevision:asset.revision,sha256:transcriptAsset.sha256,representation:"derivative",transcriptionProvider:"unknown",humanReviewRequired:true } });
+          await tx.appendEvent({ type:"evidence.transcript_derivative_preserved",actor:actor,auditId:input.auditId,entityId:transcriptId,revision:transcriptAsset.revision,payload:{ originalAssetId:asset.assetId,originalAssetRevision:asset.revision,sha256:transcriptAsset.sha256,representation:"derivative",transcriptionProvider:"unknown",humanReviewRequired:true } });
         }
-        const updated = await tx.putRecord("kanban_item",item.id,item.auditId,{ ...item,attachmentIds:[...item.attachmentIds,id,...derivatives.map(d => d.asset.assetId)],attention:true },input.createdBy,input.expectedItemRevision) as KanbanItem;
+        const updated = await tx.putRecord("kanban_item",item.id,item.auditId,{ ...item,attachmentIds:[...item.attachmentIds,id,...derivatives.map(d => d.asset.assetId)],attention:true },actor,input.expectedItemRevision) as KanbanItem;
         const payload = { attachmentId:id,assetId:asset.assetId,assetRevision:asset.revision,recordRevision:updated.recordRevision,sha256:asset.sha256,representation:asset.representation,originalStatus:asset.originalStatus,derivativeAssetIds:derivatives.map(d => d.asset.assetId) };
-        const event = await tx.appendEvent({ type:"kanban_attachment_added",actor:input.createdBy,auditId:input.auditId,entityId:item.id,revision:updated.recordRevision!,payload });
-        await tx.appendEvent({ type:asset.representation === "original" ? "evidence.original_preserved" : "evidence.derivative_preserved",actor:input.createdBy,auditId:input.auditId,entityId:asset.assetId,revision:asset.revision,payload:{ ...payload,retention:asset.retention,dbReadbackVerified:true,notWorm:true } });
+        const event = await tx.appendEvent({ type:"kanban_attachment_added",actor:actor,auditId:input.auditId,entityId:item.id,revision:updated.recordRevision!,payload });
+        await tx.appendEvent({ type:asset.representation === "original" ? "evidence.original_preserved" : "evidence.derivative_preserved",actor:actor,auditId:input.auditId,entityId:asset.assetId,revision:asset.revision,payload:{ ...payload,retention:asset.retention,dbReadbackVerified:true,notWorm:true } });
         return { attachment,item:updated,event,asset,bytes,derivatives };
       });
       const protectedAsset = await vault.protect(result.asset,result.bytes);
@@ -157,10 +160,10 @@ export function createKanbanService(vault: EvidenceVaultService) {
   };
 }
 export const listKanbanItems = (auditId:string,principal?:EvidencePrincipal) => createKanbanService(getEvidenceRuntime()).listKanbanItems(auditId,principal);
-export const createKanbanItem = (input:KanbanCreateInput, principal?:EvidencePrincipal) => createKanbanService(getEvidenceRuntime()).createKanbanItem(input, principal);
+export const createKanbanItem = (input:KanbanCreateInput, principal:EvidencePrincipal) => createKanbanService(getEvidenceRuntime()).createKanbanItem(input, principal);
 /** Legacy 3-argument calls remain import-compatible but throw: explicit audit scope is mandatory. */
 export const moveKanbanItem = (itemId:string,status:KanbanStatus,actor:string,auditId?:string,expectedRevision?:number,reason?:string,principal?:EvidencePrincipal) => createKanbanService(getEvidenceRuntime()).moveKanbanItem(itemId,status,actor,auditId,expectedRevision,reason,principal);
 export const activateKanbanSkill = (itemId:string,auditId:string,actor:string,activation:KanbanSkillActivation,principal?:EvidencePrincipal) => createKanbanService(getEvidenceRuntime()).activateKanbanSkill(itemId,auditId,actor,activation,principal);
 export const recordKanbanSkillRun = (itemId:string,auditId:string,actor:string,result:{traceId:string;skillId:string;skillVersion?:string;status:string;completion?:number;answers?:Record<string,unknown>;evidenceBindings?:Record<string,string[]>;advisories?:string[]},principal?:EvidencePrincipal) => createKanbanService(getEvidenceRuntime()).recordKanbanSkillRun(itemId,auditId,actor,result,principal);
 export const appendKanbanCommunication = (input:KanbanCommunicationInput, principal?:EvidencePrincipal) => createKanbanService(getEvidenceRuntime()).appendKanbanCommunication(input, principal);
-export const attachKanbanAsset = (input:KanbanAssetInput, principal?:EvidencePrincipal) => createKanbanService(getEvidenceRuntime()).attachKanbanAsset(input, principal);
+export const attachKanbanAsset = (input:KanbanAssetInput, principal:EvidencePrincipal) => createKanbanService(getEvidenceRuntime()).attachKanbanAsset(input, principal);

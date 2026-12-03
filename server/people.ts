@@ -20,3 +20,16 @@ export async function listAssurancePeople(roleId?: string) {
     people: roleId ? people.filter((person) => person.roleId === roleId && person.active) : people.filter((person) => person.active),
   };
 }
+
+/**
+ * Assignment pickers need a name, role and organization, not a downloadable staff
+ * contact list. Only an administrator receives directory email addresses.
+ */
+export function shapePeopleDirectory<T extends { email?: string }>(directory: { source: string; syntheticDirectory: boolean; people: T[] }, isAdministrator: boolean) {
+  if (isAdministrator) return { ...directory, emailVisibility: "administrator" as const };
+  return {
+    ...directory,
+    emailVisibility: "redacted" as const,
+    people: directory.people.map(({ email: _email, ...person }) => person),
+  };
+}

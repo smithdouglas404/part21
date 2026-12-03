@@ -4,6 +4,7 @@ import { raiseAuditAlerts } from "./alerts";
 import { part21ClockBrief } from "./part21-case";
 import { createAgentServices, requireAgentScope, type AgentServices, type AgentScope, type AgentPrincipal, type AgentConversation, type AgentRecord, type GovernedSkill } from "./agent-runtime";
 import { runAuditSkill, previewAuditSkill, prepareFindingDraftSnapshot, type AuditSkillInput } from "./agentkit";
+import { aiAnswerCacheKey, consumeAiQuota, readAiAnswerCache, writeAiAnswerCache } from "./ai-usage";
 
 // Preserve the existing live managed invokeLLM route; no Ollama or provider/key simulation.
 export function getAiStatus() {
@@ -100,14 +101,24 @@ export async function buildLiveAuditBriefAgent(auditId: string, question = "Give
   requireAgentScope(scope, "agent:write");
   const portfolio = await services.portfolio(auditId);
   if (portfolio.audit?.id !== auditId) throw new Error("Audit portfolio scope mismatch.");
-  const findings = portfolio.findings;
+  const allFindings = portfolio.findings;
+  const findings = allFindings.slice(0, 5);
   if (!findings.length) return { auditId, answer: "No persisted findings exist in this audit. No finding selected, graph traversed, or model invoked.", llmInvoked: false, model: null, humanReviewRequired: true };
   const components = [];
   for (const finding of findings) {
+    const findingId = String(finding.id);
+    const cacheKey = aiAnswerCacheKey(options.principal.id, auditId, findingId, question);
+    const cached = await readAiAnswerCache(cacheKey);
+    if (cached) { components.push({ ...(cached as Record<string, unknown>), cacheHit: true }); continue; }
     const run = await runAuditSkill({ ...scope, findingId: String(finding.id), skillId: options.skillId ?? "frame-scope", skillVersion: options.skillVersion, answers: options.answers ?? {}, evidenceBindings: options.evidenceBindings }, {}, undefined, services);
-    components.push(await invokeGrounded(run, question, services));
+    // Charge before each paid completion: one brief covering five findings is five units,
+    // not one, so a single request cannot fan out an unbounded model bill.
+    await consumeAiQuota(options.principal.id, "ai.brief.finding");
+    const response = await invokeGrounded(run, question, services);
+    components.push(response);
+    if ((response as any).llmInvoked === true) await writeAiAnswerCache({ cacheKey, principalId: options.principal.id, auditId, findingId, payload: response as unknown as Record<string, unknown> });
   }
-  return { auditId, answer: components.map(row => `${row.findingId}: ${row.answer}`).join("\n\n"), components, traceIds: components.map(row => row.traceId), llmInvoked: components.some(row => row.llmInvoked), provider: "managed-invokeLLM", humanReviewRequired: true };
+  return { auditId, answer: components.map(row => `${(row as any).findingId}: ${(row as any).answer}`).join("\n\n"), components, traceIds: components.map(row => (row as any).traceId), llmInvoked: components.some(row => (row as any).llmInvoked), provider: "managed-invokeLLM", humanReviewRequired: true, findingsIncluded: findings.length, findingsTotal: allFindings.length, findingsTruncated: allFindings.length > findings.length, quotaUnit: "per finding" };
 }
 
 export interface FindingIntakeInput {

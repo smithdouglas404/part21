@@ -1,6 +1,6 @@
 import { createPool, type Pool } from "mysql2/promise";
 import { randomUUID } from "node:crypto";
-import { canonicalJson, required, sha256, type AssetWrite, type DomainPayload, type EvidenceAsset, type EvidenceEvent, type EvidenceRepository, type EvidenceTransaction, type ExternalReference } from "./types";
+import { canonicalJson, required, sha256, MAX_AUDIT_EVIDENCE_BYTES, MAX_EVIDENCE_BYTES, MAX_PRINCIPAL_DAILY_EVIDENCE_BYTES, MAX_PRINCIPAL_DAILY_EVIDENCE_FILES, type AssetWrite, type DomainPayload, type EvidenceAsset, type EvidenceEvent, type EvidenceRepository, type EvidenceTransaction, type ExternalReference } from "./types";
 
 type Queryable = { query(sql: string, values?: any[]): Promise<any> };
 export interface EvidenceSqlPool extends Queryable {
@@ -9,6 +9,11 @@ export interface EvidenceSqlPool extends Queryable {
 const parse = (value: any) => typeof value === "string" ? JSON.parse(value) : value;
 const sqlTime = (value: string) => value.replace("T", " ").replace("Z", "");
 const isoTime = (value: any): string => value instanceof Date ? value.toISOString() : new Date(`${String(value).replace(" ", "T").replace(/Z$/, "")}Z`).toISOString();
+function uploadLimit(message: string) {
+  const error = new Error(message);
+  (error as Error & { status?: number }).status = 413;
+  return error;
+}
 
 class MysqlTransaction implements EvidenceTransaction {
   constructor(private db: Queryable) {}
@@ -46,6 +51,15 @@ class MysqlTransaction implements EvidenceTransaction {
   }
   async putAsset(input: AssetWrite): Promise<EvidenceAsset> {
     const { bytes, external:_untrustedExternal, externalError:_untrustedExternalError, ...metadata } = input;
+    if (bytes.length > MAX_EVIDENCE_BYTES) throw uploadLimit(`A single evidence file may not exceed ${Math.floor(MAX_EVIDENCE_BYTES / 1024 / 1024)} MiB.`);
+    // Serialize quota checks on the audit row so concurrent uploads cannot both pass.
+    const [auditRows] = await this.db.query("SELECT record_id FROM part21_domain_records WHERE record_type='audit' AND record_id=? AND audit_id=? FOR UPDATE", [input.auditId, input.auditId]);
+    if (!auditRows.length) throw new Error("Audit not found in configured database");
+    const [auditUsage] = await this.db.query("SELECT COUNT(*) AS files, COALESCE(SUM(size_bytes),0) AS bytes FROM part21_evidence_versions WHERE audit_id=?", [input.auditId]);
+    if (Number(auditUsage[0]?.bytes ?? 0) + bytes.length > MAX_AUDIT_EVIDENCE_BYTES) throw uploadLimit(`The audit evidence store is at its ${Math.floor(MAX_AUDIT_EVIDENCE_BYTES / 1024 / 1024)} MiB limit. Archive or retire evidence before uploading more.`);
+    const [principalUsage] = await this.db.query("SELECT COUNT(*) AS files, COALESCE(SUM(size_bytes),0) AS bytes FROM part21_evidence_versions WHERE audit_id=? AND JSON_UNQUOTE(JSON_EXTRACT(metadata,'$.actor'))=? AND recorded_at >= UTC_DATE()", [input.auditId, input.actor]);
+    if (Number(principalUsage[0]?.files ?? 0) >= MAX_PRINCIPAL_DAILY_EVIDENCE_FILES) throw uploadLimit(`The daily upload count limit (${MAX_PRINCIPAL_DAILY_EVIDENCE_FILES} files) is exhausted for this account in this audit.`);
+    if (Number(principalUsage[0]?.bytes ?? 0) + bytes.length > MAX_PRINCIPAL_DAILY_EVIDENCE_BYTES) throw uploadLimit(`The daily upload limit (${Math.floor(MAX_PRINCIPAL_DAILY_EVIDENCE_BYTES / 1024 / 1024)} MiB) is exhausted for this account in this audit.`);
     const recordedAt = await this.now();
     const asset: EvidenceAsset = { ...metadata, recordedAt, sha256: sha256(bytes), sizeBytes: bytes.length, storageStatus: "db_preserved_not_vaulted" };
     await this.db.query("INSERT INTO part21_evidence_versions(asset_id,audit_id,revision,owner_type,owner_id,original_bytes,sha256,size_bytes,metadata,external_status,recorded_at) VALUES(?,?,?,?,?,?,?,?,?,?,?)", [asset.assetId,asset.auditId,asset.revision,asset.ownerType,asset.ownerId,bytes,asset.sha256,asset.sizeBytes,canonicalJson(asset),asset.storageStatus,sqlTime(recordedAt)]);
