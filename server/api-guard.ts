@@ -35,7 +35,11 @@ export function installApiBoundary(app: Express) {
     if ((!path.startsWith("/api/") && !isMcp) || isPublicPath(path)) return next();
     // GET and HEAD are read-only by contract. Accepting a body on them creates two
     // possible audit scopes (the query the handler reads, the body a proxy may inspect).
-    const carriesBody = Number(req.headers["content-length"] ?? 0) > 0 || Boolean(String(req.headers["transfer-encoding"] ?? "").trim());
+    const contentType = String(req.headers["content-type"] ?? "").toLowerCase();
+    const bodyMediaType = ["application/json", "application/x-www-form-urlencoded", "multipart/form-data", "text/plain"].some(type => contentType.startsWith(type));
+    // An edge proxy may strip the body and its framing headers while preserving the
+    // declared media type. A read that declares a body media type is still ambiguous.
+    const carriesBody = Number(req.headers["content-length"] ?? 0) > 0 || Boolean(String(req.headers["transfer-encoding"] ?? "").trim()) || bodyMediaType;
     if (isReadMethod(req.method) && carriesBody) {
       return res.status(400).json({ ok: false, error: "GET and HEAD requests must not carry a request body." });
     }

@@ -180,6 +180,11 @@ describe("operational audit scope", () => {
     expect(status).toBe(400);
   });
 
+  it("rejects a GET that declares a body media type even after an edge proxy strips framing", async () => {
+    const response = await fetch(`${baseUrl}/api/alerts?auditId=AUD-001`, { method: "GET", headers: { "content-type": "application/json", accept: "application/json" } });
+    expect(response.status).toBe(400);
+  });
+
   it("allows administrator-only controls without an audit identifier", () => {
     const admin = { ...principal, isAdmin: true, access: "make_changes" as const };
     expect(() => enforcePathPolicy(request("/api/agents/control", undefined, "POST"), admin)).not.toThrow();
