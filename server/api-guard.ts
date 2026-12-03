@@ -4,7 +4,7 @@ import { authenticateApiRequest, assertAuditPermission, requireAdministrator, re
 const publicPaths = new Set(["/api/health", "/api/platform/config.js", "/api/v1/openapi.json", "/api/v1/studio/merge-status"]);
 const publicPrefixes = ["/api/oauth/", "/api/trpc", "/api/v1/connect/"];
 const localConnectorPaths = ["/api/v1/part21/", "/api/v1/connect/", "/api/v1/tools/", "/api/v1/field/", "/api/v1/audit/", "/api/v1/agent/"];
-const administrationPaths = ["/api/access/", "/api/admin/", "/api/approvals/", "/api/sync/", "/api/ai/config", "/api/ontology/sync", "/api/agents/control", "/api/configuration/drafts", "/api/configuration/review", "/api/configuration/activate", "/api/configuration/retire", "/api/regulatory/ingest", "/api/part21/clock-worker/run", "/api/v1/connect/"];
+const administrationPaths = ["/api/access/", "/api/admin/", "/api/approvals/", "/api/sync/", "/api/ai/config", "/api/ontology/sync", "/api/agents/control", "/api/policy/compile", "/api/configuration/drafts", "/api/configuration/review", "/api/configuration/activate", "/api/configuration/retire", "/api/regulatory/ingest", "/api/part21/clock-worker/run", "/api/v1/connect/"];
 const operationalPaths = ["/api/domain/portfolio", "/api/kanban", "/api/evidence", "/api/documents", "/api/reports", "/api/alerts", "/api/graph/context", "/api/graph/export", "/api/graph/projection-events", "/api/ai/ask", "/api/ai/warnings", "/api/agent/dialogue", "/api/agentkit/run", "/api/agentkit/activity", "/api/agentkit/simulate", "/api/policy", "/api/part21", "/api/governance", "/api/nuclear", "/api/agents", "/api/regulatory/trace", "/api/regulatory/impact", "/api/regulatory/coverage", "/api/temporal/cases", "/api/events"];
 const auditRequiredPrefixes = ["/api/part21", "/api/governance", "/api/nuclear", "/api/agents", "/api/policy", "/api/ai/ask", "/api/agent/dialogue", "/api/agentkit/run"];
 // Global reference/status reads that carry no audit-owned records. When an auditId is
@@ -44,8 +44,12 @@ export function installApiBoundary(app: Express) {
 }
 export function enforcePathPolicy(req: Request, principal: AssurancePrincipal) {
   const path = normalized(req.path);
-  if (administrationPaths.some(prefix => pathUnder(path, prefix))) requireAdministrator(principal);
+  const administration = administrationPaths.some(prefix => pathUnder(path, prefix));
+  if (administration) requireAdministrator(principal);
   if (operationalPaths.some(prefix => pathUnder(path, prefix)) && path !== "/api/evidence/vault/status") {
+    // Administrator-only operations are global controls, not audit-owned records.
+    // They have already passed requireAdministrator and do not carry an auditId.
+    if (administration) return;
     const auditId = auditIdFromRequest(req);
     const globalRead = !auditId && globalOperationalPaths.some(prefix => pathUnder(path, prefix));
     if (globalRead) return;

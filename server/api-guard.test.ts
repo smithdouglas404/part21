@@ -143,6 +143,17 @@ describe("operational audit scope", () => {
   it("allows the same route inside the granted audit", () => {
     expect(() => enforcePathPolicy(request("/api/part21/method", "AUD-026"), principal)).not.toThrow();
   });
+
+  it("allows administrator-only controls without an audit identifier", () => {
+    const admin = { ...principal, isAdmin: true, access: "make_changes" as const };
+    expect(() => enforcePathPolicy(request("/api/agents/control", undefined, "POST"), admin)).not.toThrow();
+    expect(() => enforcePathPolicy(request("/api/policy/compile", undefined, "POST"), admin)).not.toThrow();
+  });
+
+  it("still rejects administrator-only controls for non-administrators", () => {
+    expect(() => enforcePathPolicy(request("/api/agents/control", undefined, "POST"), principal)).toThrow("do not have permission");
+    expect(() => enforcePathPolicy(request("/api/policy/compile", undefined, "POST"), principal)).toThrow("do not have permission");
+  });
 });
 
 describe("CSRF boundary", () => {

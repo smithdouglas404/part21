@@ -20,6 +20,7 @@ vi.mock("./domain-store", () => ({
 vi.mock("./hitl-store", () => ({ createHitlItem }));
 
 const { buildAuditWorkbook, ingestAuditWorkbook } = await import("./audit-workbook");
+const testPrincipal = { id: "workbook-test", actor: "Workbook Test", roleIds: ["auditor"], auditIds: ["AUD-TEST"], auditWriteIds: ["AUD-TEST"], access: "make_changes", isAdmin: false, qualified: false } as any;
 
 function filledWorkbook(buffer: Buffer) {
   const workbook = XLSX.read(buffer, { type: "buffer" });
@@ -44,7 +45,7 @@ beforeEach(() => {
 
 describe("audit workbook", () => {
   it("generates a full workbook from the controlled method with every required sheet", async () => {
-    const file = await buildAuditWorkbook({ auditId: "AUD-TEST", stageScope: "all" });
+    const file = await buildAuditWorkbook({ auditId: "AUD-TEST", stageScope: "all", principal: testPrincipal });
     const workbook = XLSX.read(file.buffer, { type: "buffer" });
     expect(workbook.SheetNames).toEqual(["Instructions", "Audit Cover", "Checklist", "Findings", "Evidence", "HITL Questions", "Clocks"]);
     expect(file.checklistRows).toBe(5);
@@ -56,7 +57,7 @@ describe("audit workbook", () => {
   });
 
   it("scopes the generated workbook to one selected stage", async () => {
-    const file = await buildAuditWorkbook({ auditId: "AUD-TEST", stageScope: "3" });
+    const file = await buildAuditWorkbook({ auditId: "AUD-TEST", stageScope: "3", principal: testPrincipal });
     const workbook = XLSX.read(file.buffer, { type: "buffer" });
     const checklist = XLSX.utils.sheet_to_json<any>(workbook.Sheets.Checklist, { defval: "" });
     expect(file.checklistRows).toBe(2);
@@ -65,7 +66,7 @@ describe("audit workbook", () => {
   });
 
   it("evaluates a filled workbook and routes stage, finding and evidence questions to HITL", async () => {
-    const template = await buildAuditWorkbook({ auditId: "AUD-TEST", stageScope: "1" });
+    const template = await buildAuditWorkbook({ auditId: "AUD-TEST", stageScope: "1", principal: testPrincipal });
     const filled = filledWorkbook(template.buffer);
     const result = await ingestAuditWorkbook({ auditId: "AUD-TEST", filename: "filled.xlsx", base64: filled.toString("base64"), actor: "Tester" });
     expect(result.ok).toBe(true);
@@ -77,7 +78,7 @@ describe("audit workbook", () => {
   });
 
   it("rejects a workbook whose cover belongs to a different audit", async () => {
-    const template = await buildAuditWorkbook({ auditId: "AUD-TEST", stageScope: "1" });
+    const template = await buildAuditWorkbook({ auditId: "AUD-TEST", stageScope: "1", principal: testPrincipal });
     await expect(ingestAuditWorkbook({ auditId: "AUD-OTHER", filename: "filled.xlsx", base64: template.buffer.toString("base64"), actor: "Tester" }))
       .rejects.toThrow(/belongs to AUD-TEST/);
   });

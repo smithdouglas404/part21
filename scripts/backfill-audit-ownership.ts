@@ -1,3 +1,4 @@
+import crypto from "node:crypto";
 import { getDomainRecordEnvelopeScoped, getStoreDatabase, listAudits, writeDomainRecordWithEvent } from "../server/domain-store";
 
 /**
