@@ -173,6 +173,12 @@ describe("scoped domain store", () => {
     expect(await fake.store.getDomainRecord("approval_rule", "test-rule")).toEqual({ id: "test-rule", active: true });
     // Token payload auditId is authorization scope, not domain ownership.
     expect(await fake.store.getDomainRecord("connect_token", "test-token")).toEqual({ id: "test-token", auditId: "test-audit-A" });
+    const tokenEnvelope = await fake.store.getAdministrativeRecordEnvelope("connect_token", "test-token");
+    expect(tokenEnvelope?.revision).toBe(0);
+    const revoked = await fake.store.writeDomainRecord({ recordType: "connect_token", recordId: "test-token", payload: { ...tokenEnvelope!.payload, revokedAt: "2026-11-18T12:01:00.000Z" } }, { expectedRevision: tokenEnvelope!.revision, actor: "test-admin" });
+    expect(revoked.revision).toBe(1);
+    expect((await fake.store.getAdministrativeRecordEnvelope("connect_token", "test-token"))?.payload.revokedAt).toBe("2026-11-18T12:01:00.000Z");
+    await expect(fake.store.getAdministrativeRecordEnvelope("finding", "test-finding")).rejects.toThrow("not an administrative record type");
     const created = await fake.store.upsertDomainRecord({ recordType: "person", recordId: "test-new-person", payload: { id: "test-new-person", name: "New Person" } });
     expect(created.auditId).toBeNull(); expect(created.revision).toBe(1);
     await expect(fake.store.writeDomainRecord({ recordType: "person", recordId: "test-new-person", payload: { id: "test-new-person" }, auditId: "test-audit-A" }, { expectedRevision: 1, actor: "test-admin" })).rejects.toThrow("Global identity");

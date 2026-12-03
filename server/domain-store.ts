@@ -134,6 +134,10 @@ export function createDomainStore(dependencies: { database: () => StoreSqlDataba
   async function getDomainRecord<T extends Record<string, unknown>>(recordType: string, recordId: string, auditId?: string): Promise<T | null> {
     return (await readEnvelope<T>(recordType, recordId, auditId))?.payload ?? null;
   }
+  async function getAdministrativeRecordEnvelope<T extends Record<string, unknown>>(recordType: string, recordId: string): Promise<DomainRecordEnvelope<T> | null> {
+    if (!globalAdministrativeTypes.has(recordType)) throw new DomainScopeError(`${recordType} is not an administrative record type.`);
+    return readEnvelope<T>(recordType, recordId);
+  }
   /**
    * Resolve a retained evidence or attachment record by its globally unique ID when the caller
    * does not yet know the owning audit. Configuration governance uses this only after it has
@@ -253,11 +257,11 @@ export function createDomainStore(dependencies: { database: () => StoreSqlDataba
     const run = async (transaction: DomainTransaction) => ({ record: await writeDomainRecord(record, { ...options, transaction }), event: await appendDomainEventInTransaction(transaction, event) });
     return options.transaction ? run(options.transaction) : withDomainTransaction(run);
   }
-  return { ensureDomainStore, withDomainTransaction, appendDomainEventInTransaction, writeDomainRecordWithEvent, requireAudit, getDomainRecordScoped, getDomainRecord, getRetainedRecord, getDomainRecordEnvelopeScoped, listDomainRecords, writeDomainRecord, upsertDomainRecord, listDomainRecordRevisions, getDomainPortfolio, listAudits, getDomainStoreStatus };
+  return { ensureDomainStore, withDomainTransaction, appendDomainEventInTransaction, writeDomainRecordWithEvent, requireAudit, getDomainRecordScoped, getDomainRecord, getAdministrativeRecordEnvelope, getRetainedRecord, getDomainRecordEnvelopeScoped, listDomainRecords, writeDomainRecord, upsertDomainRecord, listDomainRecordRevisions, getDomainPortfolio, listAudits, getDomainStoreStatus };
 }
 export type DomainTransactionalEvent = { id: string; type: string; actor: string; auditId?: string | null; entityId?: string | null; occurredAt?: string; payload: Record<string, unknown> };
 const domainStore = createDomainStore({ database: getStoreDatabase });
-export const { ensureDomainStore, withDomainTransaction, appendDomainEventInTransaction, writeDomainRecordWithEvent, requireAudit, getDomainRecordScoped, getDomainRecord, getRetainedRecord, getDomainRecordEnvelopeScoped, listDomainRecords, writeDomainRecord, upsertDomainRecord, listDomainRecordRevisions, getDomainPortfolio, listAudits, getDomainStoreStatus } = domainStore;
+export const { ensureDomainStore, withDomainTransaction, appendDomainEventInTransaction, writeDomainRecordWithEvent, requireAudit, getDomainRecordScoped, getDomainRecord, getAdministrativeRecordEnvelope, getRetainedRecord, getDomainRecordEnvelopeScoped, listDomainRecords, writeDomainRecord, upsertDomainRecord, listDomainRecordRevisions, getDomainPortfolio, listAudits, getDomainStoreStatus } = domainStore;
 export type AdministrativeRecordType = (typeof globalAdministrativeRecordTypes)[number];
 /** Only server-authenticated administrative callers may use these helpers. */
 export async function getAdministrativeRecord<T extends Record<string, unknown>>(recordType: AdministrativeRecordType, recordId: string): Promise<T | null> {

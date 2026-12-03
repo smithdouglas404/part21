@@ -12,6 +12,7 @@ installApiBoundary(app);
 app.get("/api/domain/audits", (req, res) => res.json({ principal: (req as any).assurancePrincipal?.id, audits: (req as any).assurancePrincipal?.auditIds }));
 app.get("/api/alerts", (req, res) => res.json({ alerts: [], auditId: req.query.auditId }));
 app.get("/api/admin/status", (_req, res) => res.json({ ok: true }));
+app.get("/api/health", (_req, res) => res.json({ status: "ok" }));
 app.get("/api/health/services", (_req, res) => res.json({ ok: true }));
 app.post("/api/mcp/call", (_req, res) => res.json({ ok: true }));
 app.post("/api/approvals/workbooks/:workbookId", (_req, res) => res.json({ ok: true }));
@@ -51,9 +52,12 @@ describe("API boundary", () => {
     expect(response.status).toBe(401);
   });
 
-  it("keeps the health endpoint public", async () => {
-    const response = await fetch(`${baseUrl}/api/health/services?auditId=AUD-001`);
-    expect(response.status).toBe(200);
+  it("keeps only the readiness probe public and protects detailed health", async () => {
+    const readiness = await fetch(`${baseUrl}/api/health`);
+    expect(readiness.status).toBe(200);
+    expect(await readiness.json()).toEqual({ status: "ok" });
+    const detailed = await fetch(`${baseUrl}/api/health/services?auditId=AUD-001`);
+    expect(detailed.status).toBe(401);
   });
 
   it("rejects an anonymous MCP tool write", async () => {

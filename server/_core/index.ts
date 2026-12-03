@@ -532,14 +532,15 @@ async function startServer() {
     if (!["approved", "changes_requested", "closed"].includes(decision)) throw new Error("decision must be approved, changes_requested or closed.");
     return decideHitlItem({ itemId: req.params.itemId, auditId, decision: decision as any, rationale: String(req.body?.rationale ?? ""), responses: req.body?.responses, actor: principal.actor ?? principal.id, actorRole: principal.roleIds?.[0] ?? null });
   }));
-  app.get("/api/health/services", async (req, res) => {
-    // The platform readiness probe is deliberately unauthenticated. It receives a
-    // non-operational health principal with no write authority and no directory access;
-    // the response is service status only, never audit records.
+  app.get("/api/health/services", async (req, res) => withPrincipal(req, res, async getPrincipal => {
+    // Detailed health is audit-scoped operational metadata: case ids, staff, evidence
+    // counts and graph state. The platform readiness probe uses the separate public
+    // /api/health endpoint; this endpoint requires a real principal and audit grant.
+    const principal = await getPrincipal();
     const auditId = String(req.query.auditId ?? "").trim();
-    const healthPrincipal = { id: "health-probe", actor: "Platform health probe", roleIds: [], auditIds: auditId ? [auditId] : [], auditWriteIds: [], qualifiedAuditIds: [], access: "look_only" as const, isAdmin: false, qualified: false };
-    return res.json(await getServiceHealth(auditId, healthPrincipal as any));
-  });
+    assertAuditPermission(principal, auditId, false);
+    return getServiceHealth(auditId, principal);
+  }));
   app.get("/api/agentkit/manifest", async (_req, res) => {
     res.json(await getAgentKitManifest());
   });

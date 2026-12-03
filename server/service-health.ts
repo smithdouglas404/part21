@@ -2,7 +2,6 @@ import { getStoreDatabase, getDomainStoreStatus, listDomainRecords } from "./dom
 import { getSkillRegistry } from "./skill-registry";
 import { temporalIsConfigured, supervisionStatus } from "./part21-supervision";
 import { listAuditGraphProjection, validateGraphOntology } from "./graph-store";
-import { activateRegulatoryGraphForAudit } from "./regulatory-activation";
 import { ontologyStorageStatus } from "./ontology-store";
 import { getEvidenceVaultStatus } from "./evidence-vault";
 import { getDocumentControlStatus } from "./document-control";
@@ -121,19 +120,18 @@ export async function getServiceHealth(auditId: string, principal?: AssurancePri
     evidence: (ontology.value ?? {}) as Record<string, unknown>, latencyMs: ontology.latencyMs }));
 
   const graph = await timed(async () => {
-    const activation = await activateRegulatoryGraphForAudit(auditId);
     const projection = await listAuditGraphProjection(auditId);
     const validation = await validateGraphOntology(auditId);
     const provisionCount = projection.nodes.filter((node: any) => ["regulation", "provision"].includes(String(node.type).toLowerCase())).length;
     const citationCount = projection.edges.filter((edge: any) => String(edge.relation) === "cites").length;
-    return { projection, validation, activation, provisionCount, citationCount };
+    return { projection, validation, provisionCount, citationCount };
   });
   const graphValue = graph.value;
   const graphGreen = !graph.error && Boolean(graphValue) && graphValue!.validation.consistent && graphValue!.projection.nodeCount > 0 && graphValue!.provisionCount > 0;
   checks.push(check({ id: "graph-projection", label: "Audit graph projection", group: "Knowledge graph", required: true,
     status: graphGreen ? "green" : "red",
     detail: graph.error ? `Graph projection failed: ${message(graph.error)}` : !graphValue!.validation.consistent ? `Ontology validation found ${graphValue!.validation.invalidNodes.length} invalid nodes and ${graphValue!.validation.invalidEdges.length} invalid edges.` : graphValue!.projection.nodeCount === 0 ? "The graph is reachable but has no projected nodes for this audit." : graphValue!.provisionCount === 0 ? "The audit graph has no Regulation or Provision nodes; paragraph-level regulatory traversal is not active." : `${graphValue!.projection.nodeCount} nodes and ${graphValue!.projection.edgeCount} edges are projected and ontology-consistent, including ${graphValue!.provisionCount} regulatory node(s) and ${graphValue!.citationCount} finding citation(s).`,
-    evidence: graphValue ? { nodeCount: graphValue.projection.nodeCount, edgeCount: graphValue.projection.edgeCount, regulatoryNodeCount: graphValue.provisionCount, findingCitationCount: graphValue.citationCount, regulatoryActivation: graphValue.activation, ontologyVersion: graphValue.projection.ontologyVersion, historyComplete: graphValue.projection.historyComplete, consistent: graphValue.validation.consistent } : {}, latencyMs: graph.latencyMs }));
+    evidence: graphValue ? { nodeCount: graphValue.projection.nodeCount, edgeCount: graphValue.projection.edgeCount, regulatoryNodeCount: graphValue.provisionCount, findingCitationCount: graphValue.citationCount, ontologyVersion: graphValue.projection.ontologyVersion, historyComplete: graphValue.projection.historyComplete, consistent: graphValue.validation.consistent } : {}, latencyMs: graph.latencyMs }));
 
   const evidence = await timed(async () => getEvidenceVaultStatus(auditId, principal));
   checks.push(check({ id: "evidence-vault", label: "Evidence custody chain", group: "Evidence", required: true,

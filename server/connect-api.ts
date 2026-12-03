@@ -1,7 +1,7 @@
 import crypto from "node:crypto";
 import type { Request } from "express";
 import { appendAssuranceEvent } from "./event-store";
-import { listDomainRecords, upsertDomainRecord } from "./domain-store";
+import { getAdministrativeRecordEnvelope, listDomainRecords, upsertDomainRecord, writeDomainRecord } from "./domain-store";
 import { callMcpTool } from "./mcp";
 import { assertAuditPermission, resolveRequestPrincipal } from "./access-control";
 import { writeTools } from "./tool-policy";
@@ -123,11 +123,12 @@ export function connectOpenApi(publicUrl = "") {
 export async function listConnectTokens() { const tokens = await listDomainRecords<ConnectToken>("connect_token"); return tokens.map(({ tokenHash: _hash, ...safe }) => safe); }
 
 export async function revokeConnectToken(tokenId: string, actor: string) {
-  const tokens = await listDomainRecords<ConnectToken>("connect_token");
-  const token = tokens.find((candidate) => candidate.id === tokenId);
-  if (!token) throw new Error("Connector token was not found.");
+  const envelope = await getAdministrativeRecordEnvelope<ConnectToken>("connect_token", tokenId);
+  if (!envelope) throw new Error("Connector token was not found.");
+  const token = envelope.payload;
+  if (token.revokedAt) return { ok: true, tokenId, revokedAt: token.revokedAt, alreadyRevoked: true };
   const revokedAt = new Date().toISOString();
-  await upsertDomainRecord({ recordType: "connect_token", recordId: token.id, payload: { ...token, revokedAt } });
+  await writeDomainRecord({ recordType: "connect_token", recordId: token.id, payload: { ...token, revokedAt } }, { expectedRevision: envelope.revision, actor });
   await appendAssuranceEvent({ type: "connect_token_revoked", actor, auditId: token.auditId, entityId: token.id, payload: { label: token.label } });
   return { ok: true, tokenId, revokedAt };
 }
