@@ -42,6 +42,7 @@ export async function appendAssuranceEvent(event: Omit<AssuranceEvent, "id" | "o
 
 export const MAX_EVENT_PAGE_SIZE = 500;
 export const DEFAULT_EVENT_PAGE_SIZE = 500;
+export const MAX_EVENT_OFFSET = 100_000;
 
 /**
  * Event timelines are operational collections, not export files. A caller may
@@ -55,7 +56,9 @@ export function eventPageWindow(limitValue: unknown, offsetValue: unknown) {
   const limit = Number.isFinite(parsedLimit) && parsedLimit > 0
     ? Math.min(Math.trunc(parsedLimit), MAX_EVENT_PAGE_SIZE)
     : DEFAULT_EVENT_PAGE_SIZE;
-  const offset = Number.isFinite(parsedOffset) && parsedOffset > 0 ? Math.trunc(parsedOffset) : 0;
+  const offset = Number.isFinite(parsedOffset) && parsedOffset > 0
+    ? Math.min(Math.trunc(parsedOffset), MAX_EVENT_OFFSET)
+    : 0;
   return { limit, offset };
 }
 

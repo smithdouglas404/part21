@@ -3,7 +3,7 @@ import { describe, expect, it, vi } from "vitest";
 const db = vi.hoisted(() => ({ query: vi.fn() }));
 vi.mock("mysql2/promise", () => ({ createPool: () => ({ query: db.query }) }));
 
-import { DEFAULT_EVENT_PAGE_SIZE, MAX_EVENT_PAGE_SIZE, eventPageWindow, listAssuranceEvents } from "./event-store";
+import { DEFAULT_EVENT_PAGE_SIZE, MAX_EVENT_OFFSET, MAX_EVENT_PAGE_SIZE, eventPageWindow, listAssuranceEvents } from "./event-store";
 
 describe("assurance event pagination", () => {
   it("defaults to a bounded page", () => {
@@ -24,6 +24,10 @@ describe("assurance event pagination", () => {
 
   it("rejects non-numeric values without producing NaN", () => {
     expect(eventPageWindow("all", "later")).toEqual({ limit: DEFAULT_EVENT_PAGE_SIZE, offset: 0 });
+  });
+
+  it("caps a deep offset", () => {
+    expect(eventPageWindow("10", "999999999")).toEqual({ limit: 10, offset: MAX_EVENT_OFFSET });
   });
 
   it("pushes the principal's audit scope and the page limit into SQL", async () => {
