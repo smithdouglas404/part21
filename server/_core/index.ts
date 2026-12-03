@@ -925,10 +925,14 @@ async function startServer() {
     assertAuditPermission(principal, auditId, false);
     res.json(await evaluateControlledPolicy(String(req.body?.findingId ?? ""), String(req.body?.asOf ?? new Date().toISOString().slice(0, 10)), auditId));
   }));
-  app.post("/api/policy/compile", async (req, res) => {
+  app.post("/api/policy/compile", jsonRoute(async (req: any, res: any) => {
     requireAdministrator(requireWritePrincipal());
-    res.json(await compileControlledDocumentToPolicy(String(req.body?.documentId ?? "10-cfr-part-21")));
-  });
+    const requested = String(req.body?.documentId ?? "").trim();
+    let snapshot = requested ? await getRegulatorySnapshot(requested).catch(() => null) : null;
+    if (!snapshot) snapshot = (await listSourceSnapshots(requested || "ecfr-part-21"))[0] ?? null;
+    if (!snapshot) return res.status(404).json({ ok: false, error: `No controlled regulatory source snapshot is available for ${requested || "ecfr-part-21"}. Ingest the official source before compiling policy.` });
+    res.json(await compileControlledDocumentToPolicy(snapshot.id));
+  }));
   app.get("/api/ontology/storage", async (_req, res) => {
     res.json(await ontologyStorageStatus());
   });
