@@ -1090,7 +1090,11 @@ export function Skills({
                       ))}
                     </ul>
                   ) : (
-                    <p>No retained evidence requirement was returned for this contract.</p>
+                    <p>
+                      This active revision does not declare retained-evidence requirements. Adding them
+                      requires a governed draft, review and activation; the active revision remains
+                      unchanged until that decision is recorded.
+                    </p>
                   )}
                 </div>
                 <h4 className="skill-question-heading">
