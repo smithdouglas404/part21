@@ -613,8 +613,8 @@ function CitationsTab({ auditId }: { auditId: string }) {
   );
 }
 
-function ClocksTab() {
-  const resource = useResource("/api/part21/clock-worker");
+function ClocksTab({ auditId }: { auditId: string }) {
+  const resource = useResource(scoped("/api/part21/clock-worker", auditId));
   const process = useResource("/api/part21/process");
   const action = useAction();
   const heartbeats = rows(resource.data?.heartbeats);
@@ -683,7 +683,7 @@ export function Operations({ auditId, canWrite, portfolio, onNavigate }: { audit
       {tab === "records" && <RecordsTab auditId={auditId} canWrite={canWrite} />}
       {tab === "rules" && <RulesTab auditId={auditId} />}
       {tab === "citations" && <CitationsTab auditId={auditId} />}
-      {tab === "clocks" && <ClocksTab />}
+      {tab === "clocks" && <ClocksTab auditId={auditId} />}
       <Panel title="What this workspace will not do" subtitle="The limits are part of the control, not a disclaimer hidden in a footer.">
         <div className="assurance-inline">
           <Badge><AlertTriangle size={12} /> No automatic reportability decision</Badge>

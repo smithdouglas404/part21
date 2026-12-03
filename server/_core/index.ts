@@ -33,7 +33,7 @@ import { buildAuditWorkbook, ingestAuditWorkbook } from "../audit-workbook";
 import { addHitlMessage, assignHitlItem, canDecideHitl, createHitlItem, decideHitlItem, getHitlItem, hitlSummary, listHitlItems } from "../hitl-store";
 import { getServiceHealth } from "../service-health";
 import { handleMcpJsonRpc } from "../mcp-protocol";
-import { getEventStoreStatus, listAssuranceEvents } from "../event-store";
+import { eventPageWindow, getEventStoreStatus, listAssuranceEvents } from "../event-store";
 import { connectorStatus, runWeeklySourceSync } from "../weekly-sync";
 import { checkConnector } from "../connector-registry";
 import { callConnectedTool, createConnectToken, listConnectTokens, revokeConnectToken } from "../connect-api";
@@ -401,7 +401,14 @@ async function startServer() {
     const principal = currentPrincipal();
     const auditId = typeof req.query.auditId === "string" ? req.query.auditId.trim() : "";
     if (auditId) assertAuditPermission(principal, auditId, false);
-    const events = await listAssuranceEvents({ type: typeof req.query.type === "string" ? req.query.type : undefined, entityId: typeof req.query.entityId === "string" ? req.query.entityId : undefined, auditId: auditId || undefined });
+    const page = eventPageWindow(req.query.limit, req.query.offset);
+    const events = await listAssuranceEvents({
+      type: typeof req.query.type === "string" ? req.query.type : undefined,
+      entityId: typeof req.query.entityId === "string" ? req.query.entityId : undefined,
+      auditId: auditId || undefined,
+      auditIds: auditId || principal.isAdmin ? undefined : principal.auditIds,
+      ...page,
+    });
     const visible = principal.isAdmin ? events : events.filter(event => event.auditId && principal.auditIds.includes(event.auditId));
     res.json(visible);
   }));
@@ -409,7 +416,14 @@ async function startServer() {
     const principal = currentPrincipal();
     const auditId = typeof req.query.auditId === "string" ? req.query.auditId.trim() : "";
     if (auditId) assertAuditPermission(principal, auditId, false);
-    const events = await listAssuranceEvents({ type: "graph_projection_completed", auditId: auditId || undefined, entityId: typeof req.query.entityId === "string" ? req.query.entityId : undefined });
+    const page = eventPageWindow(req.query.limit, req.query.offset);
+    const events = await listAssuranceEvents({
+      type: "graph_projection_completed",
+      auditId: auditId || undefined,
+      auditIds: auditId || principal.isAdmin ? undefined : principal.auditIds,
+      entityId: typeof req.query.entityId === "string" ? req.query.entityId : undefined,
+      ...page,
+    });
     const visible = principal.isAdmin ? events : events.filter(event => event.auditId && principal.auditIds.includes(event.auditId));
     res.json(visible);
   }));
@@ -637,8 +651,28 @@ async function startServer() {
     if ((result as any)?.ok === false) return res.status(400).json(result);
     res.json(result);
   });
-  app.get("/api/reports/draft", async (req, res) => res.json(await getReportDraft(typeof req.query.findingId === "string" ? req.query.findingId : undefined)));
-  app.post("/api/reports/finalize", async (req, res) => { try { const principal = requireWritePrincipal(); await requireArea("reports", "approve"); res.json(await finalizeAuditReport(String(req.body?.auditId ?? ""), principal.actor, String(req.body?.auditorNarrative ?? ""), req.body?.approved === true)); } catch (error) { if (error instanceof AssuranceAccessError) return respondWithError(res, error); res.status(409).json({ ok: false, error: error instanceof Error ? error.message : "Report finalization blocked", authoritativeGraphWrite: false }); } });
+  app.get("/api/reports/draft", jsonRoute(async (req: any, res: any) => {
+    const findingId = typeof req.query.findingId === "string" ? req.query.findingId.trim() : "";
+    const auditId = typeof req.query.auditId === "string" ? req.query.auditId.trim() : "";
+    if (!findingId || !auditId) return res.status(400).json({ ok: false, error: "findingId and auditId are required for a report draft." });
+    const principal = currentPrincipal();
+    assertAuditPermission(principal, auditId, false);
+    return res.json(await getReportDraft(findingId, auditId, principal));
+  }));
+  app.post("/api/reports/finalize", async (req, res) => {
+    try {
+      const principal = requireWritePrincipal();
+      await requireArea("reports", "approve");
+      const auditId = String(req.body?.auditId ?? "").trim();
+      const approvalDecisionId = String(req.body?.approvalDecisionId ?? "").trim();
+      if (!auditId) return res.status(400).json({ ok: false, error: "auditId is required to finalize an audit report." });
+      if (!approvalDecisionId) return res.status(400).json({ ok: false, error: "approvalDecisionId is required. A boolean approval cannot authorize a report or graph write; record the qualified approval decision first." });
+      return res.json(await finalizeAuditReport(auditId, principal.actor, String(req.body?.auditorNarrative ?? ""), { approvalDecisionId, principal }));
+    } catch (error) {
+      if (error instanceof AssuranceAccessError) return respondWithError(res, error);
+      res.status(409).json({ ok: false, error: error instanceof Error ? error.message : "Report finalization blocked", authoritativeGraphWrite: false });
+    }
+  });
   app.get("/api/people", jsonRoute(async (req: any, res: any) => {
     const principal = currentPrincipal();
     const directory = await listAssurancePeople(typeof req.query.roleId === "string" ? req.query.roleId : undefined);
@@ -1200,7 +1234,12 @@ async function startServer() {
     assertAuditPermission(principal, auditId, true);
     return activateRegulatoryGraphForAudit(auditId, { force: true });
   }));
-  app.get("/api/part21/clock-worker", async (_req, res) => res.json(await clockWorkerStatus()));
+  app.get("/api/part21/clock-worker", async (req, res) => {
+    const auditId = String(req.query.auditId ?? "").trim();
+    if (!auditId) return res.status(400).json({ ok: false, error: "auditId is required for clock-worker status." });
+    assertAuditPermission(currentPrincipal(), auditId, false);
+    return res.json(await clockWorkerStatus(auditId));
+  });
   app.post("/api/part21/clock-worker/run", async (req, res) => withPrincipal(req, res, async getPrincipal => {
     requireAdministrator(await getPrincipal());
     return runClockWorkerOnce("manual");

@@ -4,12 +4,15 @@ import { authenticateApiRequest, assertAuditPermission, requireAdministrator, re
 const publicPaths = new Set(["/api/health", "/api/platform/config.js", "/api/v1/openapi.json", "/api/v1/studio/merge-status"]);
 const publicPrefixes = ["/api/oauth/", "/api/trpc", "/api/v1/connect/"];
 const localConnectorPaths = ["/api/v1/part21/", "/api/v1/connect/", "/api/v1/tools/", "/api/v1/field/", "/api/v1/audit/", "/api/v1/agent/"];
-const administrationPaths = ["/api/access/", "/api/admin/", "/api/approvals/", "/api/sync/", "/api/ai/config", "/api/ontology/sync", "/api/agents/control", "/api/policy/compile", "/api/configuration/drafts", "/api/configuration/review", "/api/configuration/activate", "/api/configuration/retire", "/api/regulatory/ingest", "/api/part21/clock-worker/run", "/api/v1/connect/"];
+// Configuration review, activation and retirement are not administrator-only. The governance
+// service authorizes a named qualified reviewer and enforces separation of duties; requiring
+// application-administrator rights here would make the qualified non-admin reviewer unreachable.
+const administrationPaths = ["/api/access/", "/api/admin/", "/api/approvals/", "/api/sync/", "/api/ai/config", "/api/ontology/sync", "/api/agents/control", "/api/policy/compile", "/api/configuration/drafts", "/api/regulatory/ingest", "/api/part21/clock-worker/run", "/api/v1/connect/"];
 const operationalPaths = ["/api/domain/portfolio", "/api/kanban", "/api/evidence", "/api/documents", "/api/reports", "/api/alerts", "/api/graph/context", "/api/graph/export", "/api/graph/projection-events", "/api/ai/ask", "/api/ai/warnings", "/api/agent/dialogue", "/api/agentkit/run", "/api/agentkit/activity", "/api/agentkit/simulate", "/api/policy", "/api/part21", "/api/governance", "/api/nuclear", "/api/agents", "/api/regulatory/trace", "/api/regulatory/impact", "/api/regulatory/coverage", "/api/temporal/cases", "/api/events"];
 const auditRequiredPrefixes = ["/api/part21", "/api/governance", "/api/nuclear", "/api/agents", "/api/policy", "/api/ai/ask", "/api/agent/dialogue", "/api/agentkit/run"];
 // Global reference/status reads that carry no audit-owned records. When an auditId is
 // supplied, enforcePathPolicy still checks it before the handler runs.
-const globalOperationalPaths = ["/api/nuclear/profiles", "/api/nuclear/skills", "/api/nuclear/status", "/api/part21/process", "/api/part21/regulatory-graph", "/api/part21/clock-worker", "/api/part21/rules", "/api/part21/citations", "/api/events", "/api/events/status", "/api/graph/projection-events"];
+const globalOperationalPaths = ["/api/nuclear/profiles", "/api/nuclear/skills", "/api/nuclear/status", "/api/part21/process", "/api/part21/regulatory-graph", "/api/part21/rules", "/api/part21/citations", "/api/events", "/api/events/status", "/api/graph/projection-events"];
 function normalized(path: string) { return path.toLowerCase(); }
 function pathUnder(path: string, prefix: string) { const p = normalized(path); const q = normalized(prefix); return p === q || p.startsWith(`${q.endsWith("/") ? q : q + "/"}`); }
 function isPublicPath(path: string) { const p = normalized(path); return publicPaths.has(p) || publicPrefixes.some(prefix => pathUnder(p, prefix)); }

@@ -137,7 +137,9 @@ export async function runClockWorkerOnce(trigger: "scheduled" | "manual" | "star
   }
 }
 
-export async function clockWorkerStatus() {
+export async function clockWorkerStatus(auditId: string) {
+  const scopedAuditId = String(auditId ?? "").trim();
+  if (!scopedAuditId) throw new Error("auditId is required; clock-worker status is audit-scoped.");
   try {
     const [heartbeats] = await query<any>(
       `SELECT worker_id,last_run_at,last_success_at,runs,notices_created,last_error,last_scanned
@@ -145,15 +147,19 @@ export async function clockWorkerStatus() {
     );
     const [recent] = await query<any>(
       `SELECT notice_key,audit_id,case_id,branch,due_at,observed_at,payload,recorded_at
-         FROM part21_deadline_notices ORDER BY recorded_at DESC LIMIT 25`,
+         FROM part21_deadline_notices WHERE audit_id=? ORDER BY recorded_at DESC LIMIT 25`,
+      [scopedAuditId],
     );
     const [counts] = await query<any>(
-      `SELECT COUNT(*) AS notices, MAX(recorded_at) AS last_notice_at FROM part21_deadline_notices`,
+      `SELECT COUNT(*) AS notices, MAX(recorded_at) AS last_notice_at
+         FROM part21_deadline_notices WHERE audit_id=?`,
+      [scopedAuditId],
     );
     const latest = heartbeats[0] ?? null;
     const lastRun = latest?.last_run_at ? new Date(latest.last_run_at).getTime() : 0;
     return {
       source: "mysql-database",
+      auditId: scopedAuditId,
       workerId: CLOCK_WORKER_ID,
       intervalMs: DEFAULT_INTERVAL_MS,
       reminderLeadMs: REMINDER_LEAD_MS,
@@ -166,6 +172,7 @@ export async function clockWorkerStatus() {
   } catch (error) {
     return {
       source: "mysql-database",
+      auditId: scopedAuditId,
       workerId: CLOCK_WORKER_ID,
       healthy: false,
       heartbeats: [],

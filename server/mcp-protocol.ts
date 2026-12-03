@@ -38,9 +38,10 @@ export async function handleMcpJsonRpc(message: any) {
     const principal = currentPrincipal();
     const uri = String(message?.params?.uri ?? "");
     if (uri !== "part21://event-store/status") requireAdministrator(principal);
-    const events = principal.isAdmin
-      ? await listAssuranceEvents()
-      : (await listAssuranceEvents()).filter((event: any) => event.auditId && principal.auditIds.includes(String(event.auditId)));
+    const events = await listAssuranceEvents({
+      auditIds: principal.isAdmin ? undefined : principal.auditIds,
+      limit: 20,
+    });
     const value = uri === "part21://event-store/status" ? { ...(await getEventStoreStatus()), recentEvents: events.slice(-20) } : await getMcpManifest();
     return { jsonrpc: "2.0", id, result: { contents: [{ uri, mimeType: "application/json", text: JSON.stringify(value, null, 2) }] } };
   }

@@ -132,6 +132,15 @@ describe("operational audit scope", () => {
     expect(() => enforcePathPolicy(request("/api/part21/method", "AUD-002"), principal)).toThrow("audit scope");
   });
 
+  it("requires an explicit audit for clock-worker status", () => {
+    expect(() => enforcePathPolicy(request("/api/part21/clock-worker"), principal)).toThrow("explicit auditId");
+  });
+
+  it("allows clock-worker status only inside the granted audit", () => {
+    expect(() => enforcePathPolicy(request("/api/part21/clock-worker", "AUD-026"), principal)).not.toThrow();
+    expect(() => enforcePathPolicy(request("/api/part21/clock-worker", "AUD-002"), principal)).toThrow("audit scope");
+  });
+
   it("rejects a cross-audit governance board read", () => {
     expect(() => enforcePathPolicy(request("/api/governance/board", "AUD-002"), principal)).toThrow("audit scope");
   });
@@ -205,6 +214,16 @@ describe("operational audit scope", () => {
   it("still rejects administrator-only controls for non-administrators", () => {
     expect(() => enforcePathPolicy(request("/api/agents/control", undefined, "POST"), principal)).toThrow("do not have permission");
     expect(() => enforcePathPolicy(request("/api/policy/compile", undefined, "POST"), principal)).toThrow("do not have permission");
+  });
+
+  it("lets a qualified non-administrator reach configuration review", () => {
+    expect(() => enforcePathPolicy(request("/api/configuration/review", undefined, "POST"), principal)).not.toThrow();
+    expect(() => enforcePathPolicy(request("/api/configuration/activate", undefined, "POST"), principal)).not.toThrow();
+    expect(() => enforcePathPolicy(request("/api/configuration/retire", undefined, "POST"), principal)).not.toThrow();
+  });
+
+  it("still reserves configuration drafting for administrators", () => {
+    expect(() => enforcePathPolicy(request("/api/configuration/drafts", undefined, "POST"), principal)).toThrow("do not have permission");
   });
 });
 

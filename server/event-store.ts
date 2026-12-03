@@ -40,15 +40,59 @@ export async function appendAssuranceEvent(event: Omit<AssuranceEvent, "id" | "o
   return persisted;
 }
 
-export async function listAssuranceEvents(filters: { type?: string; entityId?: string; auditId?: string } = {}) {
+export const MAX_EVENT_PAGE_SIZE = 500;
+export const DEFAULT_EVENT_PAGE_SIZE = 500;
+
+/**
+ * Event timelines are operational collections, not export files. A caller may
+ * request a page, but it may never ask the database for an unbounded result.
+ * Invalid or missing values fall back to the bounded default rather than
+ * producing NaN or a negative LIMIT.
+ */
+export function eventPageWindow(limitValue: unknown, offsetValue: unknown) {
+  const parsedLimit = Number(limitValue);
+  const parsedOffset = Number(offsetValue);
+  const limit = Number.isFinite(parsedLimit) && parsedLimit > 0
+    ? Math.min(Math.trunc(parsedLimit), MAX_EVENT_PAGE_SIZE)
+    : DEFAULT_EVENT_PAGE_SIZE;
+  const offset = Number.isFinite(parsedOffset) && parsedOffset > 0 ? Math.trunc(parsedOffset) : 0;
+  return { limit, offset };
+}
+
+export async function listAssuranceEvents(filters: {
+  type?: string;
+  entityId?: string;
+  auditId?: string;
+  auditIds?: readonly string[];
+  limit?: number;
+  offset?: number;
+} = {}) {
   await ensureStore();
   const clauses: string[] = [];
-  const params: string[] = [];
+  const params: Array<string | number> = [];
   if (filters.type) { clauses.push("event_type=?"); params.push(filters.type); }
   if (filters.entityId) { clauses.push("entity_id=?"); params.push(filters.entityId); }
   if (filters.auditId) { clauses.push("audit_id=?"); params.push(filters.auditId); }
-  const [rows] = await getPool().query<any[]>(`SELECT id, event_type AS type, occurred_at AS occurredAt, actor, audit_id AS auditId, entity_id AS entityId, payload FROM part21_assurance_events ${clauses.length ? `WHERE ${clauses.join(" AND ")}` : ""} ORDER BY occurred_at ASC`, params);
-  return rows.map((row) => ({ ...row, payload: parsePayload(row.payload) }) as AssuranceEvent);
+  else if (filters.auditIds) {
+    // A non-administrator's global timeline is the union of the audits they may read.
+    // Push that scope into SQL; filtering after an unbounded SELECT would still read
+    // every tenant's events into process memory.
+    if (!filters.auditIds.length) return [];
+    clauses.push(`audit_id IN (${filters.auditIds.map(() => "?").join(",")})`);
+    params.push(...filters.auditIds);
+  }
+  const { limit, offset } = eventPageWindow(filters.limit, filters.offset);
+  const [rows] = await getPool().query<any[]>(
+    `SELECT id, event_type AS type, occurred_at AS occurredAt, actor, audit_id AS auditId, entity_id AS entityId, payload
+       FROM part21_assurance_events
+       ${clauses.length ? `WHERE ${clauses.join(" AND ")}` : ""}
+      ORDER BY occurred_at DESC, id DESC
+      LIMIT ? OFFSET ?`,
+    [...params, limit, offset],
+  );
+  // The API has always returned a chronological timeline. Read the newest page,
+  // then present that page oldest-to-newest without ever loading the full table.
+  return rows.reverse().map((row) => ({ ...row, payload: parsePayload(row.payload) }) as AssuranceEvent);
 }
 
 export async function getEventStoreStatus() {
