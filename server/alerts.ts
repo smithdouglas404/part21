@@ -2,6 +2,7 @@ import "dotenv/config";
 import crypto from "node:crypto";
 import { createPool, type Pool } from "mysql2/promise";
 import { buildPrecedentPacket } from "./precedent";
+import type { AgentPrincipal } from "./agent-runtime";
 
 /**
  * Audit alert engine.
@@ -136,7 +137,9 @@ export function deriveAlerts(input: {
     alerts.push({
       id: alertId(input.auditId, "precedent-coverage-gap", "portfolio"),
       auditId: input.auditId, code: "precedent-coverage-gap", severity: "low",
-      title: "No comparable finding exists in any prior audit",
+      title: input.precedent.scope.visibility === "all-audits"
+        ? "No comparable finding exists in any prior audit"
+        : "No comparable finding exists in your authorized audit scope",
       narrative,
       status: "open", findingId: input.precedent.scope.findingId ?? null,
       sourceIds: [input.auditId, ...input.precedent.relatedAudits.map(a => a.auditId)], raisedAt: now,
@@ -184,9 +187,9 @@ export async function persistAuditAlerts(alerts: AuditAlert[]): Promise<{ insert
   return { inserted, existing };
 }
 
-export async function raiseAuditAlerts(auditId: string, findingId?: string | null) {
+export async function raiseAuditAlerts(auditId: string, findingId: string | null | undefined, principal: AgentPrincipal) {
   const [findings, evidence, changes] = await Promise.all([records("finding", auditId), records("evidence", auditId), records("change", auditId)]);
-  const precedent = await buildPrecedentPacket({ auditId, findingId: findingId ?? null }).catch(() => null);
+  const precedent = await buildPrecedentPacket({ auditId, findingId: findingId ?? null, principal }).catch(() => null);
   const alerts = deriveAlerts({ auditId, findings, evidence, changes, precedent });
   const result = await persistAuditAlerts(alerts);
   // Imported lazily so the pure rules stay testable without a network or database layer.

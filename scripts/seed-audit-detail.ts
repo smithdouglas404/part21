@@ -440,7 +440,7 @@ async function main() {
       if (await put("governance", governance.id, auditId, { ...governance })) created++;
     }
 
-    const alerts = await raiseAuditAlerts(auditId, null).catch(error => ({ error: String(error) }));
+    const alerts = await raiseAuditAlerts(auditId, null, principal).catch(error => ({ error: String(error) }));
     let caseResult: any;
     const existingCase = await getDomainRecordScoped("part21_case", seed.case.caseId, auditId).catch(() => null);
     if (!existingCase) {

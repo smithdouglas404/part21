@@ -1,5 +1,6 @@
 import "dotenv/config";
 import { createPool, type Pool } from "mysql2/promise";
+import type { AgentPrincipal } from "./agent-runtime";
 
 /**
  * Cross-audit precedent traversal.
@@ -37,13 +38,35 @@ export type PrecedentAudit = {
 
 export type PrecedentPacket = {
   basis: "database: part21_domain_records";
-  scope: { auditId: string | null; findingId: string | null; terms: string[] };
+  scope: {
+    auditId: string | null;
+    findingId: string | null;
+    terms: string[];
+    visibility: "all-audits" | "authorized-audits" | "no-authorized-audits";
+    authorizedAuditCount: number | null;
+  };
   comparableFindings: PrecedentFinding[];
   relatedAudits: PrecedentAudit[];
   coverageGap: boolean;
   coverageStatement: string;
   limitations: string[];
 };
+
+/**
+ * Precedent is a portfolio feature, so its SQL must carry the caller's audit scope.
+ * An administrator sees the portfolio; every other principal sees only the audits
+ * explicitly granted to that principal. An empty grant set is a deny, never "all".
+ */
+export function precedentAuditScope(principal: AgentPrincipal): { auditIds: string[] | null; clause: string; params: string[] } {
+  if (principal.isAdmin) return { auditIds: null, clause: "", params: [] };
+  const auditIds = [...new Set((principal.auditIds ?? []).map(id => String(id).trim()).filter(Boolean))];
+  if (!auditIds.length) return { auditIds: [], clause: "", params: [] };
+  return {
+    auditIds,
+    clause: ` AND audit_id IN (${auditIds.map(() => "?").join(",")})`,
+    params: auditIds,
+  };
+}
 
 const STOPWORDS = new Set([
   "about", "after", "again", "against", "audit", "audits", "because", "been", "before", "being",
@@ -92,18 +115,49 @@ function str(value: unknown): string | null {
   return typeof value === "string" && value.trim() ? value.trim() : null;
 }
 
-export async function buildPrecedentPacket(input: { auditId?: string | null; findingId?: string | null; question?: string | null }): Promise<PrecedentPacket> {
+export async function buildPrecedentPacket(input: { auditId?: string | null; findingId?: string | null; question?: string | null; principal: AgentPrincipal }): Promise<PrecedentPacket> {
   const auditId = input.auditId ?? null;
   const findingId = input.findingId ?? null;
+  const scope = precedentAuditScope(input.principal);
+  const visibility = scope.auditIds === null ? "all-audits" : scope.auditIds.length ? "authorized-audits" : "no-authorized-audits";
+  const baseScope = {
+    auditId,
+    findingId,
+    visibility,
+    authorizedAuditCount: scope.auditIds === null ? null : scope.auditIds.length,
+  } as const;
+
+  if (scope.auditIds !== null && scope.auditIds.length === 0) {
+    const terms = precedentTerms(input.question);
+    return {
+      basis: "database: part21_domain_records",
+      scope: { ...baseScope, terms },
+      comparableFindings: [],
+      relatedAudits: [],
+      coverageGap: false,
+      coverageStatement: "No other audit is within your authorized scope, so precedent cannot be assessed. This is an access boundary, not a finding that no comparable condition exists.",
+      limitations: [
+        "Precedent matching is limited to audits explicitly granted to the authenticated principal.",
+        "Matching is lexical and attribute-based (title terms, severity, owner). It is a retrieval aid, not a similarity model.",
+      ],
+    };
+  }
 
   const [findingRows] = await pool().query<any[]>(
-    "SELECT audit_id, record_id, payload, created_at FROM part21_domain_records WHERE record_type = 'finding'",
+    `SELECT audit_id, record_id, payload, created_at FROM part21_domain_records WHERE record_type = 'finding'${scope.clause}`,
+    scope.params,
   );
   const [auditRows] = await pool().query<any[]>(
-    "SELECT audit_id, payload FROM part21_domain_records WHERE record_type = 'audit'",
+    `SELECT audit_id, payload FROM part21_domain_records WHERE record_type = 'audit'${scope.clause}`,
+    scope.params,
   );
 
-  const findings = (findingRows as any[]).map(row => {
+  // The SQL predicate is authoritative. This second filter keeps a mock, a replica,
+  // or a future query rewrite from turning an out-of-scope row into returned data.
+  const allowed = scope.auditIds === null ? null : new Set(scope.auditIds);
+  const permitted = (id: string) => !allowed || allowed.has(id);
+
+  const findings = (findingRows as any[]).filter(row => permitted(String(row.audit_id))).map(row => {
     const payload = parsePayload(row.payload);
     return {
       auditId: String(row.audit_id),
@@ -117,7 +171,7 @@ export async function buildPrecedentPacket(input: { auditId?: string | null; fin
     };
   });
   const auditTitles = new Map<string, string | null>(
-    (auditRows as any[]).map(row => [String(row.audit_id), str(parsePayload(row.payload).title)]),
+    (auditRows as any[]).filter(row => permitted(String(row.audit_id))).map(row => [String(row.audit_id), str(parsePayload(row.payload).title)]),
   );
   const counts = new Map<string, number>();
   for (const finding of findings) counts.set(finding.auditId, (counts.get(finding.auditId) ?? 0) + 1);
@@ -162,20 +216,24 @@ export async function buildPrecedentPacket(input: { auditId?: string | null; fin
   const topFindings = comparable.slice(0, 6);
   const topAudits = related.slice(0, 6);
   const coverageGap = topAudits.length > 0 && topFindings.length === 0;
+  const scoped = scope.auditIds !== null;
   const coverageStatement = topFindings.length
-    ? `${topFindings.length} comparable finding(s) exist in other audits; the strongest is ${topFindings[0].findingId} in ${topFindings[0].auditId} (${topFindings[0].matchedOn.join(", ")}).`
+    ? `${topFindings.length} comparable finding(s) exist in ${scoped ? "the audits within your authorized scope" : "other audits"}; the strongest is ${topFindings[0].findingId} in ${topFindings[0].auditId} (${topFindings[0].matchedOn.join(", ")}).`
     : topAudits.length
-      ? `No comparable finding exists in any other audit. ${topAudits.length} prior audit(s) touched the same subject (${topAudits.map(a => `${a.auditId} with ${a.findingCount} finding(s)`).join("; ")}), so the subject was examined before without a recorded finding — either the control held then, or the examination did not test this failure mode. That distinction is not recorded and must be treated as unknown.`
-      : "No prior audit or finding in the database shares a meaningful term with this question. There is no precedent to cite.";
+      ? `No comparable finding exists in ${scoped ? "any authorized prior audit" : "any other audit"}. ${topAudits.length} prior audit(s) touched the same subject (${topAudits.map(a => `${a.auditId} with ${a.findingCount} finding(s)`).join("; ")}), so the subject was examined before without a recorded finding — either the control held then, or the examination did not test this failure mode. That distinction is not recorded and must be treated as unknown.`
+      : scoped
+        ? "No prior audit or finding within your authorized scope shares a meaningful term with this question. There is no authorized precedent to cite; audits outside your scope were not searched."
+        : "No prior audit or finding in the database shares a meaningful term with this question. There is no precedent to cite.";
 
   return {
     basis: "database: part21_domain_records",
-    scope: { auditId, findingId, terms },
+    scope: { ...baseScope, terms },
     comparableFindings: topFindings,
     relatedAudits: topAudits,
     coverageGap,
     coverageStatement,
     limitations: [
+      ...(scope.auditIds === null ? [] : ["Precedent matching is limited to audits explicitly granted to the authenticated principal."]),
       "Matching is lexical and attribute-based (title terms, severity, owner). It is a retrieval aid, not a similarity model, and it does not establish that two findings share a root cause.",
       "Only findings and audit titles are compared. Evidence, corrective actions and effectiveness reviews are not yet part of precedent matching.",
       "A prior audit with zero findings is not proof that no problem existed; it may mean the audit did not test for it.",

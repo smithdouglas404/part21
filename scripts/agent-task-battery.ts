@@ -47,7 +47,7 @@ const tasks: Task[] = [
     }
   }
 
-  const raised = await raiseAuditAlerts(auditId, "F-042");
+  const raised = await raiseAuditAlerts(auditId, "F-042", principal);
   const open = await listAuditAlerts(auditId);
 
   console.log("=== TASK BATTERY ===");

@@ -857,7 +857,7 @@ async function startServer() {
     const auditId = String(req.body?.auditId ?? "").trim();
     if (!auditId) return res.status(400).json({ error: "auditId is required" });
     assertAuditPermission(principal, auditId, true);
-    res.json(await raiseAuditAlerts(auditId, req.body?.findingId ? String(req.body.findingId) : null));
+    res.json(await raiseAuditAlerts(auditId, req.body?.findingId ? String(req.body.findingId) : null, principal));
   });
   app.post("/api/alerts/:alertId/acknowledge", async (req, res) => {
     const principal = requireWritePrincipal();

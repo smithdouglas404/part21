@@ -43,10 +43,10 @@ export async function answerGroundedQuestion(question: string, auditId?: string,
   const run = await previewAuditSkill(input, services);
   return { ...run, question, answer: run.graph ? run.recommendation : "Audit portfolio questions only. Graph provider unavailable or unlinked; no graph traversal or recommendation is claimed.", appliedSkill: run.skillId, skillInvocation: run.appliedSkill, activeAuditId: input.auditId, provider: "provider not invoked", model: null, llmInvoked: false, invocationMode: "read-only skill preview", groundedContextPacket: buildLlmGroundingPacket(run) };
 }
-async function invokeGrounded(run: Awaited<ReturnType<typeof previewAuditSkill>>, question: string, services: AgentServices, communicationContext?: AgentRecord) {
+async function invokeGrounded(run: Awaited<ReturnType<typeof previewAuditSkill>>, question: string, services: AgentServices, principal: AgentPrincipal, communicationContext?: AgentRecord) {
   const skillForCitations = (run as any)?.skillContract && typeof (run as any).skillContract === "object" ? (run as any).skillContract : null;
   const regulatoryExcerpts = await regulatoryExcerptsFor(citationsForPacket({ clockBrief: communicationContext?.part21Clocks ?? null, skill: skillForCitations })).catch(() => []);
-  const precedentTraversal = await buildPrecedentPacket({ auditId: run.auditId, findingId: run.findingId ?? null, question }).catch(() => null);
+  const precedentTraversal = await buildPrecedentPacket({ auditId: run.auditId, findingId: run.findingId ?? null, question, principal }).catch(() => null);
   const packet = {
     ...buildLlmGroundingPacket(run),
     ...(communicationContext ? { communicationContext, ...(communicationContext.part21Clocks ? { part21Clocks: communicationContext.part21Clocks } : {}) } : {}),
@@ -79,7 +79,7 @@ async function invokeGrounded(run: Awaited<ReturnType<typeof previewAuditSkill>>
     call.result = { responseId: response.id ?? null, requestedModel, actualModel: response.model || null, usage: response.usage ?? null, answer: narrative, narrative: narrativeShape(narrative) };
     call.completedAt = services.now();
     if (run.durable) await services.recordTool(run.traceId, call);
-    const raised = await raiseAuditAlerts(run.auditId, run.findingId ?? null).catch(() => null);
+    const raised = await raiseAuditAlerts(run.auditId, run.findingId ?? null, principal).catch(() => null);
     const result = { ...run, toolCalls: [...run.toolCalls, call], question, answer: narrative, narrative: narrativeShape(narrative), precedentTraversal, ...(raised ? { alerts: raised.alerts, alertPersist: { inserted: raised.inserted, existing: raised.existing } } : {}), provider: "managed-invokeLLM", model: response.model || null, requestedModel, modelIdentityStatus: response.model ? "response-reported" : "unknown", llmInvoked: true, invocationMode: "live grounded recommendation", groundedContextPacket: packet, usage: response.usage, warning: null, humanReviewRequired: true };
     if (run.durable) await services.finishRun(result);
     return result;
@@ -92,7 +92,7 @@ async function invokeGrounded(run: Awaited<ReturnType<typeof previewAuditSkill>>
 export async function answerLiveGroundedQuestion(question: string, auditId?: string, findingId?: string, options?: GroundedQuestionOptions, services = createAgentServices()) {
   const input = questionInput(question, auditId, findingId, options);
   const run = await runAuditSkill(input, {}, undefined, services);
-  const response = await invokeGrounded(run, question, services);
+  const response = await invokeGrounded(run, question, services, input.principal);
   return { ...response, appliedSkill: run.skillId, skillInvocation: run.appliedSkill, activeAuditId: input.auditId };
 }
 export async function buildLiveAuditBriefAgent(auditId: string, question = "Give me a fact-based audit brief.", options?: GroundedQuestionOptions, services = createAgentServices()) {
@@ -114,7 +114,7 @@ export async function buildLiveAuditBriefAgent(auditId: string, question = "Give
     // Charge before each paid completion: one brief covering five findings is five units,
     // not one, so a single request cannot fan out an unbounded model bill.
     await consumeAiQuota(options.principal.id, "ai.brief.finding");
-    const response = await invokeGrounded(run, question, services);
+    const response = await invokeGrounded(run, question, services, options.principal);
     components.push(response);
     if ((response as any).llmInvoked === true) await writeAiAnswerCache({ cacheKey, principalId: options.principal.id, auditId, findingId, payload: response as unknown as Record<string, unknown> });
   }
@@ -205,7 +205,7 @@ async function intakeDialogue(input: FindingIntakeInput, services: AgentServices
   let live: Awaited<ReturnType<typeof invokeGrounded>> | null = null;
   const liveRun = runs.find(run => run.graph);
   if (liveRun) {
-    live = await invokeGrounded(liveRun, input.message, services, { auditId: input.auditId, findingId: context.scope.findingId, conversationId, kanbanItemId: cardId, expectedRevision: context.existing?.revision ?? 0, part21Clocks, priorTurns: context.existing?.turns ?? [], currentMessage: input.message, attachments: context.attachments, appliedSkills: skillsApplied, allSkillTraces: runs.map(run => ({ traceId: run.traceId, appliedSkill: run.appliedSkill, toolCalls: run.toolCalls, unknowns: run.unknowns, followUpQuestions: run.followUpQuestions })), factBoundary: "User turns, transcripts, and photo metadata are unverified assertions unless supported by retained source records; original bytes are handled by the evidence agent. Never infer cross-card or cross-audit links." });
+    live = await invokeGrounded(liveRun, input.message, services, context.scope.principal, { auditId: input.auditId, findingId: context.scope.findingId, conversationId, kanbanItemId: cardId, expectedRevision: context.existing?.revision ?? 0, part21Clocks, priorTurns: context.existing?.turns ?? [], currentMessage: input.message, attachments: context.attachments, appliedSkills: skillsApplied, allSkillTraces: runs.map(run => ({ traceId: run.traceId, appliedSkill: run.appliedSkill, toolCalls: run.toolCalls, unknowns: run.unknowns, followUpQuestions: run.followUpQuestions })), factBoundary: "User turns, transcripts, and photo metadata are unverified assertions unless supported by retained source records; original bytes are handled by the evidence agent. Never infer cross-card or cross-audit links." });
     answer = `${skillLabel}\n${live.answer}`;
   }
   const now = services.now();

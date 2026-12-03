@@ -85,7 +85,11 @@ export async function consumeAiQuota(principalId: string, operation = "ai") {
 }
 
 export function aiAnswerCacheKey(principalId: string, auditId: string, findingId: string | null | undefined, question: string) {
-  return crypto.createHash("sha256").update(JSON.stringify({ principalId, auditId, findingId: findingId ?? null, question })).digest("hex");
+  // Bump this namespace whenever the grounded packet changes in a way that could leave
+  // sensitive data in an older cached answer. Version 2 introduces principal-scoped
+  // precedent traversal; version 1 payloads must never be replayed.
+  const cacheVersion = "grounded-packet-v2-precedent-scope";
+  return crypto.createHash("sha256").update(JSON.stringify({ cacheVersion, principalId, auditId, findingId: findingId ?? null, question })).digest("hex");
 }
 
 export async function readAiAnswerCache(cacheKey: string) {
