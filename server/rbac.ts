@@ -1,5 +1,5 @@
 import { appendAssuranceEvent } from "./event-store";
-import { getDomainRecord, getStoreDatabase, listDomainRecords, upsertDomainRecord } from "./domain-store";
+import { getAdministrativeRecordEnvelope, getDomainRecord, getStoreDatabase, listDomainRecords, upsertDomainRecord } from "./domain-store";
 import { AssuranceAccessError, type AssurancePrincipal } from "./access-control";
 
 /**
@@ -168,6 +168,12 @@ export function assertPermissionList(permissions: string[]) {
   return [...new Set(permissions)];
 }
 
+/** Writes a role or person record with the revision check the domain store requires. */
+async function saveAdministrativeRecord(recordType: "rbac_role" | "person", recordId: string, payload: Record<string, unknown>, actor: string) {
+  const envelope = await getAdministrativeRecordEnvelope(recordType, recordId);
+  await upsertDomainRecord({ recordType, recordId, payload }, envelope ? { expectedRevision: envelope.revision, actor } : undefined);
+}
+
 /** Added when an area gains an action: roles that held the old capability get the new one once. */
 const PERMISSION_MIGRATIONS = [
   { id: "2026-12-audit-create", whenRoleHas: "audit.write", grant: "audit.create" },
@@ -188,7 +194,7 @@ async function seedDefaultRoles() {
     }
     if (changed) {
       const record = { ...role, migrationsApplied: [...applied], updatedBy: "system:permission-migration", updatedAt: new Date().toISOString() };
-      await upsertDomainRecord({ recordType: "rbac_role", recordId: role.id, payload: record });
+      await saveAdministrativeRecord("rbac_role", role.id, record as any, "system:permission-migration");
       Object.assign(role, record);
     }
   }
@@ -225,7 +231,7 @@ export async function upsertRbacRole(input: Partial<RbacRole> & { id?: string },
     updatedBy: principal.actor,
     updatedAt: new Date().toISOString(),
   };
-  await upsertDomainRecord({ recordType: "rbac_role", recordId: roleId, payload: record });
+  await saveAdministrativeRecord("rbac_role", roleId, record as any, principal.actor);
   await appendAssuranceEvent({
     type: existing ? "rbac_role_updated" : "rbac_role_created",
     actor: principal.actor,
