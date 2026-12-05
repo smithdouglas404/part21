@@ -10,7 +10,7 @@ const ACTOR = "system:demo-seed";
 
 const DISCOVERY = "2025-08-04T14:00:00.000Z"; // NCR 2025-418 documentation completed (day 0)
 const EVALUATED = "2025-10-11T15:00:00.000Z"; // evaluation completed: day 68
-const DEADLINE = "2025-10-03"; // day 60
+const DEADLINE = "3 October 2025"; // day 60 (discovery day excluded)
 
 export const APEX_ROLE_STORIES: Record<string, string> = {
   auditor: "Alex Rivera led the three-day audit at Apex. Alex pulled NCR 2025-418 from the sample, counted 68 days from discovery to the finished evaluation with no interim report, and wrote finding F-A01 against 10 CFR 21.21(a)(2).",
@@ -158,6 +158,8 @@ export async function correctSampleRecords() {
     { auditId: "AUD-005", recordType: "control", recordId: "C-0501", changes: { next: "Confirm the decision record for the procedure's 10-day internal screening target (not a Part 21 deadline)" }, reason: "Part 21 has no 10-day window." },
     { auditId: "AUD-026", recordType: "control", recordId: "C-21.61", changes: { title: "Nonconforming article control (Appendix B Criterion XV; 10 CFR 21.61 is the failure-to-notify penalty)" }, reason: "10 CFR 21.61 is the civil penalty for failure to notify, not nonconforming article control." },
   ];
+  const demoAudit = (await listAudits()).find((audit: any) => audit.demoKey === APEX_DEMO_KEY) as any;
+  if (demoAudit) fixes.push({ auditId: String(demoAudit.id), recordType: "finding", recordId: "F-A01", changes: { detail: `NCR 2025-418 was discovered on 4 August 2025. The 60-day limit was ${DEADLINE}. The evaluation was completed on 11 October 2025 (day 68) and no written interim report was submitted within the 60 days.` }, reason: "State the deadline as a single unambiguous date." });
   const applied: string[] = [];
   for (const fix of fixes) {
     try {
