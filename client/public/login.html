@@ -113,6 +113,49 @@
       if (params.get("setup") === "1" || invite) setup = true;
       if (params.get("email")) $("email").value = params.get("email");
       render();
+
+      // Clerk (email code, Google and other providers), when configured.
+      var pk = (window.__APP_CONFIG__ || {}).clerkPublishableKey;
+      if (pk && !invite && params.get("setup") !== "1") {
+        var fapi = "";
+        try { fapi = atob(pk.split("_")[2]).replace(/\$$/, ""); } catch (e) {}
+        if (fapi) {
+          $("clerkArea").hidden = false; $("passwordArea").hidden = true;
+          $("showPassword").addEventListener("click", function () { $("clerkArea").hidden = true; $("passwordArea").hidden = false; });
+          var tag = document.createElement("script");
+          tag.async = true; tag.crossOrigin = "anonymous";
+          tag.setAttribute("data-clerk-publishable-key", pk);
+          tag.src = "https://" + fapi + "/npm/@clerk/clerk-js@5/dist/clerk.browser.js";
+          tag.onerror = function () { clerkFail("Google and email sign-in could not load. Use your Part 21 password instead."); };
+          tag.onload = startClerk;
+          document.head.appendChild(tag);
+        }
+      }
+      function clerkFail(msg) { var e = $("clerkError"); e.textContent = msg; e.style.display = "block"; }
+      async function exchange() {
+        try {
+          var token = await window.Clerk.session.getToken();
+          var res = await fetch("/api/auth/clerk", { method: "POST", credentials: "include", headers: { "content-type": "application/json" }, body: JSON.stringify({ token: token }) });
+          var data = await res.json().catch(function () { return {}; });
+          if (res.ok && data.ok) { location.replace(next); return; }
+          clerkFail(data.error || "Sign-in failed.");
+        } catch (e) { clerkFail("Could not reach the server."); }
+      }
+      async function startClerk() {
+        try {
+          await window.Clerk.load();
+          var here = location.origin + "/login.html?clerk=1&next=" + encodeURIComponent(next);
+          if (window.Clerk.user) {
+            if (params.get("clerk") === "1") return exchange();
+            $("clerkEmail").textContent = (window.Clerk.user.primaryEmailAddress || {}).emailAddress || "";
+            $("clerkContinue").hidden = false;
+            $("clerkGo").addEventListener("click", exchange);
+            $("clerkOther").addEventListener("click", async function () { await window.Clerk.signOut(); location.replace("/login.html?next=" + encodeURIComponent(next)); });
+            return;
+          }
+          window.Clerk.mountSignIn($("clerkSignIn"), { forceRedirectUrl: here, signUpForceRedirectUrl: here, appearance: { variables: { colorPrimary: "#52d6e6" } } });
+        } catch (e) { clerkFail("Google and email sign-in could not start. Use your Part 21 password instead."); }
+      }
     })();
   </script>
 </body>
