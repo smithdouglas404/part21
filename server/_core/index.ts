@@ -7,7 +7,8 @@ import type { Request, Response } from "express";
 import { createServer } from "http";
 import { createExpressMiddleware } from "@trpc/server/adapters/express";
 import { registerOAuthRoutes } from "./oauth";
-import { registerNasikoRoutes } from "./nasiko";
+import { invokeLLM } from "./llm";
+import { registerNasikoRoutes, listAiProviders, saveAiProviderKey, makeAiProviderDefault } from "./nasiko";
 import { publicPlatformScript } from "./publicConfig";
 import { appRouter } from "../routers";
 import { callMcpTool, getMcpManifest } from "../mcp";
@@ -432,6 +433,33 @@ async function startServer() {
     const principal = requireWritePrincipal();
     requireAdministrator(principal);
     res.json(await runWeeklySourceSync(principal.actor));
+  });
+  // Administrator: AI provider keys (stored in Nasiko, never in this app).
+  const aiProviderError = (res: any, error: unknown) => {
+    const status = (error as any)?.status ?? (error instanceof AssuranceAccessError ? (error as any).status ?? 403 : 500);
+    res.status(typeof status === "number" ? status : 500).json({ ok: false, error: error instanceof Error ? error.message : "Request failed." });
+  };
+  app.get("/api/admin/ai-providers", async (_req, res) => {
+    try { requireAdministrator(currentPrincipal()); res.json({ ok: true, ...(await listAiProviders()) }); }
+    catch (error) { aiProviderError(res, error); }
+  });
+  app.post("/api/admin/ai-providers", async (req, res) => {
+    try {
+      requireAdministrator(requireWritePrincipal());
+      res.json({ ok: true, ...(await saveAiProviderKey({ provider: String(req.body?.provider ?? ""), apiKey: String(req.body?.apiKey ?? ""), model: String(req.body?.model ?? ""), makeDefault: req.body?.makeDefault !== false })) });
+    } catch (error) { aiProviderError(res, error); }
+  });
+  app.post("/api/admin/ai-providers/:id/default", async (req, res) => {
+    try { requireAdministrator(requireWritePrincipal()); res.json({ ok: true, ...(await makeAiProviderDefault(req.params.id)) }); }
+    catch (error) { aiProviderError(res, error); }
+  });
+  app.post("/api/admin/ai-providers/test", async (_req, res) => {
+    try {
+      requireAdministrator(requireWritePrincipal());
+      const started = Date.now();
+      const result: any = await invokeLLM({ messages: [{ role: "user", content: "Reply with exactly: Part 21 AI connection OK" }], maxTokens: 20 } as any);
+      res.json({ ok: true, reply: result?.choices?.[0]?.message?.content ?? null, model: result?.model ?? null, usage: result?.usage ?? null, ms: Date.now() - started });
+    } catch (error) { aiProviderError(res, error); }
   });
   app.get("/api/connectors", async (_req, res) => res.json(await connectorStatus()));
   app.post("/api/connectors/:connectorId/check", async (req, res) => {

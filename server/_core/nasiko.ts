@@ -122,3 +122,90 @@ export function registerNasikoRoutes(app: Express) {
   app.get("/.well-known/agent-card.json", card);
   app.get("/.well-known/agent.json", card);
 }
+
+// ── Administrator "AI providers" support ────────────────────────────────────
+// Keys are passed straight through to Nasiko's encrypted secret store and are
+// never written to this application's database, logs or responses.
+
+export const SUPPORTED_PROVIDERS = ["anthropic", "openai", "gemini"] as const;
+export type SupportedProvider = (typeof SUPPORTED_PROVIDERS)[number];
+
+let adminToken: { token: string; expiresAt: number } | null = null;
+
+async function adminSessionToken(): Promise<string> {
+  if (adminToken && adminToken.expiresAt > Date.now() + 60_000) return adminToken.token;
+  const login = await fetch(`${baseUrl()}/api/auth/login`, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ username: process.env.NASIKO_ADMIN_USERNAME, password: process.env.NASIKO_ADMIN_PASSWORD }),
+  });
+  const session = await readJson(login);
+  if (!login.ok || !session?.token) throw new Error(`Nasiko login failed (${login.status})`);
+  adminToken = { token: session.token, expiresAt: Date.now() + Number(session.expires_in ?? 3600) * 1000 };
+  return session.token;
+}
+
+async function nasikoApi(path: string, init: { method?: string; body?: unknown } = {}) {
+  if (!nasikoConfigured()) throw Object.assign(new Error("Nasiko is not connected on this server."), { status: 503 });
+  const token = await adminSessionToken();
+  const response = await fetch(`${baseUrl()}${path}`, {
+    method: init.method ?? "GET",
+    headers: { "content-type": "application/json", authorization: `Bearer ${token}` },
+    body: init.body === undefined ? undefined : JSON.stringify(init.body),
+  });
+  const body = await readJson(response);
+  if (!response.ok) {
+    const message = typeof body?.message === "string" ? body.message : typeof body?.error === "string" ? body.error : `Nasiko request failed (${response.status})`;
+    throw Object.assign(new Error(message), { status: response.status >= 500 ? 502 : 400 });
+  }
+  return body;
+}
+
+type ConfigRow = { id: string; name: string; provider: string; model: string | null; api_key_secret_name: string | null; is_default: boolean; updated_at?: string };
+
+export async function listAiProviders() {
+  const [configs, catalog] = await Promise.all([nasikoApi("/api/llm-configs"), nasikoApi("/api/llm-router/providers")]);
+  const rows: ConfigRow[] = Array.isArray(configs?.data) ? configs.data : Array.isArray(configs?.data?.items) ? configs.data.items : [];
+  const groups: any[] = Array.isArray(catalog?.data) ? catalog.data : [];
+  const models: Record<string, { model: string; inputPer1M: number | null; outputPer1M: number | null }[]> = {};
+  for (const provider of SUPPORTED_PROVIDERS) {
+    const group = groups.find(g => g.provider === provider || (provider === "gemini" && g.provider === "google"));
+    models[provider] = (group?.models ?? [])
+      .filter((m: any) => typeof m.model === "string")
+      .map((m: any) => ({ model: m.model, inputPer1M: m.input_price_per_1m ?? null, outputPer1M: m.output_price_per_1m ?? null }))
+      .sort((a: any, b: any) => a.model.localeCompare(b.model));
+  }
+  return {
+    connected: nasikoStatus().connected,
+    configs: rows.map(row => ({ id: row.id, name: row.name, provider: row.provider, model: row.model, keySaved: Boolean(row.api_key_secret_name), isDefault: row.is_default, updatedAt: row.updated_at ?? null })),
+    models,
+  };
+}
+
+export async function saveAiProviderKey(input: { provider: string; apiKey: string; model: string; makeDefault: boolean }) {
+  const provider = input.provider as SupportedProvider;
+  if (!SUPPORTED_PROVIDERS.includes(provider)) throw Object.assign(new Error("Choose Anthropic, OpenAI or Gemini."), { status: 400 });
+  const apiKey = input.apiKey.trim();
+  if (apiKey.length < 20 || /\s/.test(apiKey)) throw Object.assign(new Error("That does not look like a complete API key."), { status: 400 });
+  const model = input.model.trim();
+  if (!model) throw Object.assign(new Error("Choose a model."), { status: 400 });
+  const name = `part21-${provider}`;
+  // A fresh secret name on every save replaces the key without relying on in-place secret updates.
+  const secretName = `PART21_${provider.toUpperCase()}_KEY_${Date.now()}`;
+  const existing = (await listAiProviders()).configs.find(c => c.name === name);
+  let id: string;
+  if (existing) {
+    await nasikoApi(`/api/llm-configs/${existing.id}`, { method: "PATCH", body: { provider, model, api_key_secret_name: secretName, secret_value: apiKey } });
+    id = existing.id;
+  } else {
+    const created = await nasikoApi("/api/llm-configs", { method: "POST", body: { name, provider, model, api_key_secret_name: secretName, secret_value: apiKey, is_default: input.makeDefault } });
+    id = String(created?.data?.id ?? "");
+  }
+  if (input.makeDefault && id) await nasikoApi(`/api/llm-configs/${id}/default`, { method: "POST" });
+  return listAiProviders();
+}
+
+export async function makeAiProviderDefault(id: string) {
+  await nasikoApi(`/api/llm-configs/${encodeURIComponent(id)}/default`, { method: "POST" });
+  return listAiProviders();
+}
