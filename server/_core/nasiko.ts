@@ -115,14 +115,14 @@ async function ensureMcpConnector(agentId: string) {
     const created = await api(session, "/api/mcp/connectors", { method: "POST", body: { name: MCP_CONNECTOR_NAME, display_name: "Part 21 Assurance OS", description: "Part 21 records, findings, evidence, regulatory sources, genealogy and policy tools (read-only through Nasiko).", url: `${publicUrl()}/mcp`, transport: "streamable_http", auth_type: "bearer" } });
     connector = created?.data?.connector ?? created?.data;
   }
-  const credentialKey = `nasiko.mcp_credential.${connector?.id}`;
-  if (connector?.id && !(await getSetting<boolean>(credentialKey))) {
+  const connectorId = String(connector?.connector_id ?? connector?.id ?? "");
+  if (!connectorId) throw new Error("Nasiko did not return the MCP connector id.");
+  const credentialKey = `nasiko.mcp_credential.${connectorId}`;
+  if (!(await getSetting<boolean>(credentialKey))) {
     const token = await createConnectToken({ label: "Nasiko MCP gateway (read-only)", actor: "Nasiko MCP gateway", role: "auditor", access: "look_only" });
-    await api(session, `/api/mcp/connectors/${connector.id}/credential`, { method: "POST", body: { value: token.token } });
+    await api(session, `/api/mcp/connectors/${connectorId}/credential`, { method: "POST", body: { value: token.token } });
     await setSetting(credentialKey, true, "system:nasiko");
   }
-  const connectorId = String(connector?.id ?? "");
-  if (!connectorId) throw new Error("Nasiko did not return the MCP connector id.");
   await api(session, `/api/mcp/agents/${agentId}/connectors/${connectorId}`, { method: "PUT", body: { enabled: true } });
   await api(session, `/api/mcp/agents/${agentId}/tools`, { method: "PUT", body: { rules: MCP_TOOL_RULES.map(rule => ({ connector_id: connectorId, tool_pattern: rule.pattern, stance: rule.stance })) } });
   console.log(`[Nasiko] Part 21 MCP server connected through the gateway (connector ${connectorId})`);
