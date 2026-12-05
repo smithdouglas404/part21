@@ -1,3 +1,4 @@
+import "./mysql-datetime-compat";
 import { createHash, randomUUID } from "node:crypto";
 import { createPool, type Pool, type PoolConnection } from "mysql2/promise";
 import { assertInstant } from "./regulatory-source";

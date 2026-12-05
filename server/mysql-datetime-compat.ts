@@ -3,7 +3,7 @@
 // `new Date().toISOString()` values as query parameters. This adapter converts such
 // parameters to Date objects (which mysql2 serialises correctly) on every promise pool
 // and connection, so behaviour matches the previous database without changing each writer.
-import mysql from "mysql2/promise";
+import * as mysqlNamespace from "mysql2/promise";
 
 const ISO_UTC = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(:\d{2}(\.\d{1,6})?)?Z$/;
 
@@ -30,5 +30,10 @@ function patch(proto: any) {
   proto.__part21DatetimeCompat = true;
 }
 
-const exported = mysql as any;
-for (const name of ["PromisePool", "PromiseConnection", "PromisePoolConnection"]) patch(exported[name]?.prototype);
+// Tests replace the driver with mocks that have no default export or classes; skip quietly then.
+function driver(): any {
+  try { return (mysqlNamespace as any).default ?? mysqlNamespace; } catch { return mysqlNamespace; }
+}
+for (const name of ["PromisePool", "PromiseConnection", "PromisePoolConnection"]) {
+  try { patch(driver()[name]?.prototype); } catch { /* mocked driver: nothing to patch */ }
+}

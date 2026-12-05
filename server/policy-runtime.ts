@@ -1,3 +1,4 @@
+import "./mysql-datetime-compat";
 import { createPool, type Pool } from "mysql2/promise";
 import type { EvaluatorResult, GovernedPolicyPack, ObligationCandidate, PolicyEvaluationContext, PolicyRule, RuleEvaluation, TypedEvidenceReference } from "../shared/policy";
 import type { RegulatorySnapshot } from "../shared/regulatory";

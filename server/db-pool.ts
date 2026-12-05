@@ -1,3 +1,4 @@
+import "./mysql-datetime-compat";
 /**
  * Shared lazy MySQL pool for administrative reads.
  *

@@ -1,3 +1,4 @@
+import "./mysql-datetime-compat";
 // Per-person AI accounts, the AI usage ledger, user invitations and the
 // company-key setting. Provider keys are NOT stored here: they live in each
 // person's own Nasiko secret store. This module stores only each person's

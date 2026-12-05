@@ -1,3 +1,4 @@
+import "../mysql-datetime-compat";
 import { createPool, type Pool } from "mysql2/promise";
 import { randomUUID } from "node:crypto";
 import { canonicalJson, required, sha256, MAX_AUDIT_EVIDENCE_BYTES, MAX_EVIDENCE_BYTES, MAX_PRINCIPAL_DAILY_EVIDENCE_BYTES, MAX_PRINCIPAL_DAILY_EVIDENCE_FILES, type AssetWrite, type DomainPayload, type EvidenceAsset, type EvidenceEvent, type EvidenceRepository, type EvidenceTransaction, type ExternalReference } from "./types";

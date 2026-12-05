@@ -1,3 +1,4 @@
+import "./mysql-datetime-compat";
 import { createHash, randomUUID } from "node:crypto";
 import { createPool, type Pool, type PoolConnection, type ResultSetHeader, type RowDataPacket } from "mysql2/promise";
 import { DEADLINE_SCHEMA_SQL } from "./temporal/schema";

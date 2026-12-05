@@ -1,3 +1,4 @@
+import "./mysql-datetime-compat";
 import "dotenv/config";
 import crypto from "node:crypto";
 import { createPool, type Pool } from "mysql2/promise";

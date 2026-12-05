@@ -1,3 +1,4 @@
+import "./mysql-datetime-compat";
 import { createPool, type Pool } from "mysql2/promise";
 import { appendAssuranceEvent } from "./event-store";
 import { getControlledConfiguration } from "./config-store";

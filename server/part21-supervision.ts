@@ -1,3 +1,4 @@
+import "./mysql-datetime-compat";
 import crypto from "node:crypto";
 import { createPool, type Pool, type PoolConnection } from "mysql2/promise";
 import { assertAuditPermission, type AssurancePrincipal } from "./access-control";

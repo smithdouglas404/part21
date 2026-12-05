@@ -1,3 +1,4 @@
+import "./mysql-datetime-compat";
 import { createHash, randomUUID } from "node:crypto";
 import { createPool, type Pool } from "mysql2/promise";
 import { XMLParser, XMLValidator } from "fast-xml-parser";
