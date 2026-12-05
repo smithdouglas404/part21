@@ -91,7 +91,7 @@ export async function exportCaseJson(auditId: string, caseId: string, principal:
   for (const o of observations.filter((x: any) => x.caseId === caseId)) push({ event_type: "raw_observation", recorded_at: iso(o.capturedAt), intake_mode: o.kind === "photo" ? "visual" : o.kind === "voice" ? "voice" : "text", actor_user_id: o.capturedById, summary: o.text || o.transcript || "Observation captured", evidence_refs: [o.id, ...(o.documentIds ?? [])].filter(Boolean).map(String) });
   if (facts.discovery) push({ event_type: "documented_discovery", recorded_at: iso(facts.discovery.documentedAt), intake_mode: "system_event", actor_user_id: facts.discovery.recordedById, summary: facts.discovery.basis, evidence_refs: (facts.discovery.evidence ?? []).map((e: any) => e.id) });
   const firstEval = (revisions as any[]).find(r => r.payload?.evaluationDraft?.revision === 1);
-  if (firstEval) push({ event_type: "evaluation_started", recorded_at: iso(firstEval.recordedAt), intake_mode: "text", actor_user_id: firstEval.payload.evaluationDraft.updatedById ?? firstEval.recordedBy, summary: "Engineering evaluation revision 1 saved." });
+  if (firstEval) push({ event_type: "evaluation_started", recorded_at: iso(firstEval.payload.evaluationDraft.updatedAt ?? firstEval.recordedAt), intake_mode: "text", actor_user_id: firstEval.payload.evaluationDraft.updatedById ?? firstEval.recordedBy, summary: "Engineering evaluation revision 1 saved." });
   const completedAt = facts.evaluation?.completedAt ?? (facts.closure ? facts.evaluationDraft?.completedAt : null);
   if (completedAt) push({ event_type: "evaluation_completed", recorded_at: iso(completedAt), intake_mode: "system_event", summary: `Evaluation completed: ${facts.evaluation?.outcome ?? facts.evaluationDraft?.outcome ?? "outcome not recorded"}.` });
   if (facts.supplier?.notifiedAt) push({ event_type: "inability_to_evaluate_notice_sent", recorded_at: iso(facts.supplier.notifiedAt), intake_mode: "system_event", summary: `Told ${facts.supplier.recipients.join(", ")} under 10 CFR 21.21(b).`, evidence_refs: (facts.supplier.evidence ?? []).map((e: any) => e.id) });
@@ -193,7 +193,10 @@ export async function exportCaseJson(auditId: string, caseId: string, principal:
     ...aiNotices.map(({ n, v }: any) => ({ run_id: `${n.id}-v${v.version}`, agent_or_skill_id: "part21-notice-drafter", mcp_tools_used: [], executed_at: iso(v.at), output_classification: "draft_text" })),
   ];
 
-  const organizationRole = ORG_ROLES.includes(String(audit?.organizationRole)) ? String(audit.organizationRole) : "other";
+  const program = await (await import("./part21-program")).getProgram(auditId, principal).catch(() => null);
+  const recordedRole = program?.organizationRole ?? audit?.organizationRole;
+  const organizationRole = ORG_ROLES.includes(String(recordedRole)) ? String(recordedRole) : "other";
+  const procedure = program?.part21Procedure ?? audit?.part21Procedure;
   const pkg: any = {
     package_metadata: {
       export_id: `EXP-${new Date().toISOString().slice(0, 10).replace(/-/g, "")}-${caseId}`,
@@ -202,8 +205,8 @@ export async function exportCaseJson(auditId: string, caseId: string, principal:
       tenant_id: String(audit?.tenantId ?? auditId),
       organization_name: String(audit?.auditee ?? audit?.title ?? auditId),
       organization_role: organizationRole,
-      part21_procedure_version: String(audit?.part21Procedure ?? "Not recorded on the audit"),
-      audit_scope_notes: [audit?.scope, organizationRole === "other" && !audit?.organizationRole ? "Organization role isn't recorded on the audit." : null].filter(Boolean).join(" ") || undefined,
+      part21_procedure_version: String(procedure ?? "Not recorded on the audit"),
+      audit_scope_notes: [audit?.scope, !recordedRole ? "Organization role isn't recorded on the audit." : null].filter(Boolean).join(" ") || undefined,
     },
     events, timelines, evaluations, approvals, traceability,
     integrity_and_provenance: {
@@ -215,6 +218,41 @@ export async function exportCaseJson(auditId: string, caseId: string, principal:
     },
   };
   if (!pkg.package_metadata.audit_scope_notes) delete pkg.package_metadata.audit_scope_notes;
+  pkg.integrity_and_provenance.package_sha256 = canonicalSha256(pkg);
+  return pkg;
+}
+
+/** Every Part 21 case in one audit, as one package in the same schema, with one package hash. */
+export async function exportAuditJson(auditId: string, principal: AssurancePrincipal) {
+  assertAuditPermission(principal, auditId, false);
+  if (!can(principal.roleIds, "export.package")) throw new AssuranceAccessError(denial("export.package"), 403);
+  const { listPart21Cases } = await import("./part21-case");
+  const listed: any = await listPart21Cases(auditId, principal);
+  const cases: any[] = Array.isArray(listed) ? listed : listed?.cases ?? [];
+  if (!cases.length) throw new AssuranceAccessError("This audit has no Part 21 cases to export.", 404);
+  const packages = [];
+  for (const c of cases) packages.push(await exportCaseJson(auditId, c.caseId, principal));
+  const first = packages[0];
+  const pkg: any = {
+    package_metadata: {
+      ...first.package_metadata,
+      export_id: `EXP-${new Date().toISOString().slice(0, 10).replace(/-/g, "")}-${auditId}`,
+      generated_at: iso(new Date().toISOString()),
+      audit_scope_notes: [`Audit ${auditId}: ${cases.length} Part 21 case${cases.length === 1 ? "" : "s"}.`, first.package_metadata.audit_scope_notes].filter(Boolean).join(" "),
+    },
+    events: packages.flatMap(p => p.events),
+    timelines: packages.flatMap(p => p.timelines),
+    evaluations: packages.flatMap(p => p.evaluations),
+    approvals: packages.flatMap(p => p.approvals),
+    traceability: packages.flatMap(p => p.traceability),
+    integrity_and_provenance: {
+      package_sha256: ZERO,
+      ai_assisted_content_present: packages.some(p => p.integrity_and_provenance.ai_assisted_content_present),
+      human_authority_disclaimer: DISCLAIMER,
+      agent_runs: packages.flatMap(p => p.integrity_and_provenance.agent_runs),
+      ledger_anchor: null,
+    },
+  };
   pkg.integrity_and_provenance.package_sha256 = canonicalSha256(pkg);
   return pkg;
 }

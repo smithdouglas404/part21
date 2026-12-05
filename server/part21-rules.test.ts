@@ -60,3 +60,23 @@ describe("evaluation checker", () => {
     expect(ids(evaluationCompleteness({ discoveryAt: "2026-11-10T00:00:00Z", draft: strong, routedToOfficer: true, officerApproved: true }))).not.toContain("officer-approval");
   });
 });
+
+import { nuclearPart21Skills } from "../shared/nuclear-skills";
+import { ISSUE_RULE } from "../shared/part21-completeness";
+describe("skills carry the rules", () => {
+  it("every rule the app enforces is taught by at least one shipped skill", () => {
+    const cited = new Set(nuclearPart21Skills.flatMap(s => s.enforcedRules ?? []));
+    const missing = PART21_RULES.filter(r => r.enforcement !== "guide" && !cited.has(r.id)).map(r => r.id);
+    expect(missing).toEqual([]);
+  });
+  it("skills cite only rules that exist and are enforced", () => {
+    for (const s of nuclearPart21Skills) for (const id of s.enforcedRules ?? []) {
+      const rule = PART21_RULES.find(r => r.id === id);
+      expect(rule, `${s.id} cites ${id}`).toBeTruthy();
+      expect(rule!.enforcement).not.toBe("guide");
+    }
+  });
+  it("every checker result points at a catalog rule", () => {
+    for (const [issue, rule] of Object.entries(ISSUE_RULE)) expect(PART21_RULES.some(r => r.id === rule), issue).toBe(true);
+  });
+});

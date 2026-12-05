@@ -138,7 +138,8 @@ export async function callKnowledgeTool(name: string, args: Record<string, unkno
       const pending = rows.filter((row: any) => row.status === "draft" && matches(row)).map((row: any) => ({ id: row.configId, version: row.version, status: "draft awaiting qualified approval" }));
       return {
         source: "governed skill registry (database)",
-        skills: active.map((row: any) => ({ id: row.configId, version: row.version, approvedBy: row.approvedBy ?? null, approvedAt: row.approvedAt ?? null, sourceSha256: row.sourceSha256, name: row.payload?.name, purpose: row.payload?.purpose, questions: (row.payload?.questions ?? []).map((q: any) => ({ prompt: q.prompt, helper: q.helper, options: q.options })), requiredEvidence: row.payload?.requiredEvidence ?? [], citations: row.payload?.regulatoryRefs ?? [], humanGate: row.payload?.humanGate })),
+        rules: await (async () => { const { PART21_RULES } = await import("../shared/part21-rules"); const ids = new Set(active.flatMap((row: any) => row.payload?.enforcedRules ?? [])); return PART21_RULES.filter(r => ids.has(r.id)); })(),
+        skills: active.map((row: any) => ({ enforcedRules: row.payload?.enforcedRules ?? [], id: row.configId, version: row.version, approvedBy: row.approvedBy ?? null, approvedAt: row.approvedAt ?? null, sourceSha256: row.sourceSha256, name: row.payload?.name, purpose: row.payload?.purpose, questions: (row.payload?.questions ?? []).map((q: any) => ({ prompt: q.prompt, helper: q.helper, options: q.options })), requiredEvidence: row.payload?.requiredEvidence ?? [], citations: row.payload?.regulatoryRefs ?? [], humanGate: row.payload?.humanGate })),
         pending,
         ...(active.length ? {} : { message: "No approved skill matches. Drafts listed under 'pending' take effect once a qualified reviewer approves them." }),
       };

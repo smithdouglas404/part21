@@ -9,6 +9,7 @@ import type { AuditSkill } from "./skills";
 export const nuclearPart21Skills: AuditSkill[] = [
   {
     id: "part21-applicability",
+    enforcedRules: ["R-SCOPE-01", "R-SCOPE-02", "R-ORG-01", "R-AI-01"],
     name: "Nuclear Part 21 applicability screen",
     description: "Establish whether the item, activity, entity, and governing license or approval fall within the Part 21 scope before asking for a reportability conclusion.",
     phase: "scope",
@@ -30,6 +31,7 @@ export const nuclearPart21Skills: AuditSkill[] = [
   },
   {
     id: "part21-discovery-clock",
+    enforcedRules: ["R-DISC-01", "R-DISC-02", "R-EVAL-01", "R-EVAL-02", "R-EVAL-03"],
     name: "Part 21 discovery and statutory clock",
     description: "Capture the discovery event precisely and start the correct Part 21 evaluation and escalation clocks without silently converting a field note into a reportable defect.",
     phase: "evidence",
@@ -55,6 +57,7 @@ export const nuclearPart21Skills: AuditSkill[] = [
   },
   {
     id: "part21-deviation-screening",
+    enforcedRules: ["R-DISC-01", "R-DISC-02", "R-AI-01"],
     name: "Deviation, noncompliance, and defect screening",
     description: "Separate a deviation, failure to comply, defect, condition adverse to quality, and reportable Part 21 condition using source-linked evidence.",
     phase: "findings",
@@ -76,6 +79,7 @@ export const nuclearPart21Skills: AuditSkill[] = [
   },
   {
     id: "part21-substantial-safety-hazard",
+    enforcedRules: ["R-EVAL-01", "R-EVAL-02", "R-SCOPE-01", "R-RO-01", "R-RO-02", "R-RO-03"],
     name: "Substantial safety hazard technical evaluation",
     description: "Guide the technical evaluation of whether an uncorrected defect or failure to comply could create a substantial safety hazard, without issuing the final legal conclusion.",
     phase: "findings",
@@ -97,6 +101,7 @@ export const nuclearPart21Skills: AuditSkill[] = [
   },
   {
     id: "part21-notification",
+    enforcedRules: ["R-RO-01", "R-RO-02", "R-RO-03", "R-NRC-01", "R-NRC-02", "R-NRC-03", "R-NRC-04", "R-NRC-05", "R-AI-01"],
     name: "Part 21 responsible-officer and NRC notification package",
     description: "Prepare the human-gated escalation and notification package, including the 5-working-day responsible-officer path, 2-day initial notification, and 30-day written report path.",
     phase: "closure",
@@ -126,6 +131,7 @@ export const nuclearPart21Skills: AuditSkill[] = [
   },
   {
     id: "supplier-evaluation-transfer",
+    enforcedRules: ["R-SUPP-01", "R-REC-02"],
     name: "Supplier and purchaser evaluation transfer",
     description: "Track supplier discovery, purchaser notification, evaluation capability, transfer of responsibility, and response closure for basic components or associated services.",
     phase: "evidence",
@@ -148,6 +154,7 @@ export const nuclearPart21Skills: AuditSkill[] = [
   },
   {
     id: "commercial-grade-dedication",
+    enforcedRules: ["R-SCOPE-03", "R-PROC-02"],
     name: "Commercial-grade dedication and basic-component trace",
     description: "Trace a dedicated commercial item from critical characteristics and acceptance methods through receipt inspection, supplier controls, and safety-related use.",
     phase: "traceability",
@@ -170,6 +177,7 @@ export const nuclearPart21Skills: AuditSkill[] = [
   },
   {
     id: "appendix-b-interface-control",
+    enforcedRules: ["R-AI-01"],
     name: "Appendix B design and interface control",
     description: "Test design bases, design interfaces, procurement requirements, document revisions, and field changes that affect safety-related structures, systems, and components.",
     phase: "traceability",
@@ -191,6 +199,7 @@ export const nuclearPart21Skills: AuditSkill[] = [
   },
   {
     id: "appendix-b-nonconformance-cap",
+    enforcedRules: ["R-EVAL-01", "R-EVAL-03"],
     name: "Nonconformance and corrective-action bridge",
     description: "Connect nonconforming material, condition reports, corrective action, affected organizations, and Part 21 screening without treating every CAP item as reportable.",
     phase: "findings",
@@ -212,6 +221,7 @@ export const nuclearPart21Skills: AuditSkill[] = [
   },
   {
     id: "appendix-b-records-audit",
+    enforcedRules: ["R-REC-01", "R-REC-02", "R-REC-03", "R-REC-04", "R-REC-05"],
     name: "Nuclear QA records and independent audit readiness",
     description: "Prepare retrievable objective-quality evidence and independent audit trails for Part 21 evaluations and Appendix B quality assurance program audits.",
     phase: "closure",
@@ -235,6 +245,7 @@ export const nuclearPart21Skills: AuditSkill[] = [
   },
   {
     id: "part21-postings-communications",
+    enforcedRules: ["R-POST-01", "R-ORG-01"],
     name: "Part 21 postings and responsible contacts",
     description: "Verify that required Part 21 information, procedures, and responsible contacts are accessible to affected personnel and that posting evidence is current.",
     phase: "scope",
@@ -259,6 +270,7 @@ export const nuclearPart21Skills: AuditSkill[] = [
   },
   {
     id: "part21-procurement-flowdown",
+    enforcedRules: ["R-PROC-01", "R-PROC-02", "R-SCOPE-02"],
     name: "Procurement flow-down of Part 21",
     description: "Samples customer purchase orders to the auditee and the auditee's purchase orders to its sub-suppliers, and records for each whether 10 CFR Part 21 is invoked and whether commercial terms weaken it.",
     phase: "evidence",
@@ -280,6 +292,7 @@ export const nuclearPart21Skills: AuditSkill[] = [
   },
   {
     id: "part21-ncr-sampling",
+    enforcedRules: ["R-EVAL-01", "R-EVAL-02", "R-EVAL-03", "R-SCOPE-01", "R-REC-03"],
     name: "Sampling nonconformance reports for Part 21 timeliness and logic",
     description: "Samples nonconformance reports and evaluations from the audit period and, for each, proves the discovery date, every applicable Part 21 deadline with computed day counts, the engineering rationale and the traceability of affected lots.",
     phase: "findings",
@@ -310,6 +323,7 @@ export const nuclearPart21Skills: AuditSkill[] = [
   },
   {
     id: "part21-audit-closeout",
+    enforcedRules: ["R-REC-05", "R-AI-01", "R-ORG-01"],
     name: "Audit closing meeting, findings and corrective action",
     description: "Records the closing meeting, states each finding against the rule it breaks, and obtains corrective actions with extent of condition and an effectiveness check.",
     phase: "closure",

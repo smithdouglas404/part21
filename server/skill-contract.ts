@@ -1,3 +1,4 @@
+import { PART21_RULES } from "../shared/part21-rules";
 /**
  * Executable skill contract validation.
  *
@@ -61,6 +62,16 @@ export function validateSkillContractPayload(payload: unknown, executableRoutes:
     throw new Error(`Skill route ${route} has no executable handler. Deploy the handler before approving or activating this revision; a governed skill cannot be decorative.`);
   }
 
+  // A skill may cite only rules the application actually enforces (block or flag). A rule that is
+  // only guidance can't be presented as a check, so the skill can't be activated with it.
+  if (skill.enforcedRules !== undefined) {
+    const ids = stringArray(skill.enforcedRules, "enforcedRules");
+    for (const ruleId of ids) {
+      const rule = PART21_RULES.find(r => r.id === ruleId);
+      if (!rule) throw new Error(`Skill ${id} cites rule ${ruleId}, which isn't in the Part 21 rules catalog.`);
+      if (rule.enforcement === "guide") throw new Error(`Skill ${id} cites rule ${ruleId} as enforced, but the application only guides it.`);
+    }
+  }
   if (!Array.isArray(skill.questions) || !skill.questions.length) {
     throw new Error("Skill contract field questions must contain at least one question.");
   }

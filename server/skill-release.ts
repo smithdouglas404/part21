@@ -9,7 +9,7 @@ const RELEASE_AUTHOR = { id: "system:skill-release", actor: "Skill release", rol
 
 // Only these parts of a skill come from the release. Everything else (scope, approval basis,
 // mapped sections, domain labels added during review) is kept from the approved version.
-const RELEASE_FIELDS = ["purpose", "humanGate", "regulatoryRefs", "requiredEvidence", "clockPolicy", "questions", "completionSignal"] as const;
+const RELEASE_FIELDS = ["purpose", "humanGate", "regulatoryRefs", "requiredEvidence", "clockPolicy", "questions", "completionSignal", "enforcedRules", "description"] as const;
 
 function merged(active: Record<string, unknown> | null, skill: Record<string, unknown>) {
   if (!active) return skill;

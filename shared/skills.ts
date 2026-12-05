@@ -34,6 +34,8 @@ export interface AuditSkill {
   delegatesTo?: string[];
   /** Source package whose requirements this contract implements. */
   sourceSkill?: string;
+  /** Rule ids from shared/part21-rules.ts that this skill teaches and the application enforces in code. */
+  enforcedRules?: string[];
   clockPolicy?: { id: string; trigger: string; duration: string; deadlineBasis: "calendar_days" | "working_days" | "human_gate" }[];
 }
 

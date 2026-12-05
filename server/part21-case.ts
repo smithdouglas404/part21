@@ -141,6 +141,22 @@ export function computePart21Schedule(facts: Part21CaseFacts, calendar: Declared
       : branch.id === "supplier-notification" ? facts.supplier?.determinedAt ?? null
       : facts.officerReceipt?.receivedAt ?? null;
     const base = { id: branch.id, label: branch.label, citation: branch.citation, citationTitle: branch.citationTitle, triggerFact: branch.triggerFact, gateId: branch.gateId };
+    // R-NRC-05 (21.21(d)(2)): the officer recorded that the NRC already has it in writing.
+    const already = (facts as any).nrcAlreadyNotified as { at: string; actor: string } | undefined;
+    if (already && ["nrc-initial", "nrc-written"].includes(branch.id) && !facts.transmissions?.some(t => t.branch === branch.id)) {
+      rows.push({ ...base, triggerAt, dueAt: null, localDue: null, status: "not_required", explanation: `Not required under 10 CFR 21.21(d)(2): ${already.actor} recorded on ${already.at.slice(0, 10)} that the NRC was already notified in writing.`, daysRemaining: null });
+      continue;
+    }
+    // R-RO-03: a routed reportable call that the officer later reversed ends the NRC path, but a
+    // deadline that had already passed before the reversal stays missed.
+    const reversal = (facts as any).reversal as { approvedAt: string; actor: string } | undefined;
+    if (reversal && triggerAt && ["nrc-initial", "nrc-written"].includes(branch.id) && !facts.transmissions?.some(t => t.branch === branch.id)) {
+      let dueAt: string | null = null, localDue: string | null = null;
+      try { const due = computeDueAt(triggerAt, branch.duration, calendar); dueAt = due.dueAt; localDue = due.localDue; } catch { /* reported below as not required */ }
+      const missed = dueAt !== null && Date.parse(reversal.approvedAt) > Date.parse(dueAt);
+      rows.push({ ...base, triggerAt, dueAt, localDue, status: missed ? "missed" : "not_required", explanation: missed ? `The Responsible Officer (${reversal.actor}) approved reversing the reportable call on ${reversal.approvedAt.slice(0, 10)}, after this deadline had passed with no notification sent.` : `The Responsible Officer (${reversal.actor}) approved reversing the reportable call on ${reversal.approvedAt.slice(0, 10)}, before this deadline.`, daysRemaining: null });
+      continue;
+    }
     // An evaluation that found nothing reportable ends the notification path.
     if (!triggerAt && facts.evaluation?.outcome === "not_reportable" && ["officer-notification", "nrc-initial", "nrc-written"].includes(branch.id)) {
       rows.push({ ...base, triggerAt: null, dueAt: null, localDue: null, status: "not_required", explanation: "The evaluation found no reportable defect or failure to comply, so no officer notice or NRC notification is required.", daysRemaining: null });

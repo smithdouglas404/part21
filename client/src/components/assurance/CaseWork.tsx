@@ -10,7 +10,7 @@ const when = (value: unknown) => {
   return Number.isFinite(t) ? new Date(t).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" }) : String(value ?? "");
 };
 
-type Issue = { id: string; severity: "block" | "flag"; message: string; ask: string; citation: string };
+type Issue = { id: string; severity: "block" | "flag"; message: string; ask: string; citation: string; rule?: string };
 type View = {
   caseId: string; title: string; revision: number; closed: boolean;
   facts: any;
@@ -135,6 +135,7 @@ function Notices({ auditId, caseId, notices, allowed, canWrite, closed, onDone }
   );
 }
 
+const csvList = (a: unknown) => (Array.isArray(a) ? a : String(a ?? "").split(/[,;\n]+/)).map(x => String(x).trim()).filter(Boolean);
 /** Affected items: what 21.21(d)(4)(vi) asks for and the purchaser record kept 10 years under 21.51(a)(3). */
 function Traceability({ value, disabled, onChange }: { value: any; disabled: boolean; onChange: (t: any) => void }) {
   const t = value ?? { partNumber: "", customerPo: "", subtierPos: [], lots: [], serials: [], disposition: "", purchasers: [] };
@@ -157,6 +158,20 @@ function Traceability({ value, disabled, onChange }: { value: any; disabled: boo
           </select>
         </label>
       </div>
+      {csvList(t.subtierPos).map(po => {
+        const fd: any[] = t.subtierFlowdown ?? [];
+        const row = fd.find(f => f.po === po) ?? { po, part21Clause: "", reason: "" };
+        const setFd = (k: string, v: string) => set("subtierFlowdown", [...fd.filter(f => f.po !== po), { ...row, [k]: v }]);
+        return (
+          <div key={po} className="cw-row">
+            <span className="cw-muted">{po} invokes Part 21?</span>
+            <select value={row.part21Clause} disabled={disabled} onChange={e => setFd("part21Clause", e.target.value)} aria-label={`${po} invokes Part 21`}>
+              <option value="">Not answered</option><option value="yes">Yes</option><option value="no">No</option>
+            </select>
+            {row.part21Clause === "no" && <input value={row.reason} disabled={disabled} placeholder="Why not (rule R-PROC-02, 10 CFR 21.31)" onChange={e => setFd("reason", e.target.value)} />}
+          </div>
+        );
+      })}
       {purchasers.map((p, i) => (
         <div key={i} className="cw-purchaser">
           <input value={p.name ?? ""} disabled={disabled} onChange={e => setP(i, "name", e.target.value)} placeholder="Purchaser" />
@@ -168,6 +183,29 @@ function Traceability({ value, disabled, onChange }: { value: any; disabled: boo
       ))}
       {!disabled && <button type="button" className="ghost-button" onClick={() => set("purchasers", [...purchasers, { name: "", facility: "", deliveryDate: "", quantity: "" }])}>Add a purchaser</button>}
     </fieldset>
+  );
+}
+
+/** 10 CFR 21.21(d)(2): the NRC already has it in writing (rule R-NRC-05). Only the Responsible Officer records this. */
+function AlreadyNotified({ auditId, caseId, v, may, docs, onDone }: { auditId: string; caseId: string; v: any; may: (a: string) => boolean; docs: any[]; onDone: () => Promise<unknown> }) {
+  const [f, setF] = useState({ documentId: "", description: "" });
+  const act = useAction();
+  const a = v.facts.nrcAlreadyNotified;
+  const routed = (v.facts.signoffs ?? []).some((x: any) => x.action === "route_reportable");
+  if (a) return <section className="cw-panel"><h4>NRC already notified in writing (10 CFR 21.21(d)(2))</h4><p>Recorded by {a.actor}, {when(a.at)}: {a.description}</p></section>;
+  if (!routed || v.closed || !may("reportable.sign")) return null;
+  return (
+    <section className="cw-panel">
+      <h4>NRC already notified in writing? (10 CFR 21.21(d)(2))</h4>
+      <p className="cw-muted">If you know the NRC has already been told in writing about this defect (for example by the licensee or another supplier), notification isn't required. Link that written notice; the NRC clocks then stop.</p>
+      <select value={f.documentId} onChange={e => setF({ ...f, documentId: e.target.value })} aria-label="Written notice the NRC received">
+        <option value="">The written notice (from Documents)…</option>
+        {docs.map((d: any) => <option key={d.id} value={d.id}>{d.title}</option>)}
+      </select>
+      <textarea rows={2} placeholder="Who notified the NRC, when, and the reference" value={f.description} onChange={e => setF({ ...f, description: e.target.value })} />
+      <button type="button" className="ghost-button" disabled={act.busy || !f.documentId || f.description.trim().length < 30} onClick={() => void act.run(async () => { await request(`/api/part21/casework/${encodeURIComponent(caseId)}/nrc-already-notified`, { auditId, ...f }); await onDone(); return true; })}>Record it</button>
+      <ErrorNotice error={act.error} />
+    </section>
   );
 }
 
@@ -299,6 +337,12 @@ function CaseDetail({ auditId, caseId, canWrite }: { auditId: string; caseId: st
               <input type="datetime-local" max={new Date(Date.now() - new Date().getTimezoneOffset() * 60000).toISOString().slice(0, 16)} value={draft.completedAt ? String(draft.completedAt).slice(0, 16) : ""} disabled={!may("evaluation.edit")} onChange={e => set("completedAt", e.target.value ? new Date(e.target.value).toISOString() : undefined)} />
             </label>
           </div>
+          {draft.outcome === "not_reportable" && (v.facts.signoffs ?? []).some((x: any) => x.action === "route_reportable") && !v.facts.reversal && (
+            <label className="cw-label cw-warnbox">Why the routed reportable call is being reversed (the Responsible Officer is alerted and must approve; NRC clocks keep running until then)
+              <textarea rows={2} value={draft.reversalReason ?? ""} placeholder="What new evidence or analysis changes the call. Rule R-RO-03, 10 CFR 21.21(a)(3)" disabled={!may("evaluation.edit")} onChange={e => set("reversalReason", e.target.value)} />
+            </label>
+          )}
+          {v.facts.reversal && <p className="cw-warn">Reversal approved by {v.facts.reversal.actor}, {when(v.facts.reversal.approvedAt)}: {v.facts.reversal.note}</p>}
           {draft.basicComponent === "no" && draft.part21OnPurchaseOrder === "yes" && (
             <label className="cw-label">Purchaser's written confirmation that it isn't a basic component
               <textarea rows={2} value={draft.purchaserScopeConfirmation ?? ""} placeholder="Who confirmed, when, and the letter or email reference. The PO says Part 21 applies, so 'no' needs this. 10 CFR 21.3, 21.31" disabled={!may("evaluation.edit")} onChange={e => set("purchaserScopeConfirmation", e.target.value)} />
@@ -335,7 +379,7 @@ function CaseDetail({ auditId, caseId, canWrite }: { auditId: string; caseId: st
               <li key={i.id} className={i.severity}>
                 <strong>{i.message}</strong>
                 <span>{i.ask}</span>
-                <small>{i.citation}</small>
+                <small>{i.citation}{i.rule ? ` · rule ${i.rule}` : ""}</small>
               </li>
             ))}
             {!v.completeness.issues.length && <li className="ok"><strong>Every check passes.</strong></li>}
@@ -380,6 +424,7 @@ function CaseDetail({ auditId, caseId, canWrite }: { auditId: string; caseId: st
       </div>
 
       {!v.metadataOnly && <CannotEvaluate auditId={auditId} caseId={caseId} v={v} may={may} onDone={view.refresh} />}
+      {!v.metadataOnly && <AlreadyNotified auditId={auditId} caseId={caseId} v={v} may={may} docs={docList} onDone={view.refresh} />}
 
       {!v.metadataOnly && <Notices auditId={auditId} caseId={caseId} notices={v.facts.notices ?? []} allowed={v.you.allowed} canWrite={canWrite} closed={v.closed} onDone={view.refresh} />}
 
@@ -454,7 +499,7 @@ export function CaseWork({ auditId, canWrite }: { auditId: string; canWrite: boo
     <div className="casework">
       <Observations auditId={auditId} canWrite={canWrite} onScreened={id => { setSelected(id); void cases.refresh(); }} />
       <section className="cw-panel">
-        <h4>Part 21 cases</h4>
+        <div className="cw-case-head"><h4>Part 21 cases</h4>{list.length > 0 && <a className="ghost-button" title="Every case in this audit as one machine-readable package, with a SHA-256 an auditor can check with verify_export.py" href={`/api/part21/audit-export.json?auditId=${encodeURIComponent(auditId)}`}>Export the whole audit (JSON)</a>}</div>
         <div className="cw-caselist">
           {list.map((c: any) => (
             <button key={c.caseId} type="button" className={`cw-casebtn ${selected === c.caseId ? "active" : ""} ${c.clockStatus ?? ""}`} onClick={() => setSelected(c.caseId)}>

@@ -584,10 +584,23 @@ async function startServer() {
   app.post("/api/part21/casework/:caseId/notice/sign", hitlRoute(async req => { if (req.headers["x-agent-call"] === "1") throw Object.assign(new Error("An agent can't sign a notice."), { status: 403 }); return (await import("../part21-hitl")).signNotice({ auditId: auditOf(req), caseId: req.params.caseId, noticeId: req.body?.noticeId, note: req.body?.note }, requireWritePrincipal()); }));
   app.post("/api/part21/casework/:caseId/close", hitlRoute(async req => (await import("../part21-hitl")).closeNotReportable({ auditId: auditOf(req), caseId: req.params.caseId, disposition: req.body?.disposition }, requireWritePrincipal())));
   app.post("/api/part21/casework/:caseId/notice/sent", hitlRoute(async req => (await import("../part21-hitl")).recordNoticeSent({ auditId: auditOf(req), caseId: req.params.caseId, noticeId: req.body?.noticeId, method: req.body?.method, sentAt: req.body?.sentAt, recipients: req.body?.recipients, confirmation: req.body?.confirmation, receiptDocumentId: req.body?.receiptDocumentId }, requireWritePrincipal())));
+  app.post("/api/part21/casework/:caseId/nrc-already-notified", hitlRoute(async req => (await import("../part21-hitl")).recordNrcAlreadyNotified({ auditId: auditOf(req), caseId: req.params.caseId, documentId: req.body?.documentId, description: req.body?.description }, requireWritePrincipal())));
+  app.get("/api/part21/program", hitlRoute(async req => (await import("../part21-program")).getProgram(auditOf(req), currentPrincipal())));
+  app.post("/api/part21/program", hitlRoute(async req => (await import("../part21-program")).updateProgramProfile({ auditId: auditOf(req), organizationRole: req.body?.organizationRole, part21Procedure: req.body?.part21Procedure }, requireWritePrincipal())));
+  app.post("/api/part21/program/postings", hitlRoute(async req => (await import("../part21-program")).recordPosting({ ...req.body, auditId: auditOf(req) }, requireWritePrincipal())));
   app.post("/api/part21/casework/:caseId/cannot-evaluate", hitlRoute(async req => (await import("../part21-hitl")).declareCannotEvaluate({ auditId: auditOf(req), caseId: req.params.caseId, reason: req.body?.reason }, requireWritePrincipal())));
   app.post("/api/part21/casework/:caseId/purchasers-told", hitlRoute(async req => (await import("../part21-hitl")).recordPurchasersTold({ auditId: auditOf(req), caseId: req.params.caseId, recipients: req.body?.recipients, notifiedAt: req.body?.notifiedAt, evidenceIds: req.body?.evidenceIds }, requireWritePrincipal())));
   app.post("/api/part21/casework/:caseId/close-referred", hitlRoute(async req => (await import("../part21-hitl")).closeReferred({ auditId: auditOf(req), caseId: req.params.caseId, disposition: req.body?.disposition }, requireWritePrincipal())));
-  app.get("/api/part21/rules", hitlRoute(async () => { const r = await import("../../shared/part21-rules"); return { ok: true, rules: r.PART21_RULES, retention: r.RETENTION_MINIMUM_YEARS }; }));
+  app.get("/api/part21/rules", hitlRoute(async () => (await import("../part21-rule-coverage")).ruleCoverage()));
+  app.get("/api/part21/audit-export.json", async (req, res) => {
+    try {
+      const auditId = auditOf(req);
+      const pkg = await (await import("../part21-export-json")).exportAuditJson(auditId, currentPrincipal());
+      res.setHeader("content-type", "application/json; charset=utf-8");
+      res.setHeader("content-disposition", `attachment; filename="part21-${auditId}-audit-export.json"`);
+      res.end(JSON.stringify(pkg, null, 2));
+    } catch (error) { aiError(res, error); }
+  });
   app.get("/api/part21/casework/:caseId/export.json", async (req, res) => {
     try {
       const pkg = await (await import("../part21-export-json")).exportCaseJson(auditOf(req), req.params.caseId, currentPrincipal());
@@ -1843,6 +1856,11 @@ async function startServer() {
           if (demo.created) {
             console.log(`[demo] Apex Valve & Pump demo audit created as ${demo.auditId}`);
             await activateRegulatoryGraphForAudit(String(demo.auditId)).catch(error => console.warn("[demo] graph activation:", error instanceof Error ? error.message : error));
+          }
+          const vanguard = await (await import("../demo-vanguard")).ensureVanguardDemo();
+          if (vanguard.created) {
+            console.log(`[demo] Vanguard Control Systems demo audit created as ${vanguard.auditId}`);
+            await activateRegulatoryGraphForAudit(String(vanguard.auditId)).catch(error => console.warn("[demo] graph activation:", error instanceof Error ? error.message : error));
           }
           const fixed = await correctSampleRecords();
           if (fixed.length) console.log(`[corrections] corrected ${fixed.join(", ")}`);

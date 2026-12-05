@@ -76,7 +76,9 @@ export function parseTraceability(raw: unknown) {
     name: text(p?.name, 300), facility: text(p?.facility, 300), deliveryDate: /^\d{4}-\d{2}-\d{2}$/.test(String(p?.deliveryDate ?? "")) ? String(p.deliveryDate) : "", quantity: Number.isFinite(Number(p?.quantity)) && String(p?.quantity ?? "") !== "" ? Math.max(0, Number(p.quantity)) : undefined,
   })).filter(p => p.name);
   for (const p of purchasers) if (!p.deliveryDate) throw new AssuranceAccessError(`Give the delivery date for ${p.name}: the purchaser record is kept 10 years from delivery (10 CFR 21.51(a)(3)).`, 400);
-  const out = { partNumber: text(t.partNumber, 120), customerPo: text(t.customerPo, 120), subtierPos: list(t.subtierPos), lots: list(t.lots), serials: list(t.serials), disposition: DISPOSITIONS.includes(String(t.disposition)) ? String(t.disposition) : "", purchasers };
+  const subtierPos = list(t.subtierPos);
+  const subtierFlowdown = (Array.isArray(t.subtierFlowdown) ? t.subtierFlowdown : []).map((f: any) => ({ po: text(f?.po, 120), part21Clause: ["yes", "no"].includes(String(f?.part21Clause)) ? String(f.part21Clause) as "yes" | "no" : "" as const, reason: text(f?.reason, 1000) })).filter(f => subtierPos.includes(f.po));
+  const out = { partNumber: text(t.partNumber, 120), customerPo: text(t.customerPo, 120), subtierPos, subtierFlowdown, lots: list(t.lots), serials: list(t.serials), disposition: DISPOSITIONS.includes(String(t.disposition)) ? String(t.disposition) : "", purchasers };
   return out.partNumber || out.lots.length || out.purchasers.length ? out : undefined;
 }
 
@@ -133,6 +135,8 @@ export async function caseWorkView(auditId: string, caseId: string, principal: A
       if (n.signed && !before?.signed) out.push(`Notice (${label}) signed by ${n.signed.actor}`);
     }
     for (const g of ["applicability", "interim", "supplier", "officerReceipt", "transmissions", "records"]) if (JSON.stringify(cur[g] ?? null) !== JSON.stringify(prev[g] ?? null) && cur[g]) out.push(`${g === "officerReceipt" ? "Responsible Officer receipt" : g} recorded`);
+    if (cur.reversal && !prev.reversal) out.push(`Responsible Officer ${cur.reversal.actor} approved reversing the reportable call`);
+    if (cur.evaluationDraft?.reversalReason && cur.evaluationDraft?.revision !== prev.evaluationDraft?.revision) out.push("Reversal of the routed reportable call proposed");
     if (cur.closure && !prev.closure) out.push("Case closed");
     return out.join("; ") || "Updated";
   };
@@ -188,7 +192,11 @@ export async function saveEvaluationDraft(input: { auditId: string; caseId: stri
     const record = await getDomainRecordEnvelopeScoped("evidence", id, input.auditId).catch(() => null) ?? await getDomainRecordEnvelopeScoped("document", id, input.auditId).catch(() => null);
     if (!record) throw new AssuranceAccessError(`Evidence ${id} isn't in this audit. Upload it under Documents first.`, 400);
   }
+  const reversing = routedToOfficer(facts) && String(d.outcome) === "not_reportable" && !(facts as any).reversal;
+  const reversalReason = text(d.reversalReason, 2000);
+  if (reversing && reversalReason.length < 40) throw new AssuranceAccessError("This case was routed to the Responsible Officer as reportable. To change it to 'not reportable', give the reason (at least 40 characters): what new evidence or analysis changes the call. The officer is alerted and must approve; the NRC clocks keep running until then. Rule R-RO-03.", 400);
   facts.evaluationDraft = {
+    ...(reversing ? { reversalReason } : {}),
     basicComponent: pick(d.basicComponent, ["yes", "no", "unknown"]) as EvaluationDraft["basicComponent"],
     basicComponentBasis: text(d.basicComponentBasis),
     part21OnPurchaseOrder: pick(d.part21OnPurchaseOrder, ["yes", "no", "unknown"]) as EvaluationDraft["part21OnPurchaseOrder"],
@@ -213,7 +221,8 @@ export async function saveEvaluationDraft(input: { auditId: string; caseId: stri
   // Keep the checker's pushback with this revision, so history shows what was challenged and when.
   const atSave = caseCompleteness(facts);
   (facts.evaluationDraft as any).pushback = atSave.issues.filter(i => i.id !== "signoffs").map(i => ({ id: i.id, severity: i.severity, message: i.message }));
-  await saveCase(input.auditId, input.caseId, facts, input.expectedRevision ?? envelope.revision, principal, "part21.evaluation_revised", { evaluationRevision: facts.evaluationDraft!.revision, aiDrafted: d.aiDrafted === true });
+  await saveCase(input.auditId, input.caseId, facts, input.expectedRevision ?? envelope.revision, principal, "part21.evaluation_revised", { evaluationRevision: facts.evaluationDraft!.revision, aiDrafted: d.aiDrafted === true, ...(reversing ? { reversalProposed: true, rule: "R-RO-03" } : {}) });
+  if (reversing) await alertResponsibleOfficer(input.auditId, input.caseId, facts.title, "reversal", principal, reversalReason).catch(error => console.error("[part21] reversal alert failed", (error as Error).message));
   return caseWorkView(input.auditId, input.caseId, principal);
 }
 
@@ -259,7 +268,7 @@ export function requireSignedInPerson(principal: AssurancePrincipal, what: strin
   if (principal.id.startsWith("connector:")) throw new AssuranceAccessError(`${what} needs a signed-in person. Agents and integrations connect with tokens and can't make this decision.`, 403);
 }
 
-async function alertResponsibleOfficer(auditId: string, caseId: string, title: string, stage: "recommended" | "routed", principal: AssurancePrincipal) {
+async function alertResponsibleOfficer(auditId: string, caseId: string, title: string, stage: "recommended" | "routed" | "reversal", principal: AssurancePrincipal, reason?: string) {
   const { listAuditAlerts, persistAuditAlerts } = await import("./alerts");
   const existing = await listAuditAlerts(auditId).catch(() => []);
   const now = new Date().toISOString();
@@ -267,9 +276,9 @@ async function alertResponsibleOfficer(auditId: string, caseId: string, title: s
     id: `ALERT-P21-RO-${caseId}-${stage}`,
     auditId,
     code: `P21-RO-${stage.toUpperCase()}-${caseId}`,
-    severity: stage === "routed" ? "critical" : "high",
-    title: stage === "routed" ? `Responsible Officer: reportable defect routed for sign-off (${caseId})` : `Responsible Officer: engineering recommends reportable (${caseId})`,
-    narrative: `${title}. ${principal.actor} ${stage === "routed" ? "verified and routed" : "recommended"} a reportable determination. Under 10 CFR 21.21(a)(3) the director or Responsible Officer must be informed within 5 working days of completing the evaluation. Once the Responsible Officer has the information, initial NRC notification is due within 2 days (10 CFR 21.21(d)(3)(i)) and the written notification within 30 days (10 CFR 21.21(d)(3)(ii)).`,
+    severity: stage === "recommended" ? "high" : "critical",
+    title: stage === "reversal" ? `Responsible Officer: reversal of a routed reportable call proposed (${caseId})` : stage === "routed" ? `Responsible Officer: reportable defect routed for sign-off (${caseId})` : `Responsible Officer: engineering recommends reportable (${caseId})`,
+    narrative: stage === "reversal" ? `${title}. ${principal.actor} saved an evaluation saying 'not reportable' after the case was routed to you as reportable. Reason given: ${reason ?? "—"}. Only you can approve the reversal (rule R-RO-03). Until you do, the NRC clocks keep running: initial notification within 2 days (10 CFR 21.21(d)(3)(i)) and written notification within 30 days (10 CFR 21.21(d)(3)(ii)) of when it was routed to you.` : `${title}. ${principal.actor} ${stage === "routed" ? "verified and routed" : "recommended"} a reportable determination. Under 10 CFR 21.21(a)(3) the director or Responsible Officer must be informed within 5 working days of completing the evaluation. Once the Responsible Officer has the information, initial NRC notification is due within 2 days (10 CFR 21.21(d)(3)(i)) and the written notification within 30 days (10 CFR 21.21(d)(3)(ii)).`,
     status: "open",
     findingId: null,
     sourceIds: [caseId],
@@ -311,6 +320,11 @@ export async function signOff(input: { auditId: string; caseId: string; action: 
   const role = primaryRole(principal, input.action === "propose" || input.action === "recommend_reportable" ? ["engineering"] : input.action === "coapprove" || input.action === "route_reportable" ? ["qa_lead"] : ["responsible_officer"]);
   const entry: Signoff = { action: input.action, by: principal.id, actor: principal.actor, role, at: new Date().toISOString(), note: text(input.note, 2000), evaluationRevision: draft.revision };
   facts.signoffs = [...signoffs, entry];
+  if (input.action === "approve" && routedToOfficer(facts) && !(facts as any).reversal) {
+    // R-RO-03: the officer approves reversing a routed reportable call, with a reason on record.
+    if (text(input.note, 2000).length < 20) throw new AssuranceAccessError("Say why you approve reversing the reportable call (at least 20 characters). It goes on the record. Rule R-RO-03.", 400);
+    (facts as any).reversal = { approvedAt: entry.at, by: principal.id, actor: principal.actor, reason: (draft as any).reversalReason ?? "", note: entry.note, evaluationRevision: draft.revision };
+  }
   if (input.action === "route_reportable") {
     // R-RO-01 (21.21(a)(3)): QA routing it is how the Responsible Officer is informed, so the officer
     // "has the information" now. The 2-day and 30-day NRC clocks start here, whether or not the
@@ -557,5 +571,24 @@ export async function recordNoticeSent(input: { auditId: string; caseId: string;
   if (notice.kind === "supplier_inability" && facts.supplier && !facts.supplier.notifiedAt) facts.supplier = { ...facts.supplier, notifiedAt: sentAt, recipients };
   if (notice.kind === "interim" && !facts.interim) facts.interim = { issuedAt: sentAt, expectedCompletionAt: sentAt, decisionId: `P21D-${crypto.randomUUID()}`, evidence: [{ id: notice.id, kind: "notice" }] };
   await saveCase(input.auditId, input.caseId, facts, envelope.revision, principal, "part21.notice_sent", { noticeId: notice.id, kind: notice.kind, branch, sentAt, method });
+  return caseWorkView(input.auditId, input.caseId, principal);
+}
+
+/** R-NRC-05 (21.21(d)(2)): the officer has actual knowledge the NRC was already notified in writing. Only the officer records it, with the written notice as evidence. */
+export async function recordNrcAlreadyNotified(input: { auditId: string; caseId: string; documentId: unknown; description: unknown }, principal: AssurancePrincipal) {
+  assertAuditPermission(principal, input.auditId, true);
+  requireSignedInPerson(principal, "Recording that the NRC already has it");
+  requirePart21(principal, "reportable.sign");
+  requireQualifiedReviewer(principal, input.auditId);
+  const envelope = await loadCase(input.auditId, input.caseId);
+  const facts: any = { ...envelope.payload };
+  if (facts.closure) throw new AssuranceAccessError("The case is closed.", 409);
+  if (facts.nrcAlreadyNotified) throw new AssuranceAccessError("This is already recorded.", 409);
+  const documentId = text(input.documentId, 120);
+  if (!documentId || !(await getDomainRecordEnvelopeScoped("document", documentId, input.auditId).catch(() => null))) throw new AssuranceAccessError("Link the written notice the NRC already received (upload it under Documents first). Rule R-NRC-05.", 400);
+  const description = text(input.description, 2000);
+  if (description.length < 30) throw new AssuranceAccessError("Say who notified the NRC, when, and the reference (at least 30 characters).", 400);
+  facts.nrcAlreadyNotified = { at: new Date().toISOString(), by: principal.id, actor: principal.actor, documentId, description };
+  await saveCase(input.auditId, input.caseId, facts, envelope.revision, principal, "part21.nrc_already_notified", { documentId, rule: "R-NRC-05" });
   return caseWorkView(input.auditId, input.caseId, principal);
 }

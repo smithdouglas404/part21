@@ -5,7 +5,7 @@
 // No AI: the same record always gets the same answer.
 
 export type RuleEnforcement = "block" | "flag" | "guide";
-export type Part21Rule = { id: string; citation: string; rule: string; enforcement: RuleEnforcement; where: string };
+export type Part21Rule = { id: string; citation: string; rule: string; enforcement: RuleEnforcement; where: string; checks?: string[] };
 
 export const PART21_RULES: Part21Rule[] = [
   { id: "R-DISC-01", citation: "10 CFR 21.3 (Discovery)", rule: "Discovery is the completion of the documentation first identifying the deviation. A voice note or photo is not discovery, and discovery can't be dated in the future.", enforcement: "block", where: "Screening an observation into a case" },
@@ -19,17 +19,21 @@ export const PART21_RULES: Part21Rule[] = [
   { id: "R-SUPP-01", citation: "10 CFR 21.21(b)", rule: "A supplier that can't evaluate must tell the purchasers or affected licensees within 5 working days of that determination. It can't close the case as not reportable itself; it closes as referred once they are told.", enforcement: "block", where: "Closure; schedule" },
   { id: "R-RO-01", citation: "10 CFR 21.21(a)(3)", rule: "The director or Responsible Officer must be informed within 5 working days after the evaluation is completed. The officer is informed when QA routes it, not when the officer chooses to sign.", enforcement: "block", where: "Routing to the Responsible Officer; schedule" },
   { id: "R-RO-02", citation: "10 CFR 21.21(a)(3); 21.61", rule: "Once a reportable defect has been routed to the Responsible Officer, only the Responsible Officer can approve closing it as not reportable.", enforcement: "block", where: "Sign-offs; closure" },
+  { id: "R-RO-03", citation: "10 CFR 21.21(a)(3); 21.21(d)(3)", rule: "Reversing a routed reportable call needs a written reason, alerts the Responsible Officer, and the NRC clocks keep running until the officer approves the reversal.", enforcement: "block", where: "Saving the evaluation; schedule; closure" },
   { id: "R-NRC-01", citation: "10 CFR 21.21(d)(3)(i)", rule: "Initial notification to the NRC Operations Center within 2 days after the officer receives the information.", enforcement: "block", where: "Schedule; notices" },
   { id: "R-NRC-02", citation: "10 CFR 21.21(d)(3)(ii)", rule: "Written notification within 30 days after the officer receives the information. It doesn't replace the 2-day initial notification.", enforcement: "block", where: "Signing the written notice" },
   { id: "R-NRC-03", citation: "10 CFR 21.21(d)(4)(i)-(ix)", rule: "The written report covers the nine required items, to the extent known.", enforcement: "block", where: "Preparing and signing the written notice" },
   { id: "R-NRC-04", citation: "10 CFR 21.21(d)(5)", rule: "The officer may authorize someone to send the notification but stays responsible: the officer signs.", enforcement: "block", where: "Signing notices" },
+  { id: "R-NRC-05", citation: "10 CFR 21.21(d)(2)", rule: "NRC notification (and the evaluation) is not required when the director or Responsible Officer has actual knowledge that the NRC was already notified in writing. Only the officer records this, with the written notice as evidence.", enforcement: "block", where: "Notices; schedule" },
   { id: "R-REC-01", citation: "10 CFR 21.51(a)(1)", rule: "Evaluations are kept at least 5 years after the date of the evaluation.", enforcement: "block", where: "Records gate; export" },
   { id: "R-REC-02", citation: "10 CFR 21.51(a)(2)", rule: "Notifications sent to purchasers and affected licensees are kept at least 5 years.", enforcement: "block", where: "Records gate" },
   { id: "R-REC-03", citation: "10 CFR 21.51(a)(3)", rule: "Suppliers keep a record of the purchasers of basic components for 10 years after delivery.", enforcement: "block", where: "Records gate; export" },
   { id: "R-REC-04", citation: "10 CFR 21.51(a)(4)-(5)", rule: "Design certification and design approval holders keep purchaser records for 15 years after delivery.", enforcement: "block", where: "Records gate" },
   { id: "R-REC-05", citation: "10 CFR 21.51(b); 21.41", rule: "Records, including advice given to purchasers, are available for NRC inspection.", enforcement: "flag", where: "Audit export package" },
-  { id: "R-POST-01", citation: "10 CFR 21.6(a)", rule: "The regulations, Section 206 of the Energy Reorganization Act and the Part 21 procedures are posted conspicuously where workers can see them, and kept current.", enforcement: "guide", where: "Audit checklist stage 1" },
-  { id: "R-PROC-01", citation: "10 CFR 21.31", rule: "Every procurement document for a basic component issued on or after January 6, 1978 states, when applicable, that Part 21 applies, including orders to sub-suppliers.", enforcement: "guide", where: "Audit checklist stage 2; evaluation flags a missing answer" },
+  { id: "R-POST-01", citation: "10 CFR 21.6(a)", rule: "The regulations, Section 206 of the Energy Reorganization Act and the Part 21 procedures are posted conspicuously where workers can see them, and kept current: each location is recorded with a photo, the date checked, and the procedure revision posted, which must match the audit's current procedure revision.", enforcement: "flag", where: "Postings record on the audit" },
+  { id: "R-PROC-01", citation: "10 CFR 21.31", rule: "Every procurement document for a basic component issued on or after January 6, 1978 states, when applicable, that Part 21 applies.", enforcement: "flag", where: "Evaluation checker flags a missing answer" },
+  { id: "R-PROC-02", citation: "10 CFR 21.31", rule: "For a basic component, each sub-supplier purchase order recorded on the case must say whether it invokes Part 21; one that doesn't needs a recorded reason (for example, a commercial grade item dedicated in-house).", enforcement: "block", where: "Evaluation checker" },
+  { id: "R-ORG-01", citation: "10 CFR 21.3; 21.51", rule: "The audit records the organization's Part 21 role (licensee, basic component supplier, dedicating entity) and its current Part 21 procedure revision, so exports and posting checks have a basis.", enforcement: "flag", where: "Audit settings; export" },
   { id: "R-AI-01", citation: "10 CFR 21.21(d)(5); QA program", rule: "Determinations and signatures are made by named, signed-in people. Agents and AI can draft and check, never decide.", enforcement: "block", where: "Every sign-off, closure and notice" },
 ];
 

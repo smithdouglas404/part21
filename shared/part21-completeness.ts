@@ -19,11 +19,20 @@ export type EvaluationDraft = {
   commercialGradeDedicated?: "yes" | "no";
   /** R-SCOPE-02: the purchaser's written confirmation that the item is not a basic component. */
   purchaserScopeConfirmation?: string;
+  /** R-RO-03: why a routed reportable call is being reversed. */
+  reversalReason?: string;
   /** Structured affected items for 21.21(d)(4)(vi) and the 21.51(a)(3) purchaser record. */
-  traceability?: { partNumber: string; customerPo: string; subtierPos: string[]; lots: string[]; serials: string[]; disposition: string; purchasers: { name: string; facility: string; deliveryDate: string; quantity?: number }[] };
+  traceability?: { partNumber: string; customerPo: string; subtierPos: string[]; subtierFlowdown?: { po: string; part21Clause: "yes" | "no" | ""; reason: string }[]; lots: string[]; serials: string[]; disposition: string; purchasers: { name: string; facility: string; deliveryDate: string; quantity?: number }[] };
 };
 
-export type CompletenessIssue = { id: string; severity: "block" | "flag"; message: string; ask: string; citation: string };
+export type CompletenessIssue = { id: string; severity: "block" | "flag"; message: string; ask: string; citation: string; rule?: string };
+/** Which catalog rule each checker result enforces (shared/part21-rules.ts). */
+export const ISSUE_RULE: Record<string, string> = {
+  discovery: "R-DISC-01", "discovery-check": "R-DISC-01", scope: "R-SCOPE-01", "scope-basis": "R-SCOPE-01", "scope-conflict": "R-SCOPE-02", dedication: "R-SCOPE-03",
+  flowdown: "R-PROC-01", "subtier-flowdown": "R-PROC-02", "safety-function": "R-EVAL-01", "as-found": "R-EVAL-01", verification: "R-EVAL-01", extent: "R-EVAL-01",
+  evidence: "R-REC-01", basis: "R-EVAL-01", "weak-basis": "R-EVAL-01", "completed-at": "R-EVAL-02", chronology: "R-EVAL-02", clock: "R-EVAL-01", "sixty-days": "R-EVAL-03",
+  "supplier-inability": "R-SUPP-01", "officer-approval": "R-RO-02", "reversal-reason": "R-RO-03", signoffs: "R-AI-01",
+};
 
 const HEDGES = /\b(probably|likely fine|should be (fine|ok|okay)|seems?|i think|we think|no issue|not an issue|minor|slightly|negligible|insignificant|fine)\b/i;
 const NUMBER = /\d/;
@@ -46,7 +55,7 @@ export function evaluationCompleteness(input: {
 }): { ready: boolean; issues: CompletenessIssue[]; daysToEvaluate: number | null; late: boolean } {
   const d = input.draft ?? {};
   const issues: CompletenessIssue[] = [];
-  const add = (issue: CompletenessIssue) => issues.push(issue);
+  const add = (issue: CompletenessIssue) => issues.push({ ...issue, rule: ISSUE_RULE[issue.id] });
 
   if (!input.discoveryAt) add({ id: "discovery", severity: "block", message: "No discovery date is recorded.", ask: "When was the documentation first identifying this deviation completed? A raw note or photo is not a discovery date.", citation: "10 CFR 21.3 (Discovery)" });
 
@@ -57,6 +66,13 @@ export function evaluationCompleteness(input: {
 
   if (d.basicComponent === "no" && d.commercialGradeDedicated === "yes") add({ id: "dedication", severity: "block", message: "A dedicated commercial grade item is a basic component, but the evaluation says it isn't.", ask: "Once dedicated for safety use the item is a basic component, and the dedicating entity evaluates and reports for it. Change the answer to 'yes'. Rule R-SCOPE-03.", citation: "10 CFR 21.3 (Basic component, Dedication); 21.21(c)" });
   if (d.basicComponent === "no" && d.part21OnPurchaseOrder === "yes" && (d.purchaserScopeConfirmation ?? "").trim().length < 40) add({ id: "scope-conflict", severity: "block", message: "The customer's purchase order says Part 21 applies, but the evaluation says the item isn't a basic component.", ask: "Either answer 'yes', or record the purchaser's written confirmation that the item isn't a basic component (who confirmed, when, and the document), linked as evidence. Rule R-SCOPE-02.", citation: "10 CFR 21.3 (Basic component); 21.31" });
+  if (d.basicComponent === "yes" && d.traceability?.subtierPos?.length) {
+    const fd = d.traceability.subtierFlowdown ?? [];
+    const unanswered = d.traceability.subtierPos.filter(po => !fd.some(f => f.po === po && (f.part21Clause === "yes" || f.part21Clause === "no")));
+    const noReason = fd.filter(f => d.traceability!.subtierPos.includes(f.po) && f.part21Clause === "no" && (f.reason ?? "").trim().length < 20).map(f => f.po);
+    if (unanswered.length) add({ id: "subtier-flowdown", severity: "block", message: `It isn't recorded whether sub-supplier PO${unanswered.length === 1 ? "" : "s"} ${unanswered.join(", ")} invoke${unanswered.length === 1 ? "s" : ""} Part 21.`, ask: "For a basic component, say for each sub-supplier purchase order whether it states that 10 CFR Part 21 applies. Rule R-PROC-02.", citation: "10 CFR 21.31" });
+    if (noReason.length) add({ id: "subtier-flowdown", severity: "block", message: `Sub-supplier PO${noReason.length === 1 ? "" : "s"} ${noReason.join(", ")} for a basic component ${noReason.length === 1 ? "doesn't" : "don't"} invoke Part 21 and no reason is recorded.`, ask: "Record why (for example, a commercial grade item dedicated in-house), or correct the purchase order. Rule R-PROC-02.", citation: "10 CFR 21.31" });
+  }
   if (d.part21OnPurchaseOrder !== "yes" && d.part21OnPurchaseOrder !== "no") add({ id: "flowdown", severity: "flag", message: "It isn't recorded whether the purchase order invokes Part 21.", ask: "Does the customer's purchase order state that 10 CFR Part 21 applies? List the PO numbers.", citation: "10 CFR 21.31" });
 
   if (!d.safetyFunction || d.safetyFunction.trim().length < 80) add({ id: "safety-function", severity: "block", message: "The safety-function analysis is missing or too thin.", ask: "What safety function could be affected, and what happens to it under design-basis conditions if the deviation were left uncorrected?", citation: "10 CFR 21.3 (Substantial safety hazard)" });
