@@ -234,7 +234,19 @@ async function startServer() {
     const visible = principal.isAdmin
       ? audits
       : audits.filter((audit: any) => principal.auditIds.includes(String(audit.id)));
-    return res.json({ source: "mysql-database", audits: visible, authorized: true, total: visible.length });
+    // The owner's name was copied onto the audit when it was created. Show the account's current
+    // name instead, so a renamed person is not shown under an old name.
+    const ownerIds = [...new Set(visible.map((audit: any) => audit.ownerPrincipalId || audit.ownerOpenId).filter(Boolean))];
+    const names = new Map<string, string>();
+    await Promise.all(ownerIds.map(async (openId: any) => {
+      const user = await getUserByOpenId(String(openId)).catch(() => null);
+      if (user?.name) names.set(String(openId), user.name);
+    }));
+    const named = visible.map((audit: any) => {
+      const current = names.get(String(audit.ownerPrincipalId || audit.ownerOpenId || ""));
+      return current ? { ...audit, owner: current } : audit;
+    });
+    return res.json({ source: "mysql-database", audits: named, authorized: true, total: named.length });
   });
   // Governed audit profiles come from the controlled configuration table, never from fixtures.
   // The launch screen needs this before an audit exists, so it is not audit-scoped.
