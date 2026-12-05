@@ -91,6 +91,7 @@
         } finally { $("submit").disabled = false; }
       });
       if (params.get("setup") === "1") setup = true;
+      if (params.get("email")) $("email").value = params.get("email");
       render();
     })();
   </script>
