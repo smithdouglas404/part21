@@ -5,7 +5,6 @@ import { regulatoryExcerptsFor } from "./regulatory-context";
 import { findKnowledge, PART21_KNOWLEDGE } from "../shared/part21-knowledge";
 import { PART21_AUDIT_CHECKLIST, PART21_AUDIT_STAGES } from "../shared/part21-audit-checklist";
 import { PART21_BRANCHES, PART21_GATES } from "../shared/part21-process";
-import { nuclearPart21Skills } from "../shared/nuclear-skills";
 import { computePart21Schedule, loadCalendarPolicy, type Part21CaseFacts } from "./part21-case";
 
 const NOTICE = "Guidance only, quoted from the regulation. A qualified person makes every Part 21 determination.";
@@ -123,22 +122,18 @@ export async function callKnowledgeTool(name: string, args: Record<string, unkno
       return { matrix: rows, guardrails: ["No one approves their own work.", "History is never overwritten; every edit is a new revision.", "Agents never sign off and never verify AI output.", "An administrator manages users but makes no Part 21 determination."] };
     }
     case "part21_skill_guidance": {
+      // Only governed skills: the approved (active) version from the database, never built-in text.
       const query = String(args.skillId ?? args.query ?? "").toLowerCase();
-      try {
-        const { createAgentServices } = await import("./agent-runtime");
-        const rows = (await createAgentServices().skills(true)).filter((row: any) => row.status === "active");
-        const match = rows.filter((row: any) => !query || row.configId === query || [row.configId, row.payload?.name, row.payload?.purpose].join(" ").toLowerCase().includes(query)).slice(0, 4);
-        if (match.length)
-          return {
-            source: "approved skill versions in the database",
-            skills: match.map((row: any) => ({ id: row.configId, version: row.version, approvedBy: row.approvedBy ?? null, approvedAt: row.approvedAt ?? null, sourceSha256: row.sourceSha256, name: row.payload?.name, purpose: row.payload?.purpose, questions: (row.payload?.questions ?? []).map((q: any) => ({ prompt: q.prompt, helper: q.helper, options: q.options })), requiredEvidence: row.payload?.requiredEvidence ?? [], citations: row.payload?.regulatoryRefs ?? [], humanGate: row.payload?.humanGate })),
-          };
-      } catch { /* database not reachable: fall back to the built-in text below */ }
-      const skills = nuclearPart21Skills.filter(skill => !query || skill.id === query || [skill.id, skill.name, skill.purpose].join(" ").toLowerCase().includes(query)).slice(0, 4);
+      const { createAgentServices } = await import("./agent-runtime");
+      const rows = await createAgentServices().skills(true);
+      const matches = (row: any) => !query || row.configId === query || [row.configId, row.payload?.name, row.payload?.purpose].join(" ").toLowerCase().includes(query);
+      const active = rows.filter((row: any) => row.status === "active" && matches(row)).slice(0, 4);
+      const pending = rows.filter((row: any) => row.status === "draft" && matches(row)).map((row: any) => ({ id: row.configId, version: row.version, status: "draft awaiting qualified approval" }));
       return {
-        source: "built-in skill text (no approved database version matched)",
-        skills: skills.map(skill => ({ id: skill.id, name: skill.name, purpose: skill.purpose, questions: skill.questions.map(q => ({ prompt: q.prompt, helper: q.helper, options: q.options })), requiredEvidence: skill.requiredEvidence, citations: skill.regulatoryRefs, humanGate: skill.humanGate })),
-        available: skills.length ? undefined : nuclearPart21Skills.map(skill => ({ id: skill.id, name: skill.name })),
+        source: "governed skill registry (database)",
+        skills: active.map((row: any) => ({ id: row.configId, version: row.version, approvedBy: row.approvedBy ?? null, approvedAt: row.approvedAt ?? null, sourceSha256: row.sourceSha256, name: row.payload?.name, purpose: row.payload?.purpose, questions: (row.payload?.questions ?? []).map((q: any) => ({ prompt: q.prompt, helper: q.helper, options: q.options })), requiredEvidence: row.payload?.requiredEvidence ?? [], citations: row.payload?.regulatoryRefs ?? [], humanGate: row.payload?.humanGate })),
+        pending,
+        ...(active.length ? {} : { message: "No approved skill matches. Drafts listed under 'pending' take effect once a qualified reviewer approves them." }),
       };
     }
     default:

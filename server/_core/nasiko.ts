@@ -112,41 +112,94 @@ const MCP_TOOL_RULES: { pattern: string; stance: "allow" | "ask" | "block" }[] =
   ...["create_finding", "field_kanban_create", "field_kanban_move", "field_kanban_attach", "policy_compile", "excel_import_*", "excel_approve_import", "run_weekly_source_sync", "agent_intake"].map(pattern => ({ pattern, stance: "block" as const })),
 ];
 
-async function ensureMcpConnector(agentId: string) {
-  const session = await serviceSession();
-  const findConnector = async () => {
-    const listed = await api(session, "/api/mcp/connectors");
-    const data = listed?.data;
-    const connectors: any[] = Array.isArray(data) ? data : (Object.values(data ?? {}).find(Array.isArray) as any[] | undefined) ?? [];
-    return connectors.find(c => c?.name === MCP_CONNECTOR_NAME || c?.slug === MCP_CONNECTOR_NAME || JSON.stringify(c).includes(`"${MCP_CONNECTOR_NAME}"`));
-  };
-  let connector = await findConnector();
+type CatalogStatus = { at: string; listed: number; ours: number; missing: string[]; caughtUp: boolean; action: string; connectorId: string };
+let lastCatalogStatus: CatalogStatus | null = null;
+export function nasikoCatalogStatus() { return lastCatalogStatus; }
+
+async function findPart21Connector(session: any) {
+  const listed = await api(session, "/api/mcp/connectors");
+  const data = listed?.data;
+  const connectors: any[] = Array.isArray(data) ? data : (Object.values(data ?? {}).flatMap(v => (Array.isArray(v) ? v : [])) as any[]);
+  return connectors.find(c => c?.name === MCP_CONNECTOR_NAME || c?.slug === MCP_CONNECTOR_NAME);
+}
+
+/** Creates (or reuses) the Part 21 connector, gives it a read-only credential, enables it for the agent with the tool rules. */
+async function wireConnector(session: any, agentId: string, connector: any) {
   if (!connector) {
-    const created = await api(session, "/api/mcp/connectors", { method: "POST", body: { name: MCP_CONNECTOR_NAME, display_name: "Part 21 Assurance OS", description: "Part 21 records, findings, evidence, regulatory sources, genealogy and policy tools (read-only through Nasiko).", url: `${publicUrl()}/mcp`, transport: "streamable_http", auth_type: "bearer" } });
+    const created = await api(session, "/api/mcp/connectors", { method: "POST", body: { name: MCP_CONNECTOR_NAME, display_name: "Part 21 Assurance OS", description: "Part 21 records, findings, evidence, regulatory sources, genealogy, policy and Part 21 knowledge tools (read-only through Nasiko).", url: `${publicUrl()}/mcp`, transport: "streamable_http", auth_type: "bearer" } });
     connector = created?.data?.connector ?? created?.data;
   }
   const connectorId = String(connector?.connector_id ?? connector?.id ?? "");
   if (!connectorId) throw new Error("Nasiko did not return the MCP connector id.");
   const credentialKey = `nasiko.mcp_credential.${connectorId}`;
-  if (!(await getSetting<boolean>(credentialKey))) {
+  if (!(await getSetting<unknown>(credentialKey))) {
     const token = await createConnectToken({ label: "Nasiko MCP gateway (read-only)", actor: "Nasiko MCP gateway", role: "auditor", access: "look_only" });
     await api(session, `/api/mcp/connectors/${connectorId}/credential`, { method: "POST", body: { value: token.token } });
-    await setSetting(credentialKey, true, "system:nasiko");
+    await setSetting(credentialKey, { tokenId: token.tokenId }, "system:nasiko");
   }
   await api(session, `/api/mcp/agents/${agentId}/connectors/${connectorId}`, { method: "PUT", body: { enabled: true } });
   await api(session, `/api/mcp/agents/${agentId}/tools`, { method: "PUT", body: { rules: MCP_TOOL_RULES.map(rule => ({ connector_id: connectorId, tool_pattern: rule.pattern, stance: rule.stance })) } });
-  console.log(`[Nasiko] Part 21 MCP server connected through the gateway (connector ${connectorId})`);
-  // Report what Nasiko's gateway lists for the agent, so a stale tool catalog shows up in the logs.
-  try {
-    const listed = await api(session, `/api/mcp/agents/${agentId}/connectors/${connectorId}/tools`);
-    const tools: any[] = listed?.data?.tools ?? [];
-    const { getMcpManifest } = await import("../mcp");
-    const ours = (await getMcpManifest()).tools.map((t: any) => t.name);
-    const missing = ours.filter((n: string) => !tools.some(t => t.name === n));
-    console.log(`[Nasiko] gateway lists ${tools.length} of our ${ours.length} tools${missing.length ? `; not yet in Nasiko's catalog: ${missing.join(", ")} (announced on the gateway's next call)` : "; catalog is current"}`);
-  } catch (error) {
-    console.warn(`[Nasiko] couldn't read the gateway's tool list: ${(error as Error).message}`);
+  return connectorId;
+}
+
+async function compareCatalog(session: any, agentId: string, connectorId: string) {
+  const listed = await api(session, `/api/mcp/agents/${agentId}/connectors/${connectorId}/tools`);
+  const tools: any[] = listed?.data?.tools ?? [];
+  const { getMcpManifest } = await import("../mcp");
+  const ours: string[] = (await getMcpManifest()).tools.map((t: any) => t.name);
+  return { listed: tools.length, ours: ours.length, missing: ours.filter(n => !tools.some(t => t.name === n)) };
+}
+
+/**
+ * Makes Nasiko's tool catalog match the Part 21 MCP server. Nasiko fills a connector's catalog
+ * when it is first enabled and afterwards only on a tools/list_changed notice, and has no
+ * refresh call. When tools are missing, the Part 21 connector (used by this app alone) is
+ * recreated, which gives it a fresh catalog, then we wait until every tool is listed.
+ */
+export async function refreshNasikoToolCatalog(reason = "startup", force = false): Promise<CatalogStatus> {
+  const { agentId } = await ensureIdentity();
+  const session = await serviceSession();
+  let connector = await findPart21Connector(session);
+  let connectorId = await wireConnector(session, agentId, connector);
+  let state = await compareCatalog(session, agentId, connectorId);
+  let action = "checked";
+  if (state.missing.length || force) {
+    console.log(`[Nasiko] catalog behind (${state.listed} of ${state.ours}; missing ${state.missing.join(", ") || "none"}); recreating the Part 21 connector to refresh it (${reason})`);
+    const old = (await getSetting<any>(`nasiko.mcp_credential.${connectorId}`)) ?? null;
+    await api(session, `/api/mcp/connectors/${connectorId}`, { method: "DELETE" });
+    if (old?.tokenId) {
+      const { revokeConnectToken } = await import("../connect-api");
+      await revokeConnectToken(old.tokenId, "system:nasiko").catch(() => undefined);
+    }
+    connectorId = await wireConnector(session, agentId, null);
+    action = "recreated";
+    for (let i = 0; i < 12; i++) {
+      await new Promise(resolve => setTimeout(resolve, 5000));
+      state = await compareCatalog(session, agentId, connectorId).catch(() => state);
+      if (!state.missing.length) break;
+    }
   }
+  lastCatalogStatus = { at: new Date().toISOString(), ...state, caughtUp: state.missing.length === 0, action, connectorId };
+  await setSetting("nasiko.catalog.status", lastCatalogStatus, "system:nasiko").catch(() => undefined);
+  console.log(state.missing.length
+    ? `[Nasiko] tool catalog NOT caught up: ${state.listed} of ${state.ours} listed; still missing ${state.missing.join(", ")} (connector ${connectorId})`
+    : `[Nasiko] tool catalog caught up: ${state.listed} of ${state.ours} tools listed (connector ${connectorId}, ${action})`);
+  return lastCatalogStatus;
+}
+
+async function ensureMcpConnector(_agentId: string) {
+  await refreshNasikoToolCatalog("startup");
+}
+
+/** Asks Nasiko to re-read the Part 21 agent card (after skills change). */
+export async function resyncNasikoAgentCard(reason: string) {
+  if (!nasikoConfigured()) return { ok: false, reason: "Nasiko isn't configured." };
+  const { agentId } = await ensureIdentity();
+  const session = await serviceSession();
+  const synced = await api(session, `/api/agents/${agentId}/sync`, { method: "POST", body: {} });
+  const skills = synced?.data?.skills ?? synced?.data?.agent?.skills ?? synced?.data?.card?.skills;
+  console.log(`[Nasiko] agent card re-read (${reason})${Array.isArray(skills) ? `: ${skills.length} skills` : ""}`);
+  return { ok: true, skills: Array.isArray(skills) ? skills.length : null };
 }
 
 function connectInBackground(attempt = 1) {
@@ -408,14 +461,28 @@ async function runRouterCall(requestId: string, traceparent: string | undefined)
 export function registerNasikoRoutes(app: Express) {
   connectInBackground();
 
-  const card = (_req: unknown, res: any) => {
+  const card = async (_req: unknown, res: any) => {
     const url = publicUrl();
     res.setHeader("cache-control", "no-store");
+    // Every approved (active) Part 21 skill from the governed registry, with its version and hash.
+    let governed: any[] = [];
+    try {
+      const { getSkillRegistry } = await import("../skill-registry");
+      const registry: any = await getSkillRegistry();
+      governed = (registry.skills ?? []).map((k: any) => ({
+        id: `skill:${k.id}`,
+        name: `${k.name ?? k.id} (v${k.version})`,
+        description: `${String(k.purpose ?? "").slice(0, 400)} Human gate: ${String(k.humanGate ?? "").slice(0, 200)} Approved ${k.approvedAt ?? "—"} by ${k.approvedBy ?? "—"}; SHA-256 ${String(k.sourceSha256 ?? "").slice(0, 12)}. Guidance via part21_skill_guidance.`,
+        tags: ["part21", "skill", ...((k.regulatoryRefs ?? []) as string[]).slice(0, 6)],
+      }));
+    } catch (error) {
+      console.warn(`[Nasiko] agent card: skill registry unavailable: ${(error as Error).message}`);
+    }
     res.json({
       name: "part21-assurance-os",
       description: "Part 21 Assurance OS: 10 CFR Part 21 deviation, evaluation and notification workflows. AI answers are grounded in the pinned eCFR text, the checked knowledge base and the audit knowledge graph (typed by the controlled ontology), checked for unsupported citations, record IDs and numbers, recorded as immutable traces, and verified by a person with a Part 21 technical role. Agents never sign off or verify.",
       url: `${url}/a2a`,
-      version: "1.2.0",
+      version: "1.3.0",
       protocolVersion: "0.3.0",
       provider: { organization: "Part 21 Assurance OS", url },
       capabilities: { streaming: true, pushNotifications: false },
@@ -428,6 +495,7 @@ export function registerNasikoRoutes(app: Express) {
         { id: "regulation-reader", name: "Regulation reader", description: "Reads 10 CFR Part 21 back word for word for a typed or spoken section (part21_read_regulation).", tags: ["part21", "regulation", "voice"] },
         { id: "grounding-check", name: "Grounding check", description: "Checks a draft answer's citations and numbers against the quoted regulation before it is given (part21_grounding_check).", tags: ["part21", "traceability"] },
         { id: "prep-and-roles", name: "Pre-audit prep and role matrix", description: "The 11-item pre-audit checklist and who may do what in a Part 21 case (part21_prep_checklist, part21_role_matrix).", tags: ["part21", "rbac"] },
+        ...governed,
       ],
     });
   };

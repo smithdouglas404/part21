@@ -595,6 +595,21 @@ async function startServer() {
   // AI traceability and human verification
   app.get("/api/ai/verification", hitlRoute(async req => (await import("../ai-trace")).listAiVerificationQueue(auditOf(req) || null, currentPrincipal())));
   app.post("/api/ai/verification", hitlRoute(async req => (await import("../ai-trace")).verifyAiOutput({ auditId: auditOf(req) || null, targetKind: req.body?.targetKind, targetId: req.body?.targetId, decision: req.body?.decision, note: req.body?.note, correction: req.body?.correction, viaAgent: req.headers["x-agent-call"] === "1" }, requireWritePrincipal())));
+  app.get("/api/admin/nasiko/catalog", hitlRoute(async () => {
+    const principal = currentPrincipal();
+    if (!principal.isAdmin) throw Object.assign(new Error("Administrators only."), { status: 403 });
+    const n = await import("./nasiko");
+    const { getSetting } = await import("../ai-accounts");
+    return { status: n.nasikoCatalogStatus() ?? (await getSetting("nasiko.catalog.status")), nasiko: n.nasikoStatus() };
+  }));
+  app.post("/api/admin/nasiko/refresh", hitlRoute(async req => {
+    const principal = currentPrincipal();
+    if (!principal.isAdmin) throw Object.assign(new Error("Administrators only."), { status: 403 });
+    const n = await import("./nasiko");
+    const card = await n.resyncNasikoAgentCard(`requested by ${principal.actor}`);
+    const catalog = await n.refreshNasikoToolCatalog(`requested by ${principal.actor}`, req.body?.force === true);
+    return { ok: true, card, catalog };
+  }));
   app.get("/api/ai/tool-calls", hitlRoute(async req => (await import("../ai-trace")).listToolCalls(auditOf(req) || null, currentPrincipal(), Number(req.query.limit ?? 100))));
   app.post("/api/advisor/read", hitlRoute(async req => (await import("../regulation-reader")).readRegulation(String(req.body?.query ?? ""))));
 
@@ -1720,7 +1735,12 @@ async function startServer() {
     if (operation === "review") {
       const missing = ["expectedSha256", "action", "disposition", "rationale", "acceptanceEvidenceIds"].filter(key => body[key] === undefined || (Array.isArray(body[key]) && !body[key].length));
       if (missing.length) return res.status(400).json({ ok: false, error: `Configuration review requires ${missing.join(", ")}. A reviewer must cite retained acceptance evidence and the exact draft digest.`, required: missing });
-      return res.json(await reviewConfigurationVersion(principal, { kind: kind as any, configId, version, expectedSha256: String(body.expectedSha256), action: body.action, disposition: body.disposition, rationale: String(body.rationale), acceptanceEvidenceIds: body.acceptanceEvidenceIds.map(String) }));
+      const reviewed = await reviewConfigurationVersion(principal, { kind: kind as any, configId, version, expectedSha256: String(body.expectedSha256), action: body.action, disposition: body.disposition, rationale: String(body.rationale), acceptanceEvidenceIds: body.acceptanceEvidenceIds.map(String) });
+      // A skill that was activated or retired changes what Nasiko should advertise and serve.
+      if (kind === "skill" && body.disposition === "approved") {
+        void import("./nasiko").then(n => n.resyncNasikoAgentCard(`skill ${configId} ${version} ${body.action}d`)).catch(error => console.warn("[Nasiko] card resync after skill review failed", (error as Error).message));
+      }
+      return res.json(reviewed);
     }
     if (operation === "activate") {
       if (!body.approvalId) return res.status(400).json({ ok: false, error: "Activation requires the recorded approvalId from a completed review." });

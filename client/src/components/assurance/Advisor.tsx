@@ -127,12 +127,6 @@ function useVoiceCapture(onClip: (blob: Blob) => void, onSpeechStart: () => void
   return { start, stop, finish, level, active };
 }
 
-// Browser speech recognition, used when no ElevenLabs key is set up.
-function browserRecognizer() {
-  const Ctor = (window as any).SpeechRecognition || (window as any).webkitSpeechRecognition;
-  return Ctor ? new Ctor() : null;
-}
-
 export function Advisor({ auditId, lensId, screen }: { auditId?: string; lensId?: string; screen?: string }) {
   const [open, setOpen] = useState(false);
   const [expanded, setExpanded] = useState(false);
@@ -187,7 +181,6 @@ export function Advisor({ auditId, lensId, screen }: { auditId?: string; lensId?
       audio.current.pause();
       audio.current.src = "";
     }
-    window.speechSynthesis?.cancel();
   }, []);
 
   const send = useCallback((text: string) => {
@@ -237,10 +230,6 @@ export function Advisor({ auditId, lensId, screen }: { auditId?: string; lensId?
           await audio.current.play();
         })
         .catch(err => { setNotice(err instanceof Error ? err.message : String(err)); done(); });
-    } else if (window.speechSynthesis) {
-      const utterance = new SpeechSynthesisUtterance(text);
-      utterance.onend = done;
-      window.speechSynthesis.speak(utterance);
     } else done();
   }, [messages, status, speakReplies, voice]);
 
@@ -261,18 +250,7 @@ export function Advisor({ auditId, lensId, screen }: { auditId?: string; lensId?
       }
       return;
     }
-    const rec = browserRecognizer();
-    if (!rec) {
-      setNotice("Voice input needs Chrome or Edge, or an administrator can turn on ElevenLabs voice.");
-      return;
-    }
-    rec.lang = "en-US";
-    rec.interimResults = false;
-    rec.onresult = (event: any) => send(String(event.results?.[0]?.[0]?.transcript ?? ""));
-    rec.onerror = () => setNotice("I couldn't hear that. Try again.");
-    rec.onend = () => setMode(current => (current === "listening" ? "idle" : current));
-    rec.start();
-    setMode("listening");
+    setNotice("Voice uses the company ElevenLabs voice, which is not set up yet. An administrator adds the key under People & AI, Voice.");
   };
   const stopTalking = () => {
     if (capture.active) capture.finish();

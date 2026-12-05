@@ -13,38 +13,27 @@ async function postJson(path: string, body: unknown) {
   return data;
 }
 
-function recognizer() {
-  const Ctor = (window as any).SpeechRecognition || (window as any).webkitSpeechRecognition;
-  return Ctor ? new Ctor() : null;
-}
-
-/** Plays text with the company voice if it is set up, otherwise the browser's voice. */
+/** Plays text with the company voice (ElevenLabs). There is no other voice. */
 export function useReadAloud(voiceEnabled: boolean) {
   const audio = useRef<HTMLAudioElement | null>(null);
   const [playing, setPlaying] = useState(false);
   const stop = () => {
     audio.current?.pause();
-    window.speechSynthesis?.cancel();
     setPlaying(false);
   };
   const play = async (text: string) => {
     stop();
     if (!text) return;
+    if (!voiceEnabled) throw new Error("Voice uses the company ElevenLabs voice, which is not set up yet. An administrator adds the key under People & AI, Voice.");
     setPlaying(true);
     try {
-      if (voiceEnabled) {
-        const res = await fetch("/api/advisor/speak", { method: "POST", credentials: "include", headers: { "content-type": "application/json" }, body: JSON.stringify({ text: text.slice(0, 2500) }) });
-        if (!res.ok) throw new Error((await res.json().catch(() => ({}))).error || "Voice failed.");
-        const url = URL.createObjectURL(await res.blob());
-        audio.current ??= new Audio();
-        audio.current.src = url;
-        audio.current.onended = () => { URL.revokeObjectURL(url); setPlaying(false); };
-        await audio.current.play();
-        return;
-      }
-      const utterance = new SpeechSynthesisUtterance(text);
-      utterance.onend = () => setPlaying(false);
-      window.speechSynthesis.speak(utterance);
+      const res = await fetch("/api/advisor/speak", { method: "POST", credentials: "include", headers: { "content-type": "application/json" }, body: JSON.stringify({ text: text.slice(0, 2500) }) });
+      if (!res.ok) throw new Error((await res.json().catch(() => ({}))).error || "Voice failed.");
+      const url = URL.createObjectURL(await res.blob());
+      audio.current ??= new Audio();
+      audio.current.src = url;
+      audio.current.onended = () => { URL.revokeObjectURL(url); setPlaying(false); };
+      await audio.current.play();
     } catch (error) {
       setPlaying(false);
       throw error;
@@ -53,53 +42,37 @@ export function useReadAloud(voiceEnabled: boolean) {
   return { play, stop, playing };
 }
 
-/** Listens and returns the words. Uses the company voice service (ElevenLabs) when it is set up,
- *  which works in every browser; otherwise the browser's own speech recognition. */
+/** Records speech and turns it into words with the company voice service (ElevenLabs). */
 function useDictation(onText: (text: string) => void, serverVoice = false) {
   const [on, setOn] = useState(false);
   const [busy, setBusy] = useState(false);
-  const rec = useRef<any>(null);
-  const media = useRef<{ recorder: MediaRecorder; stream: MediaStream; chunks: Blob[] } | null>(null);
+  const media = useRef<{ recorder: MediaRecorder; stream: MediaStream } | null>(null);
   const start = async () => {
-    const browser = recognizer();
-    if (serverVoice || !browser) {
-      if (!navigator.mediaDevices?.getUserMedia || typeof MediaRecorder === "undefined") throw new Error("This browser can't record audio. You can type instead.");
-      if (!serverVoice) throw new Error("Speaking needs Chrome, Edge or Safari, or an administrator can turn on the company voice service. You can type instead.");
-      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
-      const type = ["audio/webm;codecs=opus", "audio/webm", "audio/mp4"].find(t => (MediaRecorder as any).isTypeSupported?.(t)) ?? "";
-      const recorder = new MediaRecorder(stream, type ? { mimeType: type } : undefined);
-      const chunks: Blob[] = [];
-      recorder.ondataavailable = e => e.data.size && chunks.push(e.data);
-      recorder.onstop = async () => {
-        stream.getTracks().forEach(t => t.stop());
-        const blob = new Blob(chunks, { type: recorder.mimeType || "audio/webm" });
-        setBusy(true);
-        try {
-          const res = await fetch("/api/advisor/transcribe", { method: "POST", credentials: "include", headers: { "content-type": blob.type || "audio/webm" }, body: blob });
-          const data = await res.json().catch(() => ({}));
-          if (!res.ok) throw new Error(data.error || "I couldn't hear that.");
-          if (data.text) onText(String(data.text));
-        } finally {
-          setBusy(false);
-        }
-      };
-      recorder.start();
-      media.current = { recorder, stream, chunks };
-      setOn(true);
-      return;
-    }
-    browser.lang = "en-US";
-    browser.interimResults = false;
-    browser.continuous = false;
-    browser.onresult = (e: any) => onText(String(e.results?.[0]?.[0]?.transcript ?? ""));
-    browser.onend = () => setOn(false);
-    browser.onerror = () => setOn(false);
-    browser.start();
-    rec.current = browser;
+    if (!serverVoice) throw new Error("Voice uses the company ElevenLabs voice, which is not set up yet. An administrator adds the key under People & AI, Voice.");
+    if (!navigator.mediaDevices?.getUserMedia || typeof MediaRecorder === "undefined") throw new Error("This browser can't record audio. You can type instead.");
+    const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+    const type = ["audio/webm;codecs=opus", "audio/webm", "audio/mp4"].find(t => (MediaRecorder as any).isTypeSupported?.(t)) ?? "";
+    const recorder = new MediaRecorder(stream, type ? { mimeType: type } : undefined);
+    const chunks: Blob[] = [];
+    recorder.ondataavailable = e => e.data.size && chunks.push(e.data);
+    recorder.onstop = async () => {
+      stream.getTracks().forEach(t => t.stop());
+      const blob = new Blob(chunks, { type: recorder.mimeType || "audio/webm" });
+      setBusy(true);
+      try {
+        const res = await fetch("/api/advisor/transcribe", { method: "POST", credentials: "include", headers: { "content-type": blob.type || "audio/webm" }, body: blob });
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok) throw new Error(data.error || "I couldn't hear that.");
+        if (data.text) onText(String(data.text));
+      } finally {
+        setBusy(false);
+      }
+    };
+    recorder.start();
+    media.current = { recorder, stream };
     setOn(true);
   };
   const stop = () => {
-    rec.current?.stop();
     if (media.current && media.current.recorder.state !== "inactive") media.current.recorder.stop();
     media.current = null;
     setOn(false);
@@ -132,7 +105,7 @@ export function RegulationReader({ voiceEnabled }: { voiceEnabled: boolean }) {
   const dictation = useDictation(text => { setQuery(text); void read(text, true); }, voiceEnabled);
   return (
     <div className="advisor-tool">
-      <p className="advisor-tool-intro">Say or type a section and hear the regulation's own words from the pinned eCFR text. Nothing here is written by AI.</p>
+      <p className="advisor-tool-intro">Say or type a section and hear the regulation's own words from the pinned eCFR text, read in the company voice. Nothing here is written by AI.</p>
       <form className="advisor-input inline" onSubmit={e => { e.preventDefault(); if (query.trim()) void read(query, true); }}>
         <button type="button" className={`advisor-mic ${dictation.on ? "on" : ""}`} disabled={dictation.busy} onClick={() => { if (dictation.on) dictation.stop(); else dictation.start().catch(e => setNotice((e as Error).message)); }} aria-label={dictation.on ? "Stop listening" : "Say a section"}>
           {dictation.on ? <MicOff size={18} /> : <Mic size={18} />}
