@@ -1,5 +1,6 @@
 import { callMcpTool, getMcpManifest } from "./mcp";
 import crypto from "node:crypto";
+import { CASE_TOOL_SCHEMAS } from "./part21-case-tools";
 import { appendAssuranceEvent, getEventStoreStatus, listAssuranceEvents } from "./event-store";
 import { currentPrincipal, requireAdministrator } from "./access-control";
 
@@ -33,8 +34,8 @@ async function standardTools() {
     name: tool.name,
     title: tool.name.replaceAll("_", " "),
     description: `${tool.description} Human review is required for side effects.`,
-    inputSchema: excelSchemas[tool.name] ?? KNOWLEDGE_SCHEMAS[tool.name] ?? { type: "object", additionalProperties: true },
-    annotations: { readOnlyHint: !tool.name.includes("import") && !tool.name.includes("create"), destructiveHint: false, idempotentHint: false },
+    inputSchema: excelSchemas[tool.name] ?? KNOWLEDGE_SCHEMAS[tool.name] ?? CASE_TOOL_SCHEMAS[tool.name] ?? { type: "object", additionalProperties: true },
+    annotations: { readOnlyHint: !/import|create|submit|save|draft|action/.test(tool.name), destructiveHint: false, idempotentHint: false },
   }));
 }
 

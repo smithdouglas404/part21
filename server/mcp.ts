@@ -12,6 +12,7 @@ import { AssuranceAccessError, assertAuditPermission, currentPrincipal, requireA
 import { administratorTools, auditIdFromToolArgs, auditScopedTools, writeTools } from "./tool-policy";
 import { consumeAiQuota } from "./ai-usage";
 import { callKnowledgeTool, KNOWLEDGE_TOOL_NAMES, KNOWLEDGE_TOOLS } from "./part21-knowledge-tools";
+import { CASE_TOOLS, CASE_TOOL_NAMES } from "./part21-case-tools";
 
 function activePrincipal(): AssurancePrincipal | undefined {
   // Identity is established by the HTTP authentication boundary. A tool argument
@@ -46,13 +47,14 @@ export async function getMcpManifest() {
     dataMode: "client-owned-database-required",
     description: "Part 21 Assurance OS MCP server. Operational tools read client-owned database and graph records; unconnected sources return explicit TBD states.",
     connectors: configuredConnectors.map((item) => item.payload),
-    tools: [...mcpTools, ...KNOWLEDGE_TOOLS],
+    tools: [...mcpTools, ...KNOWLEDGE_TOOLS, ...CASE_TOOLS],
   };
 }
 
 export async function callMcpTool(name: string, args: Record<string, unknown> = {}) {
   const principal = authorizeTool(name, args);
   if (KNOWLEDGE_TOOL_NAMES.has(name)) return callKnowledgeTool(name, args);
+  if (CASE_TOOL_NAMES.has(name)) return (await import("./part21-case-tools")).callCaseTool(name, args);
   switch (name) {
     case "search_entities": {
       const query = String(args.query ?? "").toLowerCase();

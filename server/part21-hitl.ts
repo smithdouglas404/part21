@@ -478,6 +478,7 @@ async function stepNotice(input: { auditId: string; caseId: string; noticeId: un
   await saveCase(input.auditId, input.caseId, facts, envelope.revision, principal, step === "sign" ? "part21.notice_signed" : "part21.notice_prepared", { noticeId: notice.id, kind: notice.kind, version: latest.version });
   return caseWorkView(input.auditId, input.caseId, principal);
 }
+export const stepNoticeForTools = stepNotice;
 export const prepareNotice = (input: { auditId: string; caseId: string; noticeId: unknown; note?: unknown }, principal: AssurancePrincipal) => stepNotice(input, principal, "prepare");
 export const signNotice = (input: { auditId: string; caseId: string; noticeId: unknown; note?: unknown }, principal: AssurancePrincipal) => stepNotice(input, principal, "sign");
 
