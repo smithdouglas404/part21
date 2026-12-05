@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { validateSkillContractPayload } from "./skill-contract";
+import { validatePhaseGuidePayload, validateSkillContractPayload } from "./skill-contract";
 
 const routes = ["agentkit.audit.finding_challenge"];
 
@@ -66,5 +66,31 @@ describe("executable skill contract validation", () => {
   it("rejects non-string regulatory references instead of silently dropping them", () => {
     expect(() => validateSkillContractPayload(payload({ regulatoryRefs: ["10 CFR 21.21", 42] }), routes))
       .toThrow(/array of non-empty strings/i);
+  });
+});
+
+describe("controlled phase-guide validation", () => {
+  const guide = {
+    name: "Nuclear QA audit phase guide",
+    description: "Orders the five phases of a nuclear quality assurance audit.",
+    part21Sections: ["21.21(a)"],
+    appendixBCriteria: ["I", "II", "XVIII"],
+    "0": { id: "scope", label: "1. Frame the audit", short: "Scope", description: "Set the boundary and risk lens." },
+    "1": { id: "evidence", label: "2. Pull evidence", short: "Evidence", description: "Gather source records." },
+  };
+
+  it("accepts an ordered guide with complete phase metadata", () => {
+    expect(validatePhaseGuidePayload(guide)).toEqual({ name: "Nuclear QA audit phase guide", phaseCount: 2 });
+  });
+
+  it("rejects a guide without ordered phases", () => {
+    const withoutPhases = Object.fromEntries(Object.entries(guide).filter(([key]) => !/^\d+$/.test(key)));
+    expect(() => validatePhaseGuidePayload(withoutPhases))
+      .toThrow(/at least one ordered phase/i);
+  });
+
+  it("rejects a phase that cannot be rendered or traversed", () => {
+    expect(() => validatePhaseGuidePayload({ ...guide, "1": { id: "evidence", label: "2. Pull evidence", short: "Evidence" } }))
+      .toThrow(/phases\[1\]\.description/i);
   });
 });

@@ -1,7 +1,7 @@
 import { configureConfigurationGovernance, getGovernanceRepository } from "./config-governance";
 import { getPersonRecord, getRetainedRecord, listAudits, listDomainRecords } from "./domain-store";
 import { getExecutableSkillRoutes } from "./agentkit";
-import { validateSkillContractPayload } from "./skill-contract";
+import { validatePhaseGuidePayload, validateSkillContractPayload } from "./skill-contract";
 
 /**
  * Configure the controlled-configuration review service once at server startup.
@@ -67,7 +67,10 @@ export function configurePart21ConfigurationGovernance() {
     },
     async validatePayload(version, acceptanceEvidenceIds) {
       if (!version.payload || typeof version.payload !== "object") throw new Error("Controlled configuration payload must be a JSON object.");
-      if (version.kind === "skill") validateSkillContractPayload(version.payload, getExecutableSkillRoutes());
+      if (version.kind === "skill") {
+        if (version.configId === "audit-phases") validatePhaseGuidePayload(version.payload);
+        else validateSkillContractPayload(version.payload, getExecutableSkillRoutes());
+      }
       if (!acceptanceEvidenceIds.length) throw new Error("At least one retained acceptance-evidence record is required.");
       for (const id of acceptanceEvidenceIds) {
         const evidence = await getRetainedRecord("evidence", id) ?? await getRetainedRecord("attachment", id);

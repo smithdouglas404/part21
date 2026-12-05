@@ -84,3 +84,32 @@ export function validateSkillContractPayload(payload: unknown, executableRoutes:
   for (const field of ARRAY_FIELDS) stringArray(skill[field], field);
   return { id, route, questionCount: questions.length, requiredEvidence: stringArray(skill.requiredEvidence, "requiredEvidence") };
 }
+
+/**
+ * The audit phase guide is a controlled method document, not a runtime skill. It is deliberately
+ * excluded from the executable skill contract because it has no route, agent question set or human
+ * gate of its own; the phase skills carry those. It still needs a real schema and a qualified owner
+ * review, so this validator checks the ordered phases and the Part 21 / Appendix B bindings that
+ * downstream baseline and method code rely on.
+ */
+export function validatePhaseGuidePayload(payload: unknown): { name: string; phaseCount: number } {
+  if (!payload || typeof payload !== "object" || Array.isArray(payload)) throw new Error("A phase-guide payload must be a JSON object.");
+  const guide = payload as Record<string, unknown>;
+  const name = requiredString(guide.name, "name");
+  requiredString(guide.description, "description");
+  stringArray(guide.part21Sections, "part21Sections");
+  stringArray(guide.appendixBCriteria, "appendixBCriteria");
+  const phases = Object.entries(guide)
+    .filter(([key]) => /^\d+$/.test(key))
+    .sort(([a], [b]) => Number(a) - Number(b));
+  if (!phases.length) throw new Error("The phase guide must contain at least one ordered phase.");
+  for (const [key, value] of phases) {
+    if (!value || typeof value !== "object" || Array.isArray(value)) throw new Error(`Phase ${key} must be an object.`);
+    const phase = value as Record<string, unknown>;
+    requiredString(phase.id, `phases[${key}].id`);
+    requiredString(phase.label, `phases[${key}].label`);
+    requiredString(phase.short, `phases[${key}].short`);
+    requiredString(phase.description, `phases[${key}].description`);
+  }
+  return { name, phaseCount: phases.length };
+}
