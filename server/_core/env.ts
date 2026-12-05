@@ -5,12 +5,4 @@ export const ENV = {
   get databaseUrl() { return process.env.DATABASE_URL ?? ""; },
   get ownerOpenId() { return process.env.OWNER_OPEN_ID ?? ""; },
   get isProduction() { return process.env.NODE_ENV === "production"; },
-  // OpenAI-compatible chat-completions endpoint. Defaults to Anthropic's
-  // OpenAI-compatible API when ANTHROPIC_API_KEY is set, else OpenAI.
-  get llmApiUrl() {
-    if (process.env.LLM_API_URL) return process.env.LLM_API_URL;
-    if (process.env.ANTHROPIC_API_KEY) return "https://api.anthropic.com/v1";
-    return "https://api.openai.com/v1";
-  },
-  get llmApiKey() { return process.env.LLM_API_KEY ?? process.env.ANTHROPIC_API_KEY ?? process.env.OPENAI_API_KEY ?? ""; },
 };

@@ -1,4 +1,4 @@
-import { ENV } from "./env";
+import { nasikoConfigured, nasikoRouterBase, nasikoRouterToken } from "./nasiko";
 
 export type Role = "system" | "user" | "assistant" | "tool" | "function";
 
@@ -212,14 +212,12 @@ const normalizeToolChoice = (
   return toolChoice;
 };
 
-const platformApiBase = () => {
-  return ENV.llmApiUrl.replace(/\/$/, "");
-};
+const platformApiBase = () => nasikoRouterBase();
 const resolveApiUrl = () => `${platformApiBase()}/chat/completions`;
 
 const assertApiKey = () => {
-  if (!ENV.llmApiKey) {
-    throw new Error("No model provider key is configured (set ANTHROPIC_API_KEY, OPENAI_API_KEY or LLM_API_KEY)");
+  if (!nasikoConfigured()) {
+    throw new Error("AI is not connected: an administrator must connect Nasiko and add a provider key.");
   }
 };
 
@@ -362,7 +360,9 @@ export async function invokeLLM(params: InvokeParams): Promise<InvokeResult> {
     messages: messages.map(normalizeMessage),
   };
 
-  payload.model = model || process.env.PART21_LLM_MODEL || (process.env.ANTHROPIC_API_KEY && !process.env.LLM_API_URL ? "claude-haiku-4-5" : "gpt-4.1-mini");
+  // Nasiko routes by the model configuration the administrator chose; a
+  // model named here is only a hint when no configuration is attached.
+  payload.model = model || process.env.PART21_LLM_MODEL || "default";
 
   if (tools && tools.length > 0) {
     payload.tools = tools;
@@ -403,7 +403,7 @@ export async function invokeLLM(params: InvokeParams): Promise<InvokeResult> {
     method: "POST",
     headers: {
       "content-type": "application/json",
-      authorization: `Bearer ${ENV.llmApiKey}`,
+      authorization: `Bearer ${await nasikoRouterToken()}`,
     },
     body: JSON.stringify(payload),
   });
@@ -436,7 +436,7 @@ export async function listLLMModels(): Promise<ModelsResponse> {
   const url = `${platformApiBase()}/models`;
 
   const response = await fetchWithBackoff(url, {
-    headers: { authorization: `Bearer ${ENV.llmApiKey}` },
+    headers: { authorization: `Bearer ${await nasikoRouterToken()}` },
   });
 
   if (!response.ok) {

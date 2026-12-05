@@ -7,6 +7,7 @@ import type { Request, Response } from "express";
 import { createServer } from "http";
 import { createExpressMiddleware } from "@trpc/server/adapters/express";
 import { registerOAuthRoutes } from "./oauth";
+import { registerNasikoRoutes } from "./nasiko";
 import { publicPlatformScript } from "./publicConfig";
 import { appRouter } from "../routers";
 import { callMcpTool, getMcpManifest } from "../mcp";
@@ -1488,6 +1489,7 @@ async function startServer() {
   }));
 
   registerOAuthRoutes(app);
+  registerNasikoRoutes(app);
   // tRPC API
   app.use(
     "/api/trpc",
