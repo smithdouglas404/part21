@@ -59,7 +59,8 @@ export function serveStatic(app: Express) {
     );
   }
 
-  app.use(express.static(distPath));
+  // HTML pages are always revalidated so a deploy is seen at once; hashed assets can be cached.
+  app.use(express.static(distPath, { setHeaders(res, filePath) { if (filePath.endsWith(".html")) res.setHeader("Cache-Control", "no-cache"); } }));
 
   // the app's not-found page keeps a real 404 status for crawlers
   app.get("/404", (_req, res) => {
