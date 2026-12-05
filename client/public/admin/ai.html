@@ -16,6 +16,8 @@
       <a href="#company" data-tab="company">Company key</a>
       <a href="#usage" data-tab="usage">Usage &amp; chargeback</a>
       <a href="#voice" data-tab="voice">Voice</a>
+      <a href="#approvals" data-tab="approvals">Approvals</a>
+      <a href="#nasiko" data-tab="nasiko">Nasiko</a>
       <a href="/">Back to the app</a>
     </nav>
     <div class="msg" id="pageError" role="alert"></div>
@@ -92,7 +94,7 @@
     <div id="tab-voice" hidden>
       <section>
         <h2>Advisor voice (ElevenLabs)</h2>
-        <p class="muted">The Part 21 Advisor reads answers aloud and listens in hands-free conversations with ElevenLabs. This key is the company's: everyone's voice use is recorded against their name under Usage &amp; chargeback. Without a key, the Advisor falls back to the browser's built-in voice.</p>
+        <p class="muted">The Part 21 Advisor reads answers aloud and listens in hands-free conversations with ElevenLabs. This key is the company's: everyone's voice use is recorded against their name under Usage &amp; chargeback. Voice works only with this key: until it is added, the Advisor's read-aloud and spoken input are off.</p>
         <p id="voiceState" class="muted">Checking…</p>
         <form id="voiceForm" novalidate>
           <label for="vKey">ElevenLabs API key</label>
@@ -106,6 +108,50 @@
           <div class="row" style="margin-top:14px"><button id="saveVoiceBtn" type="submit">Save voice settings</button><button class="secondary" id="testVoiceBtn" type="button">Play a test sentence</button><button class="secondary" id="removeVoiceBtn" type="button">Remove key</button></div>
           <div class="msg" id="voiceMsg" role="status"></div>
         </form>
+      </section>
+    </div>
+
+
+    <div id="tab-approvals" hidden>
+      <section>
+        <h2>Pending approvals</h2>
+        <p class="muted">Drafts of governed skills, the business calendar and other controlled settings wait here until a qualified reviewer approves them. Approving records your review and makes the draft the active version; the version it replaces is retired, never deleted. Nasiko is told about approved skills straight away.</p>
+        <div id="apYou" class="stat" style="margin:14px 0"></div>
+        <div class="msg" id="apMsg" role="status"></div>
+      </section>
+      <section id="apQualSection" hidden>
+        <h2>Your reviewer qualification</h2>
+        <p class="muted">Approvals need a named person with a retained qualification record (for example a training certificate, a Part 21 qualification or your appointment as QA lead). The document is stored as evidence on the audit you choose.</p>
+        <form id="apQualForm" novalidate>
+          <label for="apQualAudit">Audit that keeps the record</label><select id="apQualAudit"></select>
+          <label for="apQualFile">Qualification document</label><input id="apQualFile" type="file" />
+          <label for="apQualBasis">What it shows</label><input id="apQualBasis" placeholder="For example: QA lead appointment letter, Part 21 evaluator training 2026" />
+          <label for="apQualUntil">Qualified until</label><input id="apQualUntil" type="date" />
+          <div class="row" style="margin-top:14px"><button id="apQualBtn" type="submit">Record my qualification</button></div>
+        </form>
+      </section>
+      <section>
+        <h2>Drafts waiting</h2>
+        <div id="apList"></div>
+        <form id="apDecide" novalidate style="margin-top:14px">
+          <label for="apEvAudit">Acceptance evidence: audit that keeps it</label><select id="apEvAudit"></select>
+          <label for="apEvFile">Acceptance evidence document (what you checked the drafts against)</label><input id="apEvFile" type="file" multiple />
+          <p class="hint">For example the traceability document or test results. Several files are fine.</p>
+          <label for="apRationale">Your review rationale</label><textarea id="apRationale" rows="3" style="width:100%"></textarea>
+          <div class="row" style="margin-top:14px"><button id="apApprove" type="button">Approve and activate selected</button><button class="secondary" id="apReject" type="button">Reject selected</button></div>
+          <div class="msg" id="apDecideMsg" role="status"></div>
+        </form>
+      </section>
+    </div>
+
+    <div id="tab-nasiko" hidden>
+      <section>
+        <h2>Nasiko connection</h2>
+        <p class="muted">What Nasiko knows about Part 21: the agent card (its skills) and the tool catalog it reads from our MCP server. Check status reads it now; Refresh makes Nasiko re-read the card and brings the tool catalog up to date.</p>
+        <div class="stats" id="nkStats" style="margin-top:14px"></div>
+        <p id="nkDetail" class="muted"></p>
+        <div class="row" style="margin-top:14px"><button id="nkCheck" type="button">Check status</button><button class="secondary" id="nkRefresh" type="button">Refresh Nasiko now</button></div>
+        <div class="msg" id="nkMsg" role="status"></div>
       </section>
     </div>
 
@@ -144,10 +190,10 @@
 
       function selectTab() {
         var tab = (location.hash || "#people").slice(1);
-        if (["people", "company", "usage", "voice"].indexOf(tab) < 0) tab = "people";
-        ["people", "company", "usage", "voice"].forEach(function (t) { $("tab-" + t).hidden = t !== tab; });
+        if (["people", "company", "usage", "voice", "approvals", "nasiko"].indexOf(tab) < 0) tab = "people";
+        ["people", "company", "usage", "voice", "approvals", "nasiko"].forEach(function (t) { $("tab-" + t).hidden = t !== tab; });
         document.querySelectorAll("nav.tabs a[data-tab]").forEach(function (a) { a.classList.toggle("active", a.dataset.tab === tab); });
-        if (!loaded[tab]) { loaded[tab] = true; ({ people: loadPeople, company: loadCompany, usage: loadUsage, voice: loadVoice })[tab](); }
+        if (!loaded[tab]) { loaded[tab] = true; ({ people: loadPeople, company: loadCompany, usage: loadUsage, voice: loadVoice, approvals: loadApprovals, nasiko: loadNasiko })[tab](); }
       }
       window.addEventListener("hashchange", selectTab);
 
@@ -255,6 +301,64 @@
         finally { btn.disabled = false; }
       });
 
+
+      // Approvals
+      var apData = null;
+      function b64(file) { return new Promise(function (resolve, reject) { var r = new FileReader(); r.onerror = function () { reject(new Error("Couldn't read " + file.name)); }; r.onload = function () { resolve(String(r.result).split(",")[1] || ""); }; r.readAsDataURL(file); }); }
+      function esc(v) { return String(v == null ? "" : v).replace(/[&<>"]/g, function (c) { return { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]; }); }
+      function fillAudits(sel, audits) { sel.innerHTML = ""; audits.filter(function (a) { return !a.demo; }).concat(audits.filter(function (a) { return a.demo; })).forEach(function (a) { var o = document.createElement("option"); o.value = a.id; o.textContent = a.id + " · " + a.title + (a.demo ? " (demo)" : ""); sel.appendChild(o); }); }
+      function changeText(c) { var path = c.path || c.field || c.key || ""; var kind = c.kind || c.type || c.op || "changed"; return esc(kind + " " + path); }
+      async function loadApprovals() {
+        A.clear($("apMsg"));
+        try {
+          apData = await A.call("/api/admin/approvals");
+          var you = apData.you;
+          $("apYou").innerHTML = "<div class='label'>Reviewer</div><div style='font-size:16px;margin-top:4px'>" + esc(you.name) + (you.qualified ? " · qualified until " + esc(String(you.qualifiedUntil).slice(0, 10)) : "") + "</div>" + (you.blockers.length ? "<ul class='muted' style='margin:8px 0 0 18px'>" + you.blockers.map(function (b) { return "<li>" + esc(b) + "</li>"; }).join("") + "</ul>" : "<p class='muted' style='margin:6px 0 0'>You can approve.</p>");
+          $("apQualSection").hidden = you.qualified;
+          fillAudits($("apQualAudit"), apData.audits); fillAudits($("apEvAudit"), apData.audits);
+          var list = apData.pending;
+          $("apList").innerHTML = list.length ? list.map(function (d, i) {
+            return "<div class='config'><label class='check' style='margin:0;align-items:flex-start'><input type='checkbox' data-i='" + i + "' " + (d.youWroteIt || d.problem ? "disabled" : "checked") + " /><span><strong>" + esc(d.title) + "</strong> <span class='badge muted-badge'>" + esc(d.kind) + "</span><br><span class='muted'>" + esc(d.configId) + " · draft " + esc(d.version) + (d.activeVersion ? " replaces active " + esc(d.activeVersion) : " (new)") + " · proposed by " + esc(d.createdBy) + " " + esc(String(d.createdAt || "").slice(0, 10)) + (d.youWroteIt ? " · you wrote this, so someone else must approve it" : "") + "</span>" + (d.problem ? "<br><span style='color:#ffc2cc'>Can't be approved as written: " + esc(d.problem) + "</span>" : "<br><span style='color:#b9f3cc'>Passes the activation checks</span>") + (d.changes && d.changes.length ? "<details><summary class='muted'>" + d.changes.length + " change(s)</summary><ul class='muted'>" + d.changes.map(function (c) { return "<li>" + changeText(c) + "</li>"; }).join("") + "</ul></details>" : "") + "</span></label></div>";
+          }).join("") : "<p class='muted'>Nothing is waiting for approval.</p>";
+        } catch (e) { A.show($("apMsg"), "error", e.message); }
+      }
+      $("apQualForm").addEventListener("submit", async function (ev) {
+        ev.preventDefault(); var btn = $("apQualBtn"); btn.disabled = true; A.clear($("apMsg"));
+        try {
+          var file = $("apQualFile").files[0]; if (!file) throw new Error("Attach your qualification document.");
+          await A.call("/api/admin/approvals/qualification", "POST", { auditId: $("apQualAudit").value, name: file.name, mimeType: file.type || "application/octet-stream", base64: await b64(file), qualifiedUntil: $("apQualUntil").value, basis: $("apQualBasis").value });
+          A.show($("apMsg"), "ok", "Qualification recorded."); await loadApprovals();
+        } catch (e) { A.show($("apMsg"), "error", e.message); } finally { btn.disabled = false; }
+      });
+      async function decide(decision) {
+        A.clear($("apDecideMsg"));
+        var picked = Array.prototype.slice.call(document.querySelectorAll("#apList input[type=checkbox]:checked")).map(function (c) { var d = apData.pending[Number(c.dataset.i)]; return { kind: d.kind, configId: d.configId, version: d.version, expectedSha256: d.sourceSha256 }; });
+        var buttons = [$("apApprove"), $("apReject")]; buttons.forEach(function (b) { b.disabled = true; });
+        try {
+          if (!picked.length) throw new Error("Select at least one draft.");
+          var files = Array.prototype.slice.call($("apEvFile").files); if (!files.length) throw new Error("Attach the acceptance evidence you checked the drafts against.");
+          var ids = [];
+          for (var i = 0; i < files.length; i++) { var r = await A.call("/api/admin/approvals/evidence", "POST", { auditId: $("apEvAudit").value, name: files[i].name, mimeType: files[i].type || "application/octet-stream", base64: await b64(files[i]) }); ids.push(r.evidenceId); }
+          var out = await A.call("/api/admin/approvals/decide", "POST", { items: picked, decision: decision, rationale: $("apRationale").value, acceptanceEvidenceIds: ids });
+          var failed = out.results.filter(function (r) { return !r.ok; });
+          A.show($("apDecideMsg"), failed.length ? "error" : "ok", (out.results.length - failed.length) + " of " + out.results.length + (decision === "approve" ? " approved and activated." : " rejected.") + (failed.length ? " Not done: " + failed.map(function (f) { return f.configId + " (" + f.error + ")"; }).join("; ") : ""));
+          await loadApprovals();
+        } catch (e) { A.show($("apDecideMsg"), "error", e.message); } finally { buttons.forEach(function (b) { b.disabled = false; }); }
+      }
+      $("apApprove").addEventListener("click", function () { decide("approve"); });
+      $("apReject").addEventListener("click", function () { decide("reject"); });
+
+      // Nasiko
+      function showNasiko(d) {
+        var st = d.status || (d.catalog) || null, n = d.nasiko || {};
+        var box = $("nkStats"); box.innerHTML = "";
+        [A.stat("Connected", n.connected ? "Yes" : "No"), A.stat("Tools in Nasiko", st ? st.listed + " of " + st.ours : "—"), A.stat("Tool catalog", st ? (st.caughtUp ? "Up to date" : "Behind") : "Not checked")].forEach(function (el) { box.appendChild(el); });
+        $("nkDetail").textContent = st ? ("Last checked " + new Date(st.at).toLocaleString() + " · " + (st.action === "recreated" ? "refreshed by recreating the Part 21 connector" : "checked") + (st.missing && st.missing.length ? " · missing: " + st.missing.join(", ") : "")) : "Not checked yet since the last restart.";
+      }
+      async function loadNasiko() { try { showNasiko(await A.call("/api/admin/nasiko/catalog")); } catch (e) { A.show($("nkMsg"), "error", e.message); } }
+      $("nkCheck").addEventListener("click", async function () { var b = $("nkCheck"); b.disabled = true; A.clear($("nkMsg")); try { showNasiko(await A.call("/api/admin/nasiko/catalog")); A.show($("nkMsg"), "ok", "Status read."); } catch (e) { A.show($("nkMsg"), "error", e.message); } finally { b.disabled = false; } });
+      $("nkRefresh").addEventListener("click", async function () { var b = $("nkRefresh"); b.disabled = true; A.clear($("nkMsg")); A.show($("nkMsg"), "ok", "Refreshing… this can take up to a minute."); try { var r = await A.call("/api/admin/nasiko/refresh", "POST", {}); showNasiko({ status: r.catalog, nasiko: { connected: true } }); A.show($("nkMsg"), "ok", "Nasiko re-read the agent card" + (r.card && r.card.skills ? " (" + r.card.skills + " skills)" : "") + "; tool catalog " + (r.catalog.caughtUp ? "is up to date: " : "is still behind: ") + r.catalog.listed + " of " + r.catalog.ours + " tools."); } catch (e) { A.show($("nkMsg"), "error", e.message); } finally { b.disabled = false; } });
+
       // Voice
       function showVoice(d) {
         $("voiceState").textContent = d.enabled ? "On. Key ending " + (d.keyLast4 || "????") + ", voice " + d.voiceId + "." : "Off. Add an ElevenLabs key to turn on the Advisor voice.";
@@ -270,7 +374,7 @@
         finally { btn.disabled = false; }
       });
       $("removeVoiceBtn").addEventListener("click", async function () {
-        try { showVoice(await A.call("/api/admin/voice", "POST", { removeKey: true })); A.show($("voiceMsg"), "ok", "Key removed. The Advisor now uses the browser voice."); }
+        try { showVoice(await A.call("/api/admin/voice", "POST", { removeKey: true })); A.show($("voiceMsg"), "ok", "Key removed. Voice is off until a key is added."); }
         catch (e) { A.show($("voiceMsg"), "error", e.message); }
       });
       $("testVoiceBtn").addEventListener("click", async function () {

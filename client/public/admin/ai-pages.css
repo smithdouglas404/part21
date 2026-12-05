@@ -9,8 +9,8 @@ h2 { font-size: 16px; margin: 0 0 12px; font-weight: 600; }
 .lead { color: #a9bccd; margin: 0 0 24px; max-width: 70ch; }
 section { background: #0f1a27; border: 1px solid #1f2f42; border-radius: 12px; padding: 20px; margin-bottom: 18px; }
 label { display: block; font-size: 13px; color: #a9bccd; margin: 14px 0 6px; }
-input, select { width: 100%; padding: 11px 12px; border-radius: 8px; border: 1px solid #2a3d53; background: #09111b; color: #e6eef5; font: inherit; }
-input:focus, select:focus { outline: 2px solid #52d6e6; outline-offset: 1px; border-color: #52d6e6; }
+input, select, textarea { width: 100%; box-sizing: border-box; padding: 11px 12px; border-radius: 8px; border: 1px solid #2a3d53; background: #09111b; color: #e6eef5; font: inherit; }
+input:focus, select:focus, textarea:focus { outline: 2px solid #52d6e6; outline-offset: 1px; border-color: #52d6e6; }
 .row { display: flex; gap: 10px; flex-wrap: wrap; align-items: center; }
 .grid2 { display: grid; grid-template-columns: 1fr 1fr; gap: 0 14px; }
 @media (max-width: 640px) { .grid2 { grid-template-columns: 1fr; } }
@@ -43,3 +43,6 @@ nav.tabs { display: flex; gap: 6px; flex-wrap: wrap; margin: 0 0 18px; }
 nav.tabs a { padding: 8px 14px; border-radius: 999px; border: 1px solid #2a3d53; text-decoration: none; color: #a9bccd; font-size: 14px; }
 nav.tabs a.active { background: #52d6e6; color: #071218; border-color: #52d6e6; }
 [hidden] { display: none !important; }
+details summary { cursor: pointer; margin-top: 6px; }
+details ul { margin: 6px 0 0 18px; padding: 0; }
+input[type="file"] { padding: 8px; }
