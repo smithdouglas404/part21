@@ -642,6 +642,12 @@ async function startServer() {
   app.post("/api/admin/approvals/qualification", hitlRoute(async req => (await import("../approvals")).recordQualification(requireWritePrincipal(), req.body ?? {})));
   app.post("/api/admin/approvals/evidence", hitlRoute(async req => (await import("../approvals")).fileAcceptanceEvidence(requireWritePrincipal(), req.body ?? {})));
   app.post("/api/admin/approvals/decide", hitlRoute(async req => (await import("../approvals")).decideDrafts(requireWritePrincipal(), req.body ?? {})));
+  app.get("/api/admin/consoles", hitlRoute(async () => {
+    const principal = currentPrincipal();
+    if (!principal.isAdmin) throw Object.assign(new Error("Administrators only."), { status: 403 });
+    const pub = (v?: string) => (v ? (/^https?:\/\//.test(v) ? v : `https://${v}`).replace(/\/$/, "") : null);
+    return { ok: true, dify: pub(process.env.DIFY_PUBLIC_URL), nasiko: pub(process.env.NASIKO_PUBLIC_URL) };
+  }));
   app.get("/api/admin/nasiko/catalog", hitlRoute(async () => {
     const principal = currentPrincipal();
     if (!principal.isAdmin) throw Object.assign(new Error("Administrators only."), { status: 403 });

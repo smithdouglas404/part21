@@ -21,6 +21,7 @@
       <a href="#dify" data-tab="dify">Dify</a>
       <a href="/">Back to the app</a>
     </nav>
+    <p class="consoles" id="consoles" hidden>Open the consoles: <a id="lnDify" target="_blank" rel="noopener">Dify (case flows)</a> · <a id="lnNasiko" target="_blank" rel="noopener">Nasiko (agents, flows, LLM router)</a></p>
     <div class="msg" id="pageError" role="alert"></div>
 
     <div id="tab-people" hidden>
@@ -118,6 +119,7 @@
         <h2>Dify flows</h2>
         <p class="muted">Dify runs the case flows: which stage comes next, which skill or agent runs, and who the case is waiting for. People keep working here; every Part 21 rule and every sign-off stays in this app. Two keys connect the two, and only you handle them.</p>
         <p id="dfState" class="muted">Checking…</p>
+        <p class="muted">Console: <a class="lnDify" target="_blank" rel="noopener">open Dify</a> (sign in with your Dify account).</p>
         <h3>1. The token Dify uses to call this app</h3>
         <p class="muted">Create it here, then in Dify open <b>Integrations → MCP → Add MCP Server (HTTP)</b> and enter: server URL <code id="dfMcpUrl"></code>, name <b>Part 21 Assurance OS</b>, server identifier <b>part21</b>, and under <b>Headers</b> add <code>Authorization</code> with the value <code>Bearer</code> followed by a space and the token. The token has an engineering role, no audits of its own, and can never sign or decide.</p>
         <div class="row"><button id="dfTokenBtn" type="button">Create Dify's token</button></div>
@@ -177,6 +179,7 @@
         <div class="stats" id="nkStats" style="margin-top:14px"></div>
         <p id="nkDetail" class="muted"></p>
         <div class="row" style="margin-top:14px"><button id="nkCheck" type="button">Check status</button><button class="secondary" id="nkRefresh" type="button">Refresh Nasiko now</button></div>
+        <p class="muted">Console: <a class="lnNasiko" target="_blank" rel="noopener">open Nasiko</a>. Its Flows and Sessions pages fill in when someone uses an AI feature here (the Advisor, a draft, a screening).</p>
         <div class="msg" id="nkMsg" role="status"></div>
       </section>
     </div>
@@ -377,6 +380,16 @@
       }
       $("apApprove").addEventListener("click", function () { decide("approve"); });
       $("apReject").addEventListener("click", function () { decide("reject"); });
+
+      // Console links
+      A.call("/api/admin/consoles").then(function (c) {
+        [["dify", c.dify], ["nasiko", c.nasiko]].forEach(function (pair) {
+          var url = pair[1], cls = pair[0] === "dify" ? "lnDify" : "lnNasiko";
+          var els = [$(cls)].concat([].slice.call(document.querySelectorAll("." + cls)));
+          els.forEach(function (a) { if (!a) return; if (url) { a.href = url; a.textContent = a.textContent; } else { a.removeAttribute("href"); a.textContent += " (address not set)"; } });
+        });
+        $("consoles").hidden = false;
+      }).catch(function () {});
 
       // Nasiko
       function showNasiko(d) {

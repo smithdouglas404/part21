@@ -46,3 +46,5 @@ nav.tabs a.active { background: #52d6e6; color: #071218; border-color: #52d6e6; 
 details summary { cursor: pointer; margin-top: 6px; }
 details ul { margin: 6px 0 0 18px; padding: 0; }
 input[type="file"] { padding: 8px; }
+.consoles { margin: 0 0 14px; font-size: 14px; color: #8aa1b5; }
+.consoles a, .lnDify, .lnNasiko { color: #9cc9ff; }
