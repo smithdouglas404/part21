@@ -7,19 +7,15 @@
   "rewrites": [
     {
       "source": "/api/:path*",
-      "destination": "https://part21ops-l6crvfht.manus.space/api/:path*"
+      "destination": "https://part21-app-production.up.railway.app/api/:path*"
     },
     {
       "source": "/mcp",
-      "destination": "https://part21ops-l6crvfht.manus.space/mcp"
+      "destination": "https://part21-app-production.up.railway.app/mcp"
     },
     {
       "source": "/mcp/:path*",
-      "destination": "https://part21ops-l6crvfht.manus.space/mcp/:path*"
-    },
-    {
-      "source": "/manus-storage/:path*",
-      "destination": "https://part21ops-l6crvfht.manus.space/manus-storage/:path*"
+      "destination": "https://part21-app-production.up.railway.app/mcp/:path*"
     },
     {
       "source": "/(.*)",

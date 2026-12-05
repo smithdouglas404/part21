@@ -1,69 +1,151 @@
-import { COOKIE_NAME, ONE_YEAR_MS, OAUTH_STATE_COOKIE, decodeOAuthState } from "@shared/const";
-import { parse as parseCookieHeader } from "cookie";
-import type { Express, Request, Response } from "express";
+// Self-hosted sign-in for Part 21 Assurance OS.
+//
+// Identities stay in the application's own `users` table (existing rows keep
+// their openId, role and audit grants). Passwords live in `user_credentials`,
+// hashed with scrypt. No external identity provider is involved.
+//
+// First-time password setup (and resets) require PART21_SETUP_CODE, an
+// operator secret set on the hosting service. Without it, setup is disabled.
+import { COOKIE_NAME, ONE_YEAR_MS } from "@shared/const";
+import { randomBytes, scrypt as scryptCb, timingSafeEqual } from "node:crypto";
+import { promisify } from "node:util";
+import { sql } from "drizzle-orm";
+import express, { type Express, type Request, type Response } from "express";
+import { users } from "../../drizzle/schema";
 import * as db from "../db";
 import { getSessionCookieOptions } from "./cookies";
 import { sdk } from "./sdk";
 
-function getQueryParam(req: Request, key: string): string | undefined {
-  const value = req.query[key];
-  return typeof value === "string" ? value : undefined;
+const scrypt = promisify(scryptCb) as (pw: string, salt: Buffer, len: number) => Promise<Buffer>;
+const MIN_PASSWORD = 12;
+let tableReady: Promise<void> | null = null;
+
+function ensureCredentialTable() {
+  if (!tableReady) {
+    tableReady = (async () => {
+      const conn = await db.getDb();
+      await conn.execute(sql`CREATE TABLE IF NOT EXISTS user_credentials (
+        userId INT NOT NULL PRIMARY KEY,
+        passwordHash VARCHAR(255) NOT NULL,
+        updatedAt TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP
+      )`);
+    })().catch(error => { tableReady = null; throw error; });
+  }
+  return tableReady;
+}
+
+async function hashPassword(password: string) {
+  const salt = randomBytes(16);
+  const key = await scrypt(password, salt, 64);
+  return `scrypt$${salt.toString("hex")}$${key.toString("hex")}`;
+}
+
+async function verifyPassword(password: string, stored: string) {
+  const [scheme, saltHex, keyHex] = stored.split("$");
+  if (scheme !== "scrypt" || !saltHex || !keyHex) return false;
+  const expected = Buffer.from(keyHex, "hex");
+  const actual = await scrypt(password, Buffer.from(saltHex, "hex"), expected.length);
+  return timingSafeEqual(actual, expected);
+}
+
+function safeEqual(a: string, b: string) {
+  const left = Buffer.from(a);
+  const right = Buffer.from(b);
+  return left.length === right.length && timingSafeEqual(left, right);
+}
+
+// Small in-memory throttle: 10 attempts per IP per 15 minutes.
+const attempts = new Map<string, { count: number; resetAt: number }>();
+function throttled(req: Request) {
+  const key = req.ip ?? "unknown";
+  const now = Date.now();
+  const entry = attempts.get(key);
+  if (!entry || entry.resetAt < now) {
+    attempts.set(key, { count: 1, resetAt: now + 15 * 60_000 });
+    return false;
+  }
+  entry.count += 1;
+  return entry.count > 10;
+}
+
+async function findUserByEmail(email: string) {
+  const conn = await db.getDb();
+  const rows = await conn.select().from(users).where(sql`LOWER(${users.email}) = ${email}`).limit(1);
+  return rows[0];
+}
+
+async function getHash(userId: number) {
+  const conn = await db.getDb();
+  const [rows] = (await conn.execute(sql`SELECT passwordHash FROM user_credentials WHERE userId = ${userId}`)) as any;
+  return (rows?.[0]?.passwordHash as string | undefined) ?? undefined;
+}
+
+async function issueSession(req: Request, res: Response, user: { openId: string; name: string | null }) {
+  await db.upsertUser({ openId: user.openId, loginMethod: "password", lastSignedIn: new Date() });
+  const token = await sdk.createSessionToken(user.openId, { name: user.name ?? "", expiresInMs: ONE_YEAR_MS });
+  res.cookie(COOKIE_NAME, token, { ...getSessionCookieOptions(req), maxAge: ONE_YEAR_MS });
+}
+
+function readCredentials(req: Request) {
+  const email = typeof req.body?.email === "string" ? req.body.email.trim().toLowerCase() : "";
+  const password = typeof req.body?.password === "string" ? req.body.password : "";
+  return { email, password };
 }
 
 export function registerOAuthRoutes(app: Express) {
-  app.get("/api/oauth/callback", async (req: Request, res: Response) => {
-    const code = getQueryParam(req, "code");
-    const state = getQueryParam(req, "state");
+  const json = express.json({ limit: "16kb" });
 
-    if (!code || !state) {
-      res.status(400).json({ error: "code and state are required" });
-      return;
-    }
-
-    // CSRF guard: the nonce in `state` must match the one-time cookie that
-    // startLogin set in the browser that began this login. An attacker can
-    // forge `state`, but cannot plant this cookie in the victim's browser.
-    const { nonce } = decodeOAuthState(state);
-    const expectedNonce = parseCookieHeader(req.headers.cookie ?? "")[OAUTH_STATE_COOKIE];
-    if (!nonce || nonce !== expectedNonce) {
-      res.status(403).json({ error: "invalid oauth state" });
-      return;
-    }
-    res.clearCookie(OAUTH_STATE_COOKIE, { path: "/", secure: true, sameSite: "none" });
-
+  app.post("/api/auth/login", json, async (req, res) => {
     try {
-      const tokenResponse = await sdk.exchangeCodeForToken(code, state);
-      const userInfo = await sdk.getUserInfo(tokenResponse.accessToken);
-
-      if (!userInfo.openId) {
-        res.status(400).json({ error: "openId missing from user info" });
-        return;
+      if (throttled(req)) return res.status(429).json({ ok: false, error: "Too many attempts. Try again in 15 minutes." });
+      const { email, password } = readCredentials(req);
+      if (!email || !password) return res.status(400).json({ ok: false, error: "Email and password are required." });
+      await ensureCredentialTable();
+      const user = await findUserByEmail(email);
+      const hash = user ? await getHash(user.id) : undefined;
+      if (!user || !hash || !(await verifyPassword(password, hash))) {
+        return res.status(401).json({ ok: false, error: "Email or password is incorrect, or no password has been set for this account." });
       }
-
-      // The application directory owns the display name after the first registration. A
-      // subsequent OAuth sign-in must not silently reset a name an administrator has changed.
-      const existing = await db.getUserByOpenId(userInfo.openId);
-      const displayName = existing?.name || userInfo.name || "";
-      await db.upsertUser({
-        openId: userInfo.openId,
-        name: displayName || null,
-        email: userInfo.email ?? existing?.email ?? null,
-        loginMethod: userInfo.loginMethod ?? userInfo.platform ?? null,
-        lastSignedIn: new Date(),
-      });
-
-      const sessionToken = await sdk.createSessionToken(userInfo.openId, {
-        name: displayName,
-        expiresInMs: ONE_YEAR_MS,
-      });
-
-      const cookieOptions = getSessionCookieOptions(req);
-      res.cookie(COOKIE_NAME, sessionToken, { ...cookieOptions, maxAge: ONE_YEAR_MS });
-
-      res.redirect(302, "/");
+      await issueSession(req, res, user);
+      return res.json({ ok: true });
     } catch (error) {
-      console.error("[OAuth] Callback failed", error instanceof Error ? error.message : "unknown error");
-      res.status(500).json({ error: "OAuth callback failed" });
+      console.error("[Auth] login failed", error instanceof Error ? error.message : error);
+      return res.status(500).json({ ok: false, error: "Sign-in failed." });
+    }
+  });
+
+  // Sets (or resets) a password for an existing user. When the user table is
+  // empty, the first setup creates that account as the administrator.
+  app.post("/api/auth/setup", json, async (req, res) => {
+    try {
+      if (throttled(req)) return res.status(429).json({ ok: false, error: "Too many attempts. Try again in 15 minutes." });
+      const configured = process.env.PART21_SETUP_CODE ?? "";
+      const code = typeof req.body?.setupCode === "string" ? req.body.setupCode.trim() : "";
+      if (!configured) return res.status(403).json({ ok: false, error: "Password setup is disabled on this server." });
+      if (!code || !safeEqual(code, configured)) return res.status(403).json({ ok: false, error: "Setup code is incorrect." });
+      const { email, password } = readCredentials(req);
+      if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) return res.status(400).json({ ok: false, error: "Enter a valid email address." });
+      if (password.length < MIN_PASSWORD) return res.status(400).json({ ok: false, error: `Password must be at least ${MIN_PASSWORD} characters.` });
+      await ensureCredentialTable();
+      const conn = await db.getDb();
+      let user = await findUserByEmail(email);
+      if (!user) {
+        const [countRows] = (await conn.execute(sql`SELECT COUNT(*) AS n FROM users`)) as any;
+        if (Number(countRows?.[0]?.n ?? 0) > 0) {
+          return res.status(404).json({ ok: false, error: "No account uses that email. An administrator must add you first." });
+        }
+        await conn.insert(users).values({ openId: `local_${randomBytes(12).toString("hex")}`, email, name: email.split("@")[0], loginMethod: "password", role: "admin" });
+        user = await findUserByEmail(email);
+      }
+      if (!user) return res.status(500).json({ ok: false, error: "Account could not be created." });
+      const hash = await hashPassword(password);
+      await conn.execute(sql`INSERT INTO user_credentials (userId, passwordHash) VALUES (${user.id}, ${hash}) ON DUPLICATE KEY UPDATE passwordHash = VALUES(passwordHash)`);
+      await issueSession(req, res, user);
+      return res.json({ ok: true });
+    } catch (error) {
+      console.error("[Auth] setup failed", error instanceof Error ? error.message : error);
+      return res.status(500).json({ ok: false, error: "Password setup failed." });
     }
   });
 }
+

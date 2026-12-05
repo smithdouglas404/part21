@@ -1,5 +1,4 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { COOKIE_NAME } from "@shared/const";
 
 export type Row = Record<string, any>;
 export type Principal = {
@@ -26,18 +25,8 @@ export class ApiError extends Error {
   }
 }
 export function authHeaders(): Record<string, string> {
-  try {
-    const prefix = `${COOKIE_NAME}=`;
-    const token = sessionStorage
-      .getItem("manus-cookie")
-      ?.split(";")
-      .find(s => s.trim().startsWith(prefix))
-      ?.trim()
-      .slice(prefix.length);
-    return token ? { Authorization: `Bearer ${token}` } : {};
-  } catch {
-    return {};
-  }
+  // Sessions use the HttpOnly cookie only.
+  return {};
 }
 export function scoped(
   path: string,

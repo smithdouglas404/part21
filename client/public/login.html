@@ -1,0 +1,98 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Sign in · Part 21 Assurance OS</title>
+  <style>
+    :root { color-scheme: dark; }
+    * { box-sizing: border-box; }
+    body { margin: 0; min-height: 100vh; display: grid; place-items: center; background: #09111b; color: #e6eef5;
+      font: 15px/1.5 Inter, system-ui, -apple-system, "Segoe UI", sans-serif; padding: 24px; }
+    main { width: 100%; max-width: 400px; background: #0f1a27; border: 1px solid #1f2f42; border-radius: 12px; padding: 28px; }
+    .brand { font-size: 12px; letter-spacing: .14em; text-transform: uppercase; color: #8aa1b5; margin: 0 0 6px; }
+    h1 { font-size: 22px; margin: 0 0 20px; font-weight: 600; }
+    label { display: block; font-size: 13px; color: #a9bccd; margin: 14px 0 6px; }
+    input { width: 100%; padding: 11px 12px; border-radius: 8px; border: 1px solid #2a3d53; background: #09111b; color: #e6eef5; font: inherit; }
+    input:focus { outline: 2px solid #52d6e6; outline-offset: 1px; border-color: #52d6e6; }
+    button { width: 100%; margin-top: 20px; padding: 12px; border: 0; border-radius: 8px; background: #52d6e6; color: #071218; font: 600 15px Inter, system-ui, sans-serif; cursor: pointer; }
+    button:disabled { opacity: .6; cursor: wait; }
+    .error { display: none; margin-top: 14px; padding: 10px 12px; border-radius: 8px; background: #3a1620; color: #ffc2cc; font-size: 14px; }
+    .switch { margin-top: 18px; font-size: 14px; color: #8aa1b5; text-align: center; }
+    .switch a { color: #52d6e6; cursor: pointer; text-decoration: underline; }
+    .hint { font-size: 13px; color: #8aa1b5; margin: 0 0 4px; }
+    [hidden] { display: none !important; }
+  </style>
+</head>
+<body>
+  <main>
+    <p class="brand">Part 21 Assurance OS</p>
+    <h1 id="title">Sign in</h1>
+    <form id="form" novalidate>
+      <p class="hint" id="setupHint" hidden>First time, or resetting? Enter the setup code from your administrator, then choose a password of at least 12 characters.</p>
+      <label for="email">Email</label>
+      <input id="email" name="email" type="email" autocomplete="username" required />
+      <label for="password">Password</label>
+      <input id="password" name="password" type="password" autocomplete="current-password" required />
+      <div id="setupFields" hidden>
+        <label for="confirm">Confirm password</label>
+        <input id="confirm" type="password" autocomplete="new-password" />
+        <label for="setupCode">Setup code</label>
+        <input id="setupCode" type="password" autocomplete="off" />
+      </div>
+      <button id="submit" type="submit">Sign in</button>
+      <div class="error" id="error" role="alert"></div>
+    </form>
+    <p class="switch" id="switchWrap"><a id="switch">Set or reset your password</a></p>
+  </main>
+  <script>
+    (function () {
+      var setup = false;
+      var $ = function (id) { return document.getElementById(id); };
+      var params = new URLSearchParams(location.search);
+      var next = params.get("next") || "/";
+      if (!next.startsWith("/") || next.startsWith("//")) next = "/";
+
+      function render() {
+        $("title").textContent = setup ? "Set your password" : "Sign in";
+        $("submit").textContent = setup ? "Save password and sign in" : "Sign in";
+        $("setupFields").hidden = !setup;
+        $("setupHint").hidden = !setup;
+        $("password").autocomplete = setup ? "new-password" : "current-password";
+        $("switch").textContent = setup ? "Back to sign in" : "Set or reset your password";
+        showError("");
+      }
+      function showError(msg) { var e = $("error"); e.textContent = msg; e.style.display = msg ? "block" : "none"; }
+
+      $("switch").addEventListener("click", function () { setup = !setup; render(); });
+      $("form").addEventListener("submit", async function (ev) {
+        ev.preventDefault();
+        var email = $("email").value.trim();
+        var password = $("password").value;
+        if (!email || !password) return showError("Enter your email and password.");
+        var body = { email: email, password: password };
+        if (setup) {
+          if (password.length < 12) return showError("Password must be at least 12 characters.");
+          if (password !== $("confirm").value) return showError("The passwords do not match.");
+          body.setupCode = $("setupCode").value.trim();
+          if (!body.setupCode) return showError("Enter the setup code.");
+        }
+        $("submit").disabled = true;
+        try {
+          var res = await fetch(setup ? "/api/auth/setup" : "/api/auth/login", {
+            method: "POST", credentials: "include",
+            headers: { "content-type": "application/json" }, body: JSON.stringify(body)
+          });
+          var data = await res.json().catch(function () { return {}; });
+          if (res.ok && data.ok) { location.replace(next); return; }
+          showError(data.error || "Sign-in failed.");
+        } catch (e) {
+          showError("Could not reach the server. Check your connection and try again.");
+        } finally { $("submit").disabled = false; }
+      });
+      if (params.get("setup") === "1") setup = true;
+      render();
+    })();
+  </script>
+</body>
+</html>

@@ -259,9 +259,6 @@ export default function Home() {
     } catch (error) {
       setLoginError(error instanceof Error ? error.message : String(error));
     } finally {
-      try {
-        sessionStorage.removeItem("manus-cookie");
-      } catch {}
       utilities.auth.me.setData(undefined, null);
       setExpired(true);
       session.refresh();
@@ -280,10 +277,7 @@ export default function Home() {
   const unauthorized =
     expired ||
     (session.error instanceof ApiError && session.error.status === 401);
-  const configured = Boolean(
-    window.__MANUS_CONFIG__?.oauthPortalUrl &&
-      window.__MANUS_CONFIG__?.projectId
-  );
+  const configured = Boolean(window.__APP_CONFIG__?.passwordLogin ?? true);
   return (
     <div className="launch-shell">
       <div className="launch-topbar">
@@ -324,7 +318,7 @@ export default function Home() {
                     }
                   }}
                 >
-                  Sign in with existing application login
+                  Sign in
                 </button>
                 <button className="ghost-button" onClick={refresh}>
                   <RefreshCw size={13} />
@@ -333,9 +327,7 @@ export default function Home() {
               </div>
               {!configured && (
                 <Empty>
-                  The existing OAuth portal / project configuration is not
-                  available. Configure the actual application login; no
-                  substitute authentication is provided.
+                  Sign-in is not available on this server.
                 </Empty>
               )}
               {unauthorized && (

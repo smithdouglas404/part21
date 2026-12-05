@@ -12,7 +12,7 @@ const PACKAGE_ROOT = resolve(BUILD_ROOT, PACKAGE_NAME);
 const SOURCE = resolve(ROOT, "docs/skills/nuclear-part21-audit/source/CLAUDE-SKILL.md");
 const PROVENANCE = resolve(ROOT, "docs/skills/nuclear-part21-audit/source/PROVENANCE.json");
 const METHOD = resolve(ROOT, "content/part21-method.v1.json");
-const PUBLIC_URL = process.env.PART21_PUBLIC_URL || "https://part21ops-l6crvfht.manus.space";
+const PUBLIC_URL = process.env.PART21_PUBLIC_URL || "https://part21-app-production.up.railway.app";
 
 const sha256 = (value: string | Buffer) => createHash("sha256").update(value).digest("hex");
 const read = (path: string) => readFileSync(path, "utf8");

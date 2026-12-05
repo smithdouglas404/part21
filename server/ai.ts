@@ -8,8 +8,8 @@ import { aiAnswerCacheKey, consumeAiQuota, readAiAnswerCache, writeAiAnswerCache
 
 // Preserve the existing live managed invokeLLM route; no Ollama or provider/key simulation.
 export function getAiStatus() {
-  const available = !!process.env.BUILT_IN_FORGE_API_KEY || !!process.env.MANUS_API_KEY;
-  return { mode: available ? "managed-live" : "provider-unconfigured", provider: available ? "managed-invokeLLM" : null, keyStored: false, liveDemoAvailable: available, liveDemoModel: process.env.PART21_LLM_MODEL || "claude-haiku-4-5", sandboxEnvironmentProvider: null, keyStorage: "existing server runtime environment", configuredAt: null, note: "Actual response model and invocation status are recorded per run. No client-supplied key is stored by this module." };
+  const available = !!(process.env.LLM_API_KEY || process.env.ANTHROPIC_API_KEY || process.env.OPENAI_API_KEY);
+  return { mode: available ? "managed-live" : "provider-unconfigured", provider: available ? (process.env.ANTHROPIC_API_KEY ? "anthropic" : "openai-compatible") : null, keyStored: false, liveDemoAvailable: available, liveDemoModel: process.env.PART21_LLM_MODEL || "claude-haiku-4-5", sandboxEnvironmentProvider: null, keyStorage: "existing server runtime environment", configuredAt: null, note: "Actual response model and invocation status are recorded per run. No client-supplied key is stored by this module." };
 }
 export function configureAiProvider(_provider: "openai" | "anthropic", _key: string) {
   return { ok: false, status: getAiStatus(), error: "Provider configuration is managed by the authorized server configuration/secret boundary; no key was stored or provider changed." };
@@ -80,7 +80,7 @@ async function invokeGrounded(run: Awaited<ReturnType<typeof previewAuditSkill>>
     call.completedAt = services.now();
     if (run.durable) await services.recordTool(run.traceId, call);
     const raised = await raiseAuditAlerts(run.auditId, run.findingId ?? null, principal).catch(() => null);
-    const result = { ...run, toolCalls: [...run.toolCalls, call], question, answer: narrative, narrative: narrativeShape(narrative), precedentTraversal, ...(raised ? { alerts: raised.alerts, alertPersist: { inserted: raised.inserted, existing: raised.existing } } : {}), provider: "managed-invokeLLM", model: response.model || null, requestedModel, modelIdentityStatus: response.model ? "response-reported" : "unknown", llmInvoked: true, invocationMode: "live grounded recommendation", groundedContextPacket: packet, usage: response.usage, warning: null, humanReviewRequired: true };
+    const result = { ...run, toolCalls: [...run.toolCalls, call], question, answer: narrative, narrative: narrativeShape(narrative), precedentTraversal, ...(raised ? { alerts: raised.alerts, alertPersist: { inserted: raised.inserted, existing: raised.existing } } : {}), provider: process.env.ANTHROPIC_API_KEY ? "anthropic" : "openai-compatible", model: response.model || null, requestedModel, modelIdentityStatus: response.model ? "response-reported" : "unknown", llmInvoked: true, invocationMode: "live grounded recommendation", groundedContextPacket: packet, usage: response.usage, warning: null, humanReviewRequired: true };
     if (run.durable) await services.finishRun(result);
     return result;
   } catch (error) {
