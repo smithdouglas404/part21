@@ -334,7 +334,7 @@ export async function createNamedPerson(input: any, principal: AssurancePrincipa
   const title = String(input?.title ?? "").trim();
   const roleId = String(input?.roleId ?? "").trim();
   const email = String(input?.email ?? "").trim();
-  const organization = String(input?.organization ?? "Nextera Nuclear").trim();
+  const organization = String(input?.organization ?? process.env.PART21_ORGANIZATION_NAME ?? "").trim();
   if (!name || !title || !roleId) throw new AssuranceAccessError("name, title and roleId are required.", 400);
   if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)) throw new AssuranceAccessError("A valid email address is required for the directory entry.", 400);
   const roles = await listRbacRoles();

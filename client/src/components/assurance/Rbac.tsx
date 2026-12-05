@@ -31,7 +31,7 @@ export function RbacAdmin({
   const snapshot = useResource("/api/admin/rbac");
   const [selectedRoleId, setSelectedRoleId] = useState("");
   const [draft, setDraft] = useState<{ name: string; description: string; permissions: string[]; active: boolean }>({ name: "", description: "", permissions: [], active: true });
-  const [personForm, setPersonForm] = useState({ name: "", title: "", roleId: "", email: "", organization: "Nextera Nuclear — demonstration directory" });
+  const [personForm, setPersonForm] = useState({ name: "", title: "", roleId: "", email: "", organization: "" });
   const [grantForm, setGrantForm] = useState({ personId: "", auditId: auditId ?? "", roleId: "", access: "make_changes" });
   const [filterPerson, setFilterPerson] = useState("");
   const saveRole = useAction();
@@ -271,7 +271,7 @@ export function RbacAdmin({
             onClick={() =>
               addPerson.run(async () => {
                 const result = await request("/api/people", personForm);
-                setPersonForm({ name: "", title: "", roleId: "", email: "", organization: "Nextera Nuclear — demonstration directory" });
+                setPersonForm({ name: "", title: "", roleId: "", email: "", organization: "" });
                 snapshot.refresh();
                 return result;
               })

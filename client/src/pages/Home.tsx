@@ -4,6 +4,7 @@ import { LockKeyhole, RefreshCw } from "lucide-react";
 import { startLogin } from "@/const";
 import { trpc } from "@/lib/trpc";
 import { Admin } from "@/components/assurance/Admin";
+import { RbacAdmin } from "@/components/assurance/Rbac";
 import {
   Empty,
   ErrorNotice,
@@ -44,6 +45,7 @@ function AuthenticatedHome({
     () => storageGet(`${prefix}:entered`) === "true"
   );
   const [admin, setAdmin] = useState(false);
+  const [roles, setRoles] = useState(false);
   const [refreshState, setRefreshState] = useState<
     "idle" | "refreshing" | "done" | "failed"
   >("idle");
@@ -163,8 +165,11 @@ function AuthenticatedHome({
               <>
                 <p className="profile-menu-heading">Administration</p>
                 <a role="menuitem" href="/admin/ai.html#people">People</a>
+                <button role="menuitem" type="button" onClick={() => setRoles(true)}>
+                  Roles &amp; permissions
+                </button>
                 <button role="menuitem" type="button" onClick={() => setAdmin(true)}>
-                  Roles, permissions &amp; audit access
+                  Audit access &amp; configuration
                 </button>
                 <a role="menuitem" href="/admin/ai.html#company">Company AI key</a>
                 <a role="menuitem" href="/admin/ai.html#usage">AI usage &amp; chargeback</a>
@@ -233,6 +238,15 @@ function AuthenticatedHome({
             cannot be elevated.
           </div>
         )}
+      {roles && (
+        <Inspector
+          title="Roles & permissions"
+          description="Each role is a set of permissions by area. Assign people to roles per audit under Audit access & configuration."
+          onClose={() => setRoles(false)}
+        >
+          <RbacAdmin principal={principal} auditId={validAudit ? auditId : undefined} />
+        </Inspector>
+      )}
       {admin && (
         <Inspector
           title="Administrator scope & configuration setup"
