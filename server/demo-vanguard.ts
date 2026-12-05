@@ -149,8 +149,27 @@ export async function ensureVanguardDemo() {
       { branch: "nrc-initial", transmittedAt: "2026-11-04T10:00:00.000Z", method: "fax", recipients: ["NRC Operations Center"], artifact: { id: "NTC-V-INIT", kind: "notice" }, receipt: { id: "EV-V08", kind: "evidence" }, confirmation: "Duty officer confirmed receipt, event 57123.", recordedBy: P.qa.actor },
       { branch: "nrc-written", transmittedAt: "2026-11-25T09:00:00.000Z", method: "mail", recipients: ["NRC Document Control Desk"], artifact: { id: "NTC-V-WRIT", kind: "notice" }, receipt: { id: "EV-V09", kind: "evidence" }, confirmation: "Certified mail delivered 2026-11-27.", recordedBy: P.qa.actor },
     ],
+    closure: { closedAt: "2026-11-27T15:00:00.000Z", disposition: "Reported to the NRC (initial notification 4 November, written report delivered 27 November 2026). Replacement of the 18 relays tracked under corrective action CA-2026-052.", decisionId: "DEMO-V-CLOSE-091", reviewerPersonId: P.ro.id },
     records: { retentionBasis: "QP-21-04 §6: purchaser records kept 12 years after delivery (10 CFR 21.51(a)(3) minimum 10).", recordClass: "purchaser_record", retentionYears: 12, retrievalVerified: true, evidence: [{ id: "EV-V09", kind: "evidence" }] },
     holds: [], createdBy: P.qa.actor, createdAt: "2026-10-20T13:00:00.000Z", updatedAt: "2026-11-25T09:00:00.000Z",
   });
   return { created: true, auditId };
+}
+
+/** The reported case closes once the written report was delivered and corrective action is tracked,
+ *  so the completed demo audit has no open case waiting on a deadline workflow. New revision; idempotent. */
+export async function ensureVanguardReportedCaseClosed() {
+  const demo = (await listAudits()).find((audit: any) => audit.demoKey === VANGUARD_DEMO_KEY) as any;
+  if (!demo) return false;
+  const auditId = String(demo.id);
+  const { getDomainRecordEnvelopeScoped } = await import("./domain-store");
+  const envelope = await getDomainRecordEnvelopeScoped<any>(PART21_CASE_RECORD, "CASE-V-2026-091", auditId);
+  if (!envelope || envelope.payload.closure) return false;
+  const payload = { ...envelope.payload, closure: { closedAt: "2026-11-27T15:00:00.000Z", disposition: "Reported to the NRC (initial notification 4 November, written report delivered 27 November 2026). Replacement of the 18 relays tracked under corrective action CA-2026-052.", decisionId: "DEMO-V-CLOSE-091", reviewerPersonId: P.ro.id }, updatedAt: "2026-11-27T15:00:00.000Z" };
+  await writeDomainRecordWithEvent(
+    { recordType: PART21_CASE_RECORD, recordId: "CASE-V-2026-091", auditId, payload },
+    { expectedRevision: envelope.revision, actor: ACTOR },
+    { id: `demo-${auditId}-close-091`, type: "demo.part21_case_closed", actor: ACTOR, auditId, entityId: "CASE-V-2026-091", payload: { demoKey: VANGUARD_DEMO_KEY } }
+  );
+  return true;
 }

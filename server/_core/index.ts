@@ -1863,6 +1863,7 @@ async function startServer() {
             console.log(`[demo] Vanguard Control Systems demo audit created as ${vanguard.auditId}`);
             await activateRegulatoryGraphForAudit(String(vanguard.auditId)).catch(error => console.warn("[demo] graph activation:", error instanceof Error ? error.message : error));
           }
+          if (await (await import("../demo-vanguard")).ensureVanguardReportedCaseClosed()) console.log("[demo] Vanguard reported case closed");
           const fixed = await correctSampleRecords();
           if (fixed.length) console.log(`[corrections] corrected ${fixed.join(", ")}`);
         })
