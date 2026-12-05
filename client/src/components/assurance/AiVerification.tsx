@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { request, scoped, useAction, useResource } from "./api";
 import { ErrorNotice } from "./Common";
+import { RichText } from "./RichText";
 import "./casework.css";
 
 type Item = {
@@ -109,7 +110,7 @@ export function AiVerification({ auditId, canWrite }: { auditId: string; canWrit
             <code>{item.id}</code>
           </header>
           <p className="aiv-q"><strong>Asked:</strong> {item.question}</p>
-          <p className="aiv-a">{item.answer || "(no text recorded)"}</p>
+          <div className="aiv-a">{item.answer ? <RichText text={item.answer} /> : "(no text recorded)"}</div>
           {item.check && <p className={`aiv-check ${item.check.status}`}>{item.check.summary}</p>}
           <Grounding item={item} />
           {item.verifications.map(v => (

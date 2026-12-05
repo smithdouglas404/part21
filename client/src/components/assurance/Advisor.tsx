@@ -3,6 +3,7 @@ import { useChat } from "@ai-sdk/react";
 import { TextStreamChatTransport, type UIMessage } from "ai";
 import { Headphones, MessageCircle, Mic, MicOff, Send, Square, Volume2, VolumeX, X, Maximize2, Minimize2 } from "lucide-react";
 import { ObservationIntake, RegulationReader } from "./AdvisorTools";
+import { RichText } from "./RichText";
 import { getAdvisorFocus, onAdvisorFocus, type AdvisorFocus } from "./advisorContext";
 import "./advisor.css";
 
@@ -220,7 +221,7 @@ export function Advisor({ auditId, lensId, screen }: { auditId?: string; lensId?
     setMode("speaking");
     const done = () => setMode("idle");
     if (voice?.enabled) {
-      fetch("/api/advisor/speak", { method: "POST", credentials: "include", headers: { "content-type": "application/json" }, body: JSON.stringify({ text }) })
+      fetch("/api/advisor/speak", { method: "POST", credentials: "include", headers: { "content-type": "application/json" }, body: JSON.stringify({ text: text.replace(/\*\*/g, "").replace(/^\s*[-*•]\s+/gm, "") }) })
         .then(async res => {
           if (!res.ok) throw new Error((await res.json().catch(() => ({}))).error || "Voice failed.");
           const url = URL.createObjectURL(await res.blob());
@@ -349,7 +350,7 @@ export function Advisor({ auditId, lensId, screen }: { auditId?: string; lensId?
           const trace = answerIndex >= 0 ? traces[answerIndex] : undefined;
           return (
             <div key={message.id} className={`advisor-msg ${message.role}`}>
-              <p>{messageText(message)}</p>
+              {message.role === "assistant" ? <RichText text={messageText(message)} /> : <p>{messageText(message)}</p>}
               {trace && (
                 <small className={`advisor-trace ${trace.grounding ?? ""}`} title="Every AI answer is recorded with the regulation text, knowledge-graph nodes and ontology version it was grounded on, then verified by a person.">
                   {trace.grounding === "grounded" ? "Grounded in the regulation and audit graph" : trace.grounding === "partially_grounded" ? "Some numbers need checking against the source" : trace.grounding === "ungrounded" ? "Mentions things not in the source; treat with caution" : "Grounding not checked"}

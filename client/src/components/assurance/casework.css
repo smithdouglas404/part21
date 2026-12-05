@@ -134,3 +134,6 @@
 }
 .docsec-grid > div, .tagpicker, .tagpicker-list { min-width: 0; max-width: 100%; box-sizing: border-box; }
 .docsec input[type="file"] { max-width: 100%; color: #a9bfcc; font-size: 13px; }
+.aiv-a { white-space: normal; }
+.aiv-a .rich-text p { margin: 0 0 8px; }
+.aiv-a .rich-text ul { margin: 0 0 8px; padding-left: 18px; }
