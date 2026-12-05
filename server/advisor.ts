@@ -10,6 +10,7 @@ import { findKnowledge } from "../shared/part21-knowledge";
 import { PART21_AUDIT_CHECKLIST } from "../shared/part21-audit-checklist";
 import { getDomainPortfolio, listAudits } from "./domain-store";
 import { listPart21Cases } from "./part21-case";
+import { checkGrounding, graphGrounding, recordAiTrace, sha256Of } from "./ai-trace";
 import { decryptSecret, encryptSecret, getSetting, getUserByOpenId, recordUsage, setSetting } from "./ai-accounts";
 
 export type ChatTurn = { role: "user" | "assistant"; content: string };
@@ -22,7 +23,9 @@ How you answer:
 - Use the audit records to answer questions about the open audit (findings, evidence, deadlines, what each role did). Name record IDs.
 - You give guidance, not decisions. Never say something "is" or "is not" reportable; say what the rule requires and that a qualified person and the director or responsible officer decide. Never tell anyone to let a deadline pass while gathering more information.
 - Label audit practice (interviews, sampling, closing meetings) as practice, not Part 21 text.
-- Part 21 is nuclear only. For other industries say support is coming and their own rules apply.`;
+- Part 21 is nuclear only. For other industries say support is coming and their own rules apply.
+- The audit's knowledge graph (nodes typed by the controlled ontology, and the edges between them) is given to you. When you state a fact about the audit, name the record ID or graph node it comes from. Don't state relationships that aren't edges in the graph.
+- Every answer is recorded and checked against this material, then verified by a person.`;
 
 function citationsIn(text: string) {
   const found = text.match(/\b21\.\d+(?:\([a-z0-9]+\))*/gi) ?? [];
@@ -66,7 +69,9 @@ export async function advisorReply(input: { messages: ChatTurn[]; auditId?: stri
   const wantsChecklist = /checklist|stage|audit step|what does an auditor|walk ?through/i.test(question);
   const audit = input.auditId ? await auditContext(input.auditId, input.lensId ?? "", principal).catch(() => null) : null;
 
+  const graph: import("./ai-trace").GraphGrounding = await graphGrounding(input.auditId, question, citations).catch(error => ({ available: false, reason: String((error as Error).message).slice(0, 200), nodes: [], edges: [] }));
   const grounding = {
+    knowledgeGraph: graph.available ? { ontologyVersion: graph.ontologyVersion, nodes: graph.nodes, edges: graph.edges } : undefined,
     regulationText: regulation.filter(item => item.status === "quoted").map(item => ({ citation: item.citation, heading: item.heading, text: item.text, snapshotAsOf: item.sourceAsOf })),
     knowledge: knowledge.map(entry => ({ topic: entry.topic, explanation: entry.answer, citations: entry.citations, practice: entry.practice === true })),
     checklist: wantsChecklist ? PART21_AUDIT_CHECKLIST.map(line => ({ id: line.id, stage: line.stage, clause: line.clause, question: line.question })) : undefined,
@@ -83,7 +88,28 @@ export async function advisorReply(input: { messages: ChatTurn[]; auditId?: stri
   } as any);
   const content = result?.choices?.[0]?.message?.content;
   const text = typeof content === "string" ? content : Array.isArray(content) ? content.map((part: any) => part?.text ?? "").join("") : "";
-  return { text: text.trim() || "I couldn't produce an answer. Try asking again.", citations: grounding.regulationText.map(item => item.citation) };
+  const answer = text.trim() || "I couldn't produce an answer. Try asking again.";
+  const packet = JSON.stringify(grounding).slice(0, 24000);
+  const check = checkGrounding(answer, { citations: [...grounding.regulationText.map(item => item.citation), ...grounding.knowledge.flatMap(k => k.citations)], text: `${packet} ${question}` });
+  let traceId: string | null = null;
+  let traceError: string | null = null;
+  try {
+    const trace = await recordAiTrace({
+      kind: "advisor_answer",
+      auditId: input.auditId && audit ? input.auditId : null,
+      question,
+      answer,
+      provider: "nasiko",
+      model: (result as any)?.model ?? null,
+      grounding: { regulation: grounding.regulationText.map(r => ({ citation: r.citation, snapshotAsOf: r.snapshotAsOf })), knowledgeTopics: grounding.knowledge.map(k => k.topic), graph, packetSha256: sha256Of(packet), packetChars: packet.length },
+      check,
+    }, principal);
+    traceId = trace.id;
+  } catch (error) {
+    traceError = (error as Error).message;
+    console.error("[advisor] trace write failed", traceError);
+  }
+  return { text: answer, citations: grounding.regulationText.map(item => item.citation), traceId, traceError, check };
 }
 
 // ── Voice (ElevenLabs), company key set by an administrator ─────────────────

@@ -1,0 +1,20 @@
+// Pre-audit preparation: what to gather and check before a 10 CFR Part 21 audit starts.
+// Wording checked against 10 CFR Part 21 (eCFR, 2026-11-09). Items marked practice are
+// preparation good practice rather than rule text.
+export type PrepItem = { id: string; category: string; label: string; details: string[]; citation: string };
+
+export const PREP_CATEGORIES = ["Postings & people", "Procedures & contracts", "Evaluations & timelines", "Traceability & records"] as const;
+
+export const PART21_PREP_CHECKLIST: PrepItem[] = [
+  { id: "P1", category: "Postings & people", label: "Verify the required Part 21 postings on site", details: ["Current copies of 10 CFR Part 21, Section 206 of the Energy Reorganization Act and your Part 21 procedure — or Section 206 plus a notice that describes the rule and procedure, names who reports go to and says where they can be read", "In a conspicuous place staff can see, on every U.S. premises where Part 21 work is done"], citation: "10 CFR 21.6(a)–(b)" },
+  { id: "P2", category: "Postings & people", label: "Confirm who the director or responsible officer is", details: ["Current name and designation, so a confirmed defect can reach them within 5 working days of the evaluation", "Any designee authorized to make NRC notifications"], citation: "10 CFR 21.21(a)(3), (d)(5)" },
+  { id: "P3", category: "Postings & people", label: "Brief shop and office staff on reporting a problem", details: ["Staff know how to log a nonconformance or safety concern, and that they can raise it without fear of retaliation"], citation: "Practice; 10 CFR 50.7" },
+  { id: "P4", category: "Procedures & contracts", label: "Gather the current Part 21 procedure and QA manual", details: ["Revision numbers are current and match what staff actually follow"], citation: "10 CFR 21.21(a)" },
+  { id: "P5", category: "Procedures & contracts", label: "Pull sample customer purchase orders", details: ["Show where the order states that 10 CFR Part 21 applies to the basic components or services you supply"], citation: "10 CFR 21.31" },
+  { id: "P6", category: "Procedures & contracts", label: "Pull sub-tier purchase orders (flow-down)", details: ["Confirm orders to sub-suppliers for basic components or related services pass Part 21 down, and that terms and conditions don't cancel it"], citation: "10 CFR 21.31" },
+  { id: "P7", category: "Evaluations & timelines", label: "Collect recent nonconformance reports and deviations", details: ["Include items screened for a substantial safety hazard and every 'not reportable' engineering rationale"], citation: "10 CFR 21.21(a)(1)" },
+  { id: "P8", category: "Evaluations & timelines", label: "Check discovery dates and the 60-day evaluation log", details: ["Discovery is the date the documentation first identifying the deviation was completed", "Each evaluation finished within 60 calendar days, or a written interim report reached the NRC within the 60 days"], citation: "10 CFR 21.3; 21.21(a)(1)–(2)" },
+  { id: "P9", category: "Evaluations & timelines", label: "Gather past NRC and customer notifications", details: ["Supplier notices to purchasers within 5 working days when you couldn't evaluate", "Interim reports, 2-day initial NRC notifications and 30-day written reports"], citation: "10 CFR 21.21(a)(2), (b), (d)(3)" },
+  { id: "P10", category: "Traceability & records", label: "Prepare lot and shipment traceability and dedication records", details: ["Show how affected lots link to customers and plants", "Commercial-grade dedication packages, if you dedicate items"], citation: "10 CFR 21.21(c), (d)(4)(vi); 21.51(a)(3)" },
+  { id: "P11", category: "Traceability & records", label: "Verify record storage and retention", details: ["Evaluations of deviations: at least 5 years after the evaluation", "Notifications to purchasers: at least 5 years", "Records of purchasers of basic components: 10 years after delivery", "Records retrievable for NRC inspection and backed up"], citation: "10 CFR 21.51(a)(1)–(3), (b)" },
+];

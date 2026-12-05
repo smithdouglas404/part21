@@ -1,3 +1,4 @@
+import { NRC_GUIDANCE_PAGE, PART21_GUIDANCE } from "../shared/part21-guidance";
 import { randomUUID } from "node:crypto";
 import { assertAuditPermission, type AssurancePrincipal } from "./access-control";
 import {
@@ -647,13 +648,7 @@ export async function rulesReference(auditId: string) {
       total: sectionRows.length,
     },
     appendixB: { snapshotId: appendixB?.id ?? null, sourceAsOf: appendixB?.sourceAsOf ?? null, criteria, covered: criteria.filter(row => row.status === "referenced").length, total: 18 },
-    guidance: [
-      { id: "RG-1.234", title: "Evaluating Deviations and Reporting Defects and Noncompliance Under 10 CFR Part 21", revision: "Rev 1", date: "2024-03-26", source: "NRC regulatory guide", kind: "guidance", label: "Guidance, not regulation" },
-      { id: "NEI-14-09", title: "Guidelines for Implementation of 10 CFR Part 21 Reporting of Defects and Noncompliance", revision: "Rev 1", date: "2016-02", source: "NEI industry guidance", kind: "guidance", label: "Guidance, not regulation" },
-      { id: "RG-1.164", title: "Dedication of Commercial-Grade Items for Use in Nuclear Power Plants", revision: "Rev 1", date: "2024-04-29", source: "NRC regulatory guide", kind: "guidance", label: "Guidance, not regulation" },
-      { id: "EPRI-3002002982", title: "Plant Engineering: Guideline for the Acceptance of Commercial-Grade Items in Nuclear Safety-Related Applications", revision: "2014", date: "2014", source: "EPRI technical report", kind: "guidance", label: "Guidance, not regulation" },
-      { id: "IP-36100", title: "Inspection of 10 CFR Part 21 and Programs for Reporting Defects and Noncompliance", revision: "2023-02-10", date: "2023-02-10", source: "NRC inspection procedure", kind: "inspection", label: "Inspection guidance, not regulation" },
-    ],
+    guidance: PART21_GUIDANCE.map(doc => ({ ...doc, source: NRC_GUIDANCE_PAGE })),
     note: "Section-level presence is not paragraph-level interpretation. Guidance documents are not Part 21 provisions.",
     humanReviewRequired: true,
   };

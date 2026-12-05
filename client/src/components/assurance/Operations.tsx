@@ -547,10 +547,10 @@ function RulesTab({ auditId }: { auditId: string }) {
           ))}
         </div>
       </Panel>
-      <Panel title="Guidance and inspection references" subtitle="Guidance is not regulation and is never counted as a Part 21 provision.">
+      <Panel title="NRC guidance on implementing Part 21" subtitle="As listed on the NRC page Guidance on Implementation of 10 CFR Part 21 Requirements. Guidance is an acceptable method, not regulation, and is never counted as a Part 21 provision.">
         <div className="assurance-record-list">
           {guidance.map(item => (
-            <div className="assurance-record-row" key={item.id}><span><strong>{item.id} · {item.title}</strong><small>{item.revision} · {item.date} · {item.source} · {item.label}</small></span><Badge>{item.kind}</Badge></div>
+            <div className="assurance-record-row" key={item.id}><span><strong><a href={String(item.url)} target="_blank" rel="noreferrer">{item.id} · {item.title}</a></strong><small>{item.revision ? `${item.revision} · ` : ""}{text(item.purpose, "")}{item.endorsement ? ` ${item.endorsement}` : ""} · {item.label}</small></span><Badge>{item.kind}</Badge></div>
           ))}
         </div>
       </Panel>

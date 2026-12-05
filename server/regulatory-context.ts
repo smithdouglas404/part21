@@ -26,13 +26,13 @@ export type RegulatoryExcerpt = {
 const MAX_EXCERPT_CHARS = 700;
 const MAX_EXCERPTS = 4;
 
-function truncate(text: string) {
+function truncate(text: string, max = MAX_EXCERPT_CHARS) {
   const clean = String(text ?? "").replace(/\s+/g, " ").trim();
-  if (clean.length <= MAX_EXCERPT_CHARS) return { text: clean, truncated: false };
-  return { text: `${clean.slice(0, MAX_EXCERPT_CHARS)}…`, truncated: true };
+  if (clean.length <= max) return { text: clean, truncated: false };
+  return { text: `${clean.slice(0, max)}…`, truncated: true };
 }
 
-export async function regulatoryExcerptsFor(citations: string[], limit = MAX_EXCERPTS): Promise<RegulatoryExcerpt[]> {
+export async function regulatoryExcerptsFor(citations: string[], limit = MAX_EXCERPTS, maxChars = MAX_EXCERPT_CHARS): Promise<RegulatoryExcerpt[]> {
   const wanted = [...new Set((citations ?? []).map(citation => String(citation ?? "").trim()).filter(Boolean))];
   if (!wanted.length) return [];
 
@@ -59,7 +59,7 @@ export async function regulatoryExcerptsFor(citations: string[], limit = MAX_EXC
       });
       continue;
     }
-    const { text, truncated } = truncate(resolution.text);
+    const { text, truncated } = truncate(resolution.text, maxChars);
     const snapshot = snapshots.find(candidate => candidate.id === resolution.snapshotId);
     excerpts.push({
       citation,

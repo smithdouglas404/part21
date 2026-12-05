@@ -19,7 +19,15 @@ import {
   ShieldCheck,
   Users,
   Workflow,
+  ListChecks,
+  FolderTree,
+  Scale,
+  BadgeCheck,
 } from "lucide-react";
+import { PrepChecklist } from "./PrepChecklist";
+import { DocumentsBySection } from "./DocumentsBySection";
+import { CaseWork } from "./CaseWork";
+import { AiVerification } from "./AiVerification";
 import { motion } from "framer-motion";
 import { Card } from "@/components/ui/card";
 import { Admin, AdapterOperations, Identity } from "./Admin";
@@ -153,6 +161,12 @@ const navigation = [
     group: "Command center",
   },
   {
+    id: "prep",
+    label: "Pre-audit prep",
+    icon: ListChecks,
+    group: "Audit execution",
+  },
+  {
     id: "audit",
     label: "Audit workbench",
     icon: ClipboardCheck,
@@ -171,6 +185,12 @@ const navigation = [
     group: "Audit execution",
   },
   {
+    id: "casework",
+    label: "Case work & sign-off",
+    icon: Scale,
+    group: "Audit execution",
+  },
+  {
     id: "skills",
     label: "Audit skills",
     icon: Workflow,
@@ -186,6 +206,12 @@ const navigation = [
     id: "hitl",
     label: "HITL inbox",
     icon: Inbox,
+    group: "Human governance",
+  },
+  {
+    id: "aiverify",
+    label: "AI verification",
+    icon: BadgeCheck,
     group: "Human governance",
   },
   {
@@ -216,6 +242,12 @@ const navigation = [
     id: "evidence",
     label: "Evidence register",
     icon: FileCheck2,
+    group: "Evidence & reports",
+  },
+  {
+    id: "sectiondocs",
+    label: "Documents by section",
+    icon: FolderTree,
     group: "Evidence & reports",
   },
   {
@@ -275,6 +307,10 @@ const navigation = [
 ];
 const NAV_AREA: Record<string, string> = {
   overview: "command_center",
+  prep: "audit",
+  casework: "audit",
+  aiverify: "governance",
+  sectiondocs: "documents",
   audit: "audit",
   method: "audit",
   operations: "audit",
@@ -794,6 +830,14 @@ export function Workspace({
         canWrite={canWrite}
       />
     );
+  else if (view === "prep")
+    page = <PrepChecklist auditId={auditId} canWrite={canWrite} />;
+  else if (view === "casework")
+    page = <CaseWork auditId={auditId} canWrite={canWrite} />;
+  else if (view === "aiverify")
+    page = <AiVerification auditId={auditId} canWrite={canWrite} />;
+  else if (view === "sectiondocs")
+    page = <DocumentsBySection auditId={auditId} canWrite={canWrite} />;
   else if (view === "documents")
     page = (
       <Documents auditId={auditId} canWrite={canWrite} qualified={qualified} />

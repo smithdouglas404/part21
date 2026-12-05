@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } fro
 import { useChat } from "@ai-sdk/react";
 import { TextStreamChatTransport, type UIMessage } from "ai";
 import { Headphones, MessageCircle, Mic, MicOff, Send, Square, Volume2, VolumeX, X, Maximize2, Minimize2 } from "lucide-react";
+import { ObservationIntake, RegulationReader } from "./AdvisorTools";
 import "./advisor.css";
 
 type VoiceInfo = { enabled: boolean; voiceId: string } | null;
@@ -142,13 +143,26 @@ export function Advisor({ auditId, lensId, screen }: { auditId?: string; lensId?
   const [handsFree, setHandsFree] = useState(false);
   const [mode, setMode] = useState<Mode>("idle");
   const [notice, setNotice] = useState<string | null>(null);
+  const [tab, setTab] = useState<"ask" | "read" | "observe">("ask");
+  // One entry per AI answer, in order: its trace record and grounding check result.
+  const [traces, setTraces] = useState<{ traceId: string | null; grounding: string | null }[]>([]);
   const audio = useRef<HTMLAudioElement | null>(null);
   const lastSpoken = useRef<string>("");
   const contextRef = useRef({ auditId, lensId, screen });
   contextRef.current = { auditId, lensId, screen };
 
   const transport = useMemo(
-    () => new TextStreamChatTransport<UIMessage>({ api: "/api/advisor/chat", credentials: "include", body: () => ({ ...contextRef.current }) }),
+    () =>
+      new TextStreamChatTransport<UIMessage>({
+        api: "/api/advisor/chat",
+        credentials: "include",
+        body: () => ({ ...contextRef.current }),
+        fetch: (async (url: RequestInfo | URL, init?: RequestInit) => {
+          const res = await fetch(url, init);
+          if (res.ok) setTraces(list => [...list, { traceId: res.headers.get("x-ai-trace-id"), grounding: res.headers.get("x-ai-grounding") }]);
+          return res;
+        }) as typeof fetch,
+      }),
     []
   );
   const { messages, sendMessage, status, stop: stopChat, error, setMessages } = useChat({ transport });
@@ -330,6 +344,14 @@ export function Advisor({ auditId, lensId, screen }: { auditId?: string; lensId?
         </div>
       </header>
 
+      <div className="advisor-tabs" role="tablist" aria-label="Advisor tools">
+        <button type="button" role="tab" aria-selected={tab === "ask"} className={tab === "ask" ? "active" : ""} onClick={() => setTab("ask")}>Ask</button>
+        <button type="button" role="tab" aria-selected={tab === "read"} className={tab === "read" ? "active" : ""} onClick={() => setTab("read")}>Read the regulation</button>
+        <button type="button" role="tab" aria-selected={tab === "observe"} className={tab === "observe" ? "active" : ""} onClick={() => setTab("observe")}>Report an observation</button>
+      </div>
+      {tab === "read" && <div className="advisor-messages"><RegulationReader voiceEnabled={Boolean(voice?.enabled)} /></div>}
+      {tab === "observe" && <div className="advisor-messages"><ObservationIntake auditId={auditId} /></div>}
+      {tab === "ask" && <>
       <div className="advisor-messages" aria-live="polite">
         {messages.length === 0 && (
           <div className="advisor-empty">
@@ -341,11 +363,22 @@ export function Advisor({ auditId, lensId, screen }: { auditId?: string; lensId?
             </div>
           </div>
         )}
-        {messages.map(message => (
-          <div key={message.id} className={`advisor-msg ${message.role}`}>
-            <p>{messageText(message)}</p>
-          </div>
-        ))}
+        {messages.map(message => {
+          const answerIndex = message.role === "assistant" ? messages.filter(m => m.role === "assistant").indexOf(message) : -1;
+          const trace = answerIndex >= 0 ? traces[answerIndex] : undefined;
+          return (
+            <div key={message.id} className={`advisor-msg ${message.role}`}>
+              <p>{messageText(message)}</p>
+              {trace && (
+                <small className={`advisor-trace ${trace.grounding ?? ""}`} title="Every AI answer is recorded with the regulation text, knowledge-graph nodes and ontology version it was grounded on, then verified by a person.">
+                  {trace.grounding === "grounded" ? "Grounded in the regulation and audit graph" : trace.grounding === "partially_grounded" ? "Some numbers need checking against the source" : trace.grounding === "ungrounded" ? "Mentions things not in the source; treat with caution" : "Grounding not checked"}
+                  {" · "}
+                  {trace.traceId ? `Trace ${trace.traceId.slice(0, 12)}…, awaiting human verification` : "Trace not recorded"}
+                </small>
+              )}
+            </div>
+          );
+        })}
         {busy && <div className="advisor-msg assistant pending"><p>Thinking…</p></div>}
         {error && <p className="advisor-error" role="alert">{error.message.includes("{") ? (() => { try { return JSON.parse(error.message).error; } catch { return error.message; } })() : error.message}</p>}
       </div>
@@ -379,10 +412,11 @@ export function Advisor({ auditId, lensId, screen }: { auditId?: string; lensId?
           <Headphones size={14} /> {handsFree ? "End conversation" : "Hands-free conversation"}
         </button>
         {messages.length > 0 && (
-          <button type="button" className="advisor-clear" onClick={() => { stopSpeaking(); setMessages([]); }}>New chat</button>
+          <button type="button" className="advisor-clear" onClick={() => { stopSpeaking(); setMessages([]); setTraces([]); }}>New chat</button>
         )}
       </div>
-      <p className="advisor-disclaimer">Guidance, not a determination. A qualified person and your responsible officer decide reportability.</p>
+      </>}
+      <p className="advisor-disclaimer">Guidance, not a determination. Every AI answer is recorded and verified by a person; a qualified person and your responsible officer decide reportability.</p>
     </aside>
   );
 }

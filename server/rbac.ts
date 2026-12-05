@@ -56,6 +56,22 @@ const readAll = RBAC_AREAS.map(area => `${area.id}.read`);
 
 const DEFAULT_ROLES: RbacRole[] = [
   {
+    id: "shop_floor",
+    name: "Shop floor / field user",
+    description: "Captures raw voice notes, photos and observations and reads the regulation. Cannot record discovery, approve evaluations or close Part 21 determinations.",
+    permissions: ["command_center.read", "audit.read", "kanban.read", "kanban.write", "evidence.read", "documents.read", "regulatory.read", "clocks.read"],
+    active: true,
+    system: true,
+  },
+  {
+    id: "tenant_admin",
+    name: "Tenant / compliance admin",
+    description: "Manages users, roles, settings and audit exports. Cannot alter historical compliance records, backdate discovery or approve technical or safety determinations.",
+    permissions: [...RBAC_AREAS.map(area => `${area.id}.read`), "admin.configure", "admin.assign", "data.administer", "graph.export"],
+    active: true,
+    system: true,
+  },
+  {
     id: "administrator",
     name: "Administrator",
     description: "Full platform administration. Reserved for the accountable application owner.",

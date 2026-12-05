@@ -5,6 +5,7 @@ import { appendAssuranceEvent } from "./event-store";
 import { assertAuditPermission, requireQualifiedReviewer, AssuranceAccessError, type AssurancePrincipal } from "./access-control";
 import { computeDueAt, DEFAULT_WORKING_WEEKDAYS, type DeclaredCalendar } from "./part21-calendar";
 import { getLatestControlledConfiguration } from "./config-store";
+import { can, denial, type Part21Action } from "../shared/part21-roles";
 import { PART21_BRANCHES, PART21_GATES, PART21_SEPARATION_NOTE, part21Gate, type Part21GateId } from "../shared/part21-process";
 
 export const PART21_CASE_RECORD = "part21_case";
@@ -294,6 +295,7 @@ export async function getPart21Case(auditId: string, caseId: string, principal: 
 export async function createPart21CaseRecord(input: { auditId: string; caseId?: string; title: string; findingId?: string; productId?: string; documentedAt: string; basis: string; reviewerPersonId: string; evidence: EvidenceRef[] }, principal: AssurancePrincipal) {
   const auditId = required(input.auditId, "auditId");
   assertAuditPermission(principal, auditId, true);
+  if (!can(principal.roleIds, "discovery.record")) throw new AssuranceAccessError(denial("discovery.record"), 403);
   const reviewer = await requireReviewerPerson(auditId, required(input.reviewerPersonId, "reviewerPersonId"));
   const evidence = await requireEvidence(auditId, input.evidence);
   if (input.findingId) {
@@ -320,6 +322,20 @@ export async function recordPart21Fact(input: { auditId: string; caseId: string;
   assertAuditPermission(principal, auditId, true);
   const gate = part21Gate(input.gate);
   if (!gate) throw new Error(`Unknown Part 21 gate: ${String(input.gate)}`);
+  // Part 21 role required for each gate (RBAC matrix). Administrators get no bypass here.
+  const GATE_ACTIONS: Partial<Record<Part21GateId, Part21Action[]>> = {
+    applicability: ["applicability.record"],
+    evaluation: ["evaluation.edit"],
+    interim: ["notice.signoff"],
+    supplier: ["notice.prepare", "notice.signoff"],
+    officer: ["reportable.route", "reportable.sign"],
+    reportability: ["reportable.sign"],
+    transmission: ["notice.signoff"],
+    records: ["records.record"],
+    closure: ["closure.approve"],
+  };
+  const needed = GATE_ACTIONS[gate.id];
+  if (needed && !needed.some(action => can(principal.roleIds, action))) throw new AssuranceAccessError(denial(needed[needed.length - 1]), 403);
   const envelope = await getDomainRecordEnvelopeScoped<Part21CaseFacts>(PART21_CASE_RECORD, caseId, auditId);
   if (!envelope) throw new Error("Part 21 case not found in this audit.");
   if (envelope.payload.closure) throw new Error("The case is closed; reopening requires a separate controlled decision.");
@@ -357,7 +373,16 @@ export async function recordPart21Fact(input: { auditId: string; caseId: string;
     case "records":
       facts.records = { retentionBasis: required(data.retentionBasis, "retentionBasis"), recordClass: required(data.recordClass, "recordClass"), retrievalVerified: data.retrievalVerified === true, evidence: await requireEvidence(auditId, data.evidence) };
       break;
-    case "closure":
+    case "closure": {
+      // A closure without a reportable outcome must have a complete evaluation (record trap).
+      const draft = (facts as any).evaluationDraft;
+      if (facts.evaluation?.outcome !== "reportable") {
+        const { evaluationCompleteness } = await import("../shared/part21-completeness");
+        const check = evaluationCompleteness({ discoveryAt: facts.discovery?.documentedAt, interimIssuedAt: facts.interim?.issuedAt, draft: draft ?? { outcome: facts.evaluation?.outcome, basis: facts.evaluation?.basis, completedAt: facts.evaluation?.completedAt, evidenceIds: facts.evaluation?.evidence?.map(e => e.id) }, lateAcknowledged: Boolean((facts as any).lateAcknowledgement) });
+        const blocking = check.issues.filter(issue => issue.severity === "block");
+        if (blocking.length) throw new AssuranceAccessError(`The case can't close yet: ${blocking.map(issue => issue.message).join(" ")}`, 409);
+      }
+    }
       facts.closure = { closedAt: isoInstant(data.closedAt ?? new Date().toISOString(), "closedAt"), disposition: required(data.disposition, "disposition"), decisionId: `P21D-${crypto.randomUUID()}`, reviewerPersonId: required(data.reviewerPersonId, "reviewerPersonId") };
       break;
     case "discovery":

@@ -174,7 +174,7 @@ async function startServer() {
   // Configure body parser with larger size limit for file uploads
   // Evidence is capped at 10 MiB after base64 decoding; 16 MiB admits the encoded form
   // with JSON overhead without allowing arbitrary multi-megabyte request bodies.
-  app.use(express.json({ limit: "16mb" }));
+  app.use(express.json({ limit: "48mb" }));
   app.use(express.urlencoded({ limit: "16mb", extended: true }));
   installCsrfBoundary(app);
   installApiBoundary(app);
@@ -530,6 +530,9 @@ async function startServer() {
       const reply = await advisorReply({ messages, auditId: typeof body.auditId === "string" ? body.auditId : undefined, lensId: typeof body.lensId === "string" ? body.lensId : undefined, screen: typeof body.screen === "string" ? body.screen : undefined }, principal);
       res.setHeader("content-type", "text/plain; charset=utf-8");
       res.setHeader("cache-control", "no-store");
+      if (reply.traceId) res.setHeader("x-ai-trace-id", reply.traceId);
+      res.setHeader("x-ai-grounding", reply.check.status);
+      res.setHeader("access-control-expose-headers", "x-ai-trace-id, x-ai-grounding");
       res.end(reply.text);
     } catch (error) { aiError(res, error); }
   });
@@ -560,6 +563,36 @@ async function startServer() {
   app.post("/api/admin/voice", express.json({ limit: "16kb" }), async (req, res) => {
     try { const principal = requireWritePrincipal(); requireAdministrator(principal); const { saveVoiceSetting } = await import("../advisor"); res.json({ ok: true, ...(await saveVoiceSetting(req.body ?? {}, principal.actor)) }); } catch (error) { aiError(res, error); }
   });
+  // ── Part 21 human-in-the-loop case work ──────────────────────────────────
+  const hitlRoute = (fn: (req: any) => Promise<unknown>) => async (req: any, res: any) => {
+    try { res.json(await fn(req)); } catch (error) { aiError(res, error); }
+  };
+  const auditOf = (req: any) => String(req.query?.auditId ?? req.body?.auditId ?? "").trim();
+  app.get("/api/part21/prep", hitlRoute(async req => (await import("../part21-prep")).getPrep(auditOf(req), currentPrincipal())));
+  app.post("/api/part21/prep", hitlRoute(async req => (await import("../part21-prep")).updatePrepItem({ ...req.body, auditId: auditOf(req) }, requireWritePrincipal())));
+  app.get("/api/part21/observations", hitlRoute(async req => ({ observations: await (await import("../part21-hitl")).listObservations(auditOf(req), currentPrincipal()) })));
+  app.post("/api/part21/observations", hitlRoute(async req => (await import("../part21-hitl")).submitObservation({ ...req.body, auditId: auditOf(req) }, requireWritePrincipal())));
+  app.post("/api/part21/observations/:id/screen", hitlRoute(async req => (await import("../part21-hitl")).screenObservation({ ...req.body, auditId: auditOf(req), observationId: req.params.id }, requireWritePrincipal())));
+  app.get("/api/part21/casework/:caseId", hitlRoute(async req => (await import("../part21-hitl")).caseWorkView(auditOf(req), req.params.caseId, currentPrincipal())));
+  app.post("/api/part21/casework/:caseId/evaluation", hitlRoute(async req => (await import("../part21-hitl")).saveEvaluationDraft({ auditId: auditOf(req), caseId: req.params.caseId, draft: req.body?.draft ?? {}, expectedRevision: req.body?.expectedRevision }, requireWritePrincipal())));
+  app.post("/api/part21/casework/:caseId/comment", hitlRoute(async req => (await import("../part21-hitl")).commentOnEvaluation({ auditId: auditOf(req), caseId: req.params.caseId, text: req.body?.text }, requireWritePrincipal())));
+  app.post("/api/part21/casework/:caseId/late", hitlRoute(async req => (await import("../part21-hitl")).acknowledgeLateEvaluation({ auditId: auditOf(req), caseId: req.params.caseId, note: req.body?.note, correctiveActionRef: req.body?.correctiveActionRef }, requireWritePrincipal())));
+  app.post("/api/part21/casework/:caseId/signoff", hitlRoute(async req => (await import("../part21-hitl")).signOff({ auditId: auditOf(req), caseId: req.params.caseId, action: req.body?.action, note: req.body?.note, viaAgent: req.headers["x-agent-call"] === "1" }, requireWritePrincipal())));
+  app.post("/api/part21/casework/:caseId/close", hitlRoute(async req => (await import("../part21-hitl")).closeNotReportable({ auditId: auditOf(req), caseId: req.params.caseId, disposition: req.body?.disposition }, requireWritePrincipal())));
+  app.get("/api/part21/casework/:caseId/export", async (req, res) => {
+    try {
+      const html = await (await import("../part21-export")).exportCasePackage(auditOf(req), req.params.caseId, currentPrincipal());
+      res.setHeader("content-type", "text/html; charset=utf-8");
+      res.setHeader("content-disposition", `attachment; filename="part21-${req.params.caseId}-audit-package.html"`);
+      res.end(html);
+    } catch (error) { aiError(res, error); }
+  });
+  app.post("/api/documents/:documentId/tags", hitlRoute(async req => (await import("../document-tags")).retagDocument(auditOf(req), req.params.documentId, req.body?.tags, requireWritePrincipal())));
+  // AI traceability and human verification
+  app.get("/api/ai/verification", hitlRoute(async req => (await import("../ai-trace")).listAiVerificationQueue(auditOf(req) || null, currentPrincipal())));
+  app.post("/api/ai/verification", hitlRoute(async req => (await import("../ai-trace")).verifyAiOutput({ auditId: auditOf(req) || null, targetKind: req.body?.targetKind, targetId: req.body?.targetId, decision: req.body?.decision, note: req.body?.note, correction: req.body?.correction, viaAgent: req.headers["x-agent-call"] === "1" }, requireWritePrincipal())));
+  app.post("/api/advisor/read", hitlRoute(async req => (await import("../regulation-reader")).readRegulation(String(req.body?.query ?? ""))));
+
   app.get("/api/demo/stories", async (_req, res) => {
     try { const { listApexStories } = await import("../demo-apex"); res.json({ ok: true, demo: await listApexStories() }); } catch (error) { aiError(res, error); }
   });

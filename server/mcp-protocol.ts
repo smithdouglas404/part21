@@ -20,6 +20,10 @@ const KNOWLEDGE_SCHEMAS: Record<string, unknown> = {
   part21_deviation_walkthrough: { type: "object", properties: { summary: { type: "string" } } },
   part21_audit_checklist: { type: "object", properties: { stage: { type: "integer", minimum: 1, maximum: 5 } } },
   part21_skill_guidance: { type: "object", properties: { query: { type: "string" } } },
+  part21_read_regulation: { type: "object", properties: { query: { type: "string", description: "A citation or topic, typed or spoken" } }, required: ["query"] },
+  part21_grounding_check: { type: "object", properties: { answer: { type: "string" }, citations: { type: "array", items: { type: "string" } }, context: { type: "string", description: "Other source text the answer relied on" } }, required: ["answer", "citations"] },
+  part21_prep_checklist: { type: "object", properties: {} },
+  part21_role_matrix: { type: "object", properties: { action: { type: "string" } } },
 };
 
 async function standardTools() {

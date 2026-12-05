@@ -392,9 +392,9 @@ export function registerNasikoRoutes(app: Express) {
     res.setHeader("cache-control", "no-store");
     res.json({
       name: "part21-assurance-os",
-      description: "Part 21 Assurance OS: 10 CFR Part 21 deviation, evaluation and notification workflows with grounded AI assistance.",
+      description: "Part 21 Assurance OS: 10 CFR Part 21 deviation, evaluation and notification workflows. AI answers are grounded in the pinned eCFR text, the checked knowledge base and the audit knowledge graph (typed by the controlled ontology), checked for unsupported citations, record IDs and numbers, recorded as immutable traces, and verified by a person with a Part 21 technical role. Agents never sign off or verify.",
       url: `${url}/a2a`,
-      version: "1.1.0",
+      version: "1.2.0",
       protocolVersion: "0.3.0",
       provider: { organization: "Part 21 Assurance OS", url },
       capabilities: { streaming: true, pushNotifications: false },
@@ -403,7 +403,10 @@ export function registerNasikoRoutes(app: Express) {
       defaultInputModes: ["text/plain"],
       defaultOutputModes: ["text/plain"],
       skills: [
-        { id: "grounded-assurance-assistant", name: "Grounded assurance assistant", description: "Answers questions over Part 21 records with citations.", tags: ["part21", "nuclear", "compliance"] },
+        { id: "grounded-assurance-assistant", name: "Grounded assurance assistant", description: "Answers questions over Part 21 records with citations, grounded in the audit knowledge graph and ontology; every answer is traced and goes to human verification.", tags: ["part21", "nuclear", "compliance"] },
+        { id: "regulation-reader", name: "Regulation reader", description: "Reads 10 CFR Part 21 back word for word for a typed or spoken section (part21_read_regulation).", tags: ["part21", "regulation", "voice"] },
+        { id: "grounding-check", name: "Grounding check", description: "Checks a draft answer's citations and numbers against the quoted regulation before it is given (part21_grounding_check).", tags: ["part21", "traceability"] },
+        { id: "prep-and-roles", name: "Pre-audit prep and role matrix", description: "The 11-item pre-audit checklist and who may do what in a Part 21 case (part21_prep_checklist, part21_role_matrix).", tags: ["part21", "rbac"] },
       ],
     });
   };

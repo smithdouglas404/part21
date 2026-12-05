@@ -16,7 +16,11 @@ export const KNOWLEDGE_TOOLS = [
   { name: "part21_deadlines", group: "Part 21 knowledge", description: "Work out the six Part 21 deadlines from recorded dates using the organization's approved business calendar, showing which were met, late or missed. Advice only.", example: "{ discoveryAt: '2025-08-04T14:00:00Z', evaluationCompletedAt: '2025-10-11T15:00:00Z', outcome: 'not_reportable' }" },
   { name: "part21_deviation_walkthrough", group: "Part 21 knowledge", description: "Walk through the questions a qualified evaluator must answer for a deviation, gate by gate, with the governing citation for each. Never returns a reportability decision.", example: "{ summary: 'Valve stems below hardness spec, lot shipped' }" },
   { name: "part21_audit_checklist", group: "Part 21 knowledge", description: "Return the master Part 21 audit checklist, optionally for one audit stage (1-5), each line with its citation.", example: "{ stage: 3 }" },
-  { name: "part21_skill_guidance", group: "Part 21 knowledge", description: "Return a Part 21 skill's purpose, questions, required evidence and citations, by id or by keyword.", example: "{ query: 'postings' }" },
+  { name: "part21_skill_guidance", group: "Part 21 knowledge", description: "Return a Part 21 skill's purpose, questions, required evidence and citations, by id or by keyword. Uses the approved (active) skill version in the database, with its version and approval; falls back to the built-in text and says so.", example: "{ query: 'postings' }" },
+  { name: "part21_read_regulation", group: "Part 21 knowledge", description: "Read the regulation back word for word for a spoken or typed request, e.g. 'twenty one point twenty one a two' or 'postings'. No AI wording.", example: "{ query: '21.21(a)(2)' }" },
+  { name: "part21_grounding_check", group: "Part 21 knowledge", description: "Before answering, check a draft answer: every citation and number in it must appear in the quoted regulation text for the citations you grounded on. Returns grounded, partially_grounded or ungrounded with what to fix.", example: "{ answer: 'Under 10 CFR 21.21(a)(2) an interim report is due within 60 days.', citations: ['10 CFR 21.21(a)(2)'] }" },
+  { name: "part21_prep_checklist", group: "Part 21 knowledge", description: "The 11-item pre-audit preparation checklist in four categories, each with its citation.", example: "{}" },
+  { name: "part21_role_matrix", group: "Part 21 knowledge", description: "Who may do what in a Part 21 case (shop floor, engineering, QA lead, Responsible Officer, tenant admin). Agents can't sign off or verify AI output.", example: "{ action: 'closure.approve' }" },
 ] as const;
 
 export const KNOWLEDGE_TOOL_NAMES = new Set<string>(KNOWLEDGE_TOOLS.map(tool => tool.name));
@@ -96,10 +100,43 @@ export async function callKnowledgeTool(name: string, args: Record<string, unkno
       const lines = Number.isInteger(stage) && stage >= 1 && stage <= 5 ? PART21_AUDIT_CHECKLIST.filter(line => line.stage === stage) : PART21_AUDIT_CHECKLIST;
       return { stages: PART21_AUDIT_STAGES, lines, notice: "Lines marked Practice are audit method, not Part 21 text." };
     }
+    case "part21_read_regulation": {
+      const { readRegulation } = await import("./regulation-reader");
+      return { ...(await readRegulation(String(args.query ?? args.citation ?? ""))), notice: NOTICE };
+    }
+    case "part21_grounding_check": {
+      const { checkGrounding } = await import("./ai-trace");
+      const citations = asList(args.citations ?? args.citation);
+      const excerpts = citations.length ? await regulatoryExcerptsFor(citations, 6, 4000) : [];
+      const quoted = excerpts.filter(e => e.status === "quoted");
+      const check = checkGrounding(String(args.answer ?? ""), { citations: quoted.map(e => e.citation), text: quoted.map(e => e.text).join(" ") + " " + String(args.context ?? "") });
+      return { ...check, groundedOn: quoted.map(e => e.citation), notFound: excerpts.filter(e => e.status !== "quoted").map(e => e.citation), notice: "A person still verifies every AI answer." };
+    }
+    case "part21_prep_checklist": {
+      const { PART21_PREP_CHECKLIST } = await import("../shared/part21-prep-checklist");
+      return { checklist: PART21_PREP_CHECKLIST, notice: NOTICE };
+    }
+    case "part21_role_matrix": {
+      const { MATRIX, ACTION_LABELS } = await import("../shared/part21-roles");
+      const action = String(args.action ?? "");
+      const rows = Object.entries(MATRIX ?? {}).filter(([a]) => !action || a === action).map(([a, roles]) => ({ action: a, meaning: (ACTION_LABELS as Record<string, string>)[a] ?? a, roles }));
+      return { matrix: rows, guardrails: ["No one approves their own work.", "History is never overwritten; every edit is a new revision.", "Agents never sign off and never verify AI output.", "An administrator manages users but makes no Part 21 determination."] };
+    }
     case "part21_skill_guidance": {
       const query = String(args.skillId ?? args.query ?? "").toLowerCase();
+      try {
+        const { createAgentServices } = await import("./agent-runtime");
+        const rows = (await createAgentServices().skills(true)).filter((row: any) => row.status === "active");
+        const match = rows.filter((row: any) => !query || row.configId === query || [row.configId, row.payload?.name, row.payload?.purpose].join(" ").toLowerCase().includes(query)).slice(0, 4);
+        if (match.length)
+          return {
+            source: "approved skill versions in the database",
+            skills: match.map((row: any) => ({ id: row.configId, version: row.version, approvedBy: row.approvedBy ?? null, approvedAt: row.approvedAt ?? null, sourceSha256: row.sourceSha256, name: row.payload?.name, purpose: row.payload?.purpose, questions: (row.payload?.questions ?? []).map((q: any) => ({ prompt: q.prompt, helper: q.helper, options: q.options })), requiredEvidence: row.payload?.requiredEvidence ?? [], citations: row.payload?.regulatoryRefs ?? [], humanGate: row.payload?.humanGate })),
+          };
+      } catch { /* database not reachable: fall back to the built-in text below */ }
       const skills = nuclearPart21Skills.filter(skill => !query || skill.id === query || [skill.id, skill.name, skill.purpose].join(" ").toLowerCase().includes(query)).slice(0, 4);
       return {
+        source: "built-in skill text (no approved database version matched)",
         skills: skills.map(skill => ({ id: skill.id, name: skill.name, purpose: skill.purpose, questions: skill.questions.map(q => ({ prompt: q.prompt, helper: q.helper, options: q.options })), requiredEvidence: skill.requiredEvidence, citations: skill.regulatoryRefs, humanGate: skill.humanGate })),
         available: skills.length ? undefined : nuclearPart21Skills.map(skill => ({ id: skill.id, name: skill.name })),
       };
