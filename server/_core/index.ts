@@ -1,3 +1,4 @@
+import "../mysql-datetime-compat";
 import "dotenv/config";
 import { listAuditAlerts, raiseAuditAlerts, acknowledgeAuditAlert, resolveAuditAlert, getAuditAlertTrace } from "../alerts";
 import { deliverAlertWebhook, listAlertDeliveries, webhookConfiguration } from "../alert-webhook";

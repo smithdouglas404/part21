@@ -170,6 +170,18 @@ export async function consumeInvite(token: string, email: string): Promise<{ use
   return { userId: Number(row.user_id) };
 }
 
+// ── simple settings ────────────────────────────────────────────────────────
+export async function getSetting<T>(key: string): Promise<T | null> {
+  await ensureAiTables();
+  const [rows] = await db().query<any[]>("SELECT value FROM part21_app_settings WHERE setting_key = ?", [key]);
+  if (!rows[0]) return null;
+  return (typeof rows[0].value === "string" ? JSON.parse(rows[0].value) : rows[0].value) as T;
+}
+export async function setSetting(key: string, value: unknown, actor: string) {
+  await ensureAiTables();
+  await db().query("INSERT INTO part21_app_settings (setting_key, value, updated_by) VALUES (?, ?, ?) ON DUPLICATE KEY UPDATE value = VALUES(value), updated_by = VALUES(updated_by)", [key, JSON.stringify(value), actor]);
+}
+
 // ── company key setting ─────────────────────────────────────────────────────
 const COMPANY_FALLBACK = "ai.company_key_fallback";
 export async function getCompanyFallback(): Promise<boolean> {

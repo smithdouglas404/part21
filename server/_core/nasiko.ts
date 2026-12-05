@@ -19,7 +19,7 @@
 import crypto from "node:crypto";
 import type { Express } from "express";
 import { SignJWT } from "jose";
-import { getAiAccount, getCompanyFallback, markAgentGranted, recordUsage, saveAiAccount } from "../ai-accounts";
+import { getAiAccount, getCompanyFallback, getSetting, markAgentGranted, recordUsage, saveAiAccount, setSetting } from "../ai-accounts";
 import { createConnectToken } from "../connect-api";
 
 const baseUrl = () => (process.env.NASIKO_URL ?? "").replace(/\/$/, "");
@@ -104,14 +104,22 @@ const MCP_TOOL_RULES: { pattern: string; stance: "allow" | "ask" | "block" }[] =
 
 async function ensureMcpConnector(agentId: string) {
   const session = await serviceSession();
-  const listed = await api(session, "/api/mcp/connectors");
-  const connectors: any[] = Array.isArray(listed?.data) ? listed.data : Array.isArray(listed?.data?.connectors) ? listed.data.connectors : Array.isArray(listed?.data?.items) ? listed.data.items : [];
-  let connector = connectors.find(c => c?.name === MCP_CONNECTOR_NAME);
+  const findConnector = async () => {
+    const listed = await api(session, "/api/mcp/connectors");
+    const data = listed?.data;
+    const connectors: any[] = Array.isArray(data) ? data : (Object.values(data ?? {}).find(Array.isArray) as any[] | undefined) ?? [];
+    return connectors.find(c => c?.name === MCP_CONNECTOR_NAME || c?.slug === MCP_CONNECTOR_NAME || JSON.stringify(c).includes(`"${MCP_CONNECTOR_NAME}"`));
+  };
+  let connector = await findConnector();
   if (!connector) {
     const created = await api(session, "/api/mcp/connectors", { method: "POST", body: { name: MCP_CONNECTOR_NAME, display_name: "Part 21 Assurance OS", description: "Part 21 records, findings, evidence, regulatory sources, genealogy and policy tools (read-only through Nasiko).", url: `${publicUrl()}/mcp`, transport: "streamable_http", auth_type: "bearer" } });
     connector = created?.data?.connector ?? created?.data;
+  }
+  const credentialKey = `nasiko.mcp_credential.${connector?.id}`;
+  if (connector?.id && !(await getSetting<boolean>(credentialKey))) {
     const token = await createConnectToken({ label: "Nasiko MCP gateway (read-only)", actor: "Nasiko MCP gateway", role: "auditor", access: "look_only" });
     await api(session, `/api/mcp/connectors/${connector.id}/credential`, { method: "POST", body: { value: token.token } });
+    await setSetting(credentialKey, true, "system:nasiko");
   }
   const connectorId = String(connector?.id ?? "");
   if (!connectorId) throw new Error("Nasiko did not return the MCP connector id.");
