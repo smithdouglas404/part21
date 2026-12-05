@@ -216,8 +216,8 @@
 
       function selectTab() {
         var tab = (location.hash || "#people").slice(1);
-        if (["people", "company", "usage", "voice", "approvals", "nasiko"].indexOf(tab) < 0) tab = "people";
-        ["people", "company", "usage", "voice", "approvals", "nasiko"].forEach(function (t) { $("tab-" + t).hidden = t !== tab; });
+        if (["people", "company", "usage", "voice", "approvals", "nasiko", "dify"].indexOf(tab) < 0) tab = "people";
+        ["people", "company", "usage", "voice", "approvals", "nasiko", "dify"].forEach(function (t) { $("tab-" + t).hidden = t !== tab; });
         document.querySelectorAll("nav.tabs a[data-tab]").forEach(function (a) { a.classList.toggle("active", a.dataset.tab === tab); });
         if (!loaded[tab]) { loaded[tab] = true; ({ people: loadPeople, company: loadCompany, usage: loadUsage, voice: loadVoice, approvals: loadApprovals, nasiko: loadNasiko, dify: loadDify })[tab](); }
       }
