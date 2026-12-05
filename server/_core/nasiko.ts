@@ -20,6 +20,7 @@ import crypto from "node:crypto";
 import type { Express } from "express";
 import { SignJWT } from "jose";
 import { getAiAccount, getCompanyFallback, markAgentGranted, recordUsage, saveAiAccount } from "../ai-accounts";
+import { createConnectToken } from "../connect-api";
 
 const baseUrl = () => (process.env.NASIKO_URL ?? "").replace(/\/$/, "");
 const publicUrl = () => (process.env.PART21_PUBLIC_URL ?? "").replace(/\/$/, "");
@@ -91,13 +92,41 @@ async function ensureIdentity(): Promise<Identity> {
   return pendingIdentity;
 }
 
+// ── Part 21's MCP server in Nasiko's MCP gateway ────────────────────────────
+// Read-only by design: the gateway's credential is a look-only Part 21 connect
+// token, read tools are allowed, and tools that change records are blocked.
+const MCP_CONNECTOR_NAME = "part21-assurance-os";
+const MCP_TOOL_RULES: { pattern: string; stance: "allow" | "ask" | "block" }[] = [
+  { pattern: "*", stance: "ask" },
+  ...["get_*", "search_entities", "traverse_regulatory_tree", "trace_product_genealogy", "temporal_findings_query", "compare_temporal_versions", "detect_control_gaps", "check_audit_readiness", "evaluate_supplier_risk", "assess_remediation_impact", "recommend_*", "policy_evaluate", "policy_coverage", "policy_graph", "ontology_resolve", "excel_list_workbooks", "excel_read_range", "excel_describe_workbook", "excel_compare_revision", "field_kanban_list"].map(pattern => ({ pattern, stance: "allow" as const })),
+  ...["create_finding", "field_kanban_create", "field_kanban_move", "field_kanban_attach", "policy_compile", "excel_import_*", "excel_approve_import", "run_weekly_source_sync", "agent_intake"].map(pattern => ({ pattern, stance: "block" as const })),
+];
+
+async function ensureMcpConnector(agentId: string) {
+  const session = await serviceSession();
+  const listed = await api(session, "/api/mcp/connectors");
+  const connectors: any[] = Array.isArray(listed?.data) ? listed.data : Array.isArray(listed?.data?.connectors) ? listed.data.connectors : Array.isArray(listed?.data?.items) ? listed.data.items : [];
+  let connector = connectors.find(c => c?.name === MCP_CONNECTOR_NAME);
+  if (!connector) {
+    const created = await api(session, "/api/mcp/connectors", { method: "POST", body: { name: MCP_CONNECTOR_NAME, display_name: "Part 21 Assurance OS", description: "Part 21 records, findings, evidence, regulatory sources, genealogy and policy tools (read-only through Nasiko).", url: `${publicUrl()}/mcp`, transport: "streamable_http", auth_type: "bearer" } });
+    connector = created?.data?.connector ?? created?.data;
+    const token = await createConnectToken({ label: "Nasiko MCP gateway (read-only)", actor: "Nasiko MCP gateway", role: "auditor", access: "look_only" });
+    await api(session, `/api/mcp/connectors/${connector.id}/credential`, { method: "POST", body: { value: token.token } });
+  }
+  const connectorId = String(connector?.id ?? "");
+  if (!connectorId) throw new Error("Nasiko did not return the MCP connector id.");
+  await api(session, `/api/mcp/agents/${agentId}/connectors/${connectorId}`, { method: "PUT", body: { enabled: true } });
+  await api(session, `/api/mcp/agents/${agentId}/tools`, { method: "PUT", body: { rules: MCP_TOOL_RULES.map(rule => ({ connector_id: connectorId, tool_pattern: rule.pattern, stance: rule.stance })) } });
+  console.log(`[Nasiko] Part 21 MCP server connected through the gateway (connector ${connectorId})`);
+}
+
 function connectInBackground(attempt = 1) {
   if (!nasikoConfigured()) {
     console.warn("[Nasiko] not configured; AI features stay off until the Nasiko service settings are present");
     return;
   }
   setTimeout(() => {
-    ensureIdentity().catch(error => {
+    ensureIdentity().then(({ agentId }) => ensureMcpConnector(agentId)).catch(error => {
       console.warn(`[Nasiko] connect attempt ${attempt} failed: ${error instanceof Error ? error.message : error}`);
       if (attempt < 10) connectInBackground(attempt + 1);
     });
