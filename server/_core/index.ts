@@ -1603,8 +1603,9 @@ async function startServer() {
 
   app.post("/api/admin/skills/propose-release", jsonRoute(async (_req: any, res: any) => {
     requireAdministrator(requireWritePrincipal());
-    const { proposeSkillRelease, proposeCalendarDraft } = await import("../skill-release");
-    return res.json({ skills: await proposeSkillRelease(), calendar: await proposeCalendarDraft() });
+    const { proposeSkillRelease, proposeCalendarDraft, withdrawUnreviewedReleaseDrafts } = await import("../skill-release");
+    const withdrawn = _req.body?.replace === true ? await withdrawUnreviewedReleaseDrafts() : [];
+    return res.json({ withdrawn, skills: await proposeSkillRelease(), calendar: await proposeCalendarDraft() });
   }));
   app.post("/api/configuration/:operation(review|activate|retire)", jsonRoute(async (req: any, res: any) => {
     // The governance service re-authorizes the principal, verifies the named qualification and

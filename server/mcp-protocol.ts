@@ -12,12 +12,22 @@ const excelSchemas: Record<string, Record<string, unknown>> = {
   excel_approve_import: { type: "object", properties: { workbookId: { type: "string" }, actor: { type: "string" }, note: { type: "string" } }, required: ["workbookId", "actor"], additionalProperties: false },
 };
 
+const date = { type: "string", description: "ISO date or timestamp" };
+const KNOWLEDGE_SCHEMAS: Record<string, unknown> = {
+  part21_regulation_lookup: { type: "object", properties: { citations: { type: "array", items: { type: "string" }, description: "e.g. ['10 CFR 21.21(a)(2)']" } }, required: ["citations"] },
+  part21_explain: { type: "object", properties: { question: { type: "string" } }, required: ["question"] },
+  part21_deadlines: { type: "object", properties: { discoveryAt: date, evaluationCompletedAt: date, outcome: { type: "string", enum: ["reportable", "not_reportable", "incomplete"] }, interimIssuedAt: date, officerReceivedAt: date, supplierDeterminedAt: date, supplierNotifiedAt: date, initialNotificationAt: date, writtenNotificationAt: date, asOf: date }, required: ["discoveryAt"] },
+  part21_deviation_walkthrough: { type: "object", properties: { summary: { type: "string" } } },
+  part21_audit_checklist: { type: "object", properties: { stage: { type: "integer", minimum: 1, maximum: 5 } } },
+  part21_skill_guidance: { type: "object", properties: { query: { type: "string" } } },
+};
+
 async function standardTools() {
   return (await getMcpManifest()).tools.map((tool) => ({
     name: tool.name,
     title: tool.name.replaceAll("_", " "),
     description: `${tool.description} Human review is required for side effects.`,
-    inputSchema: excelSchemas[tool.name] ?? { type: "object", additionalProperties: true },
+    inputSchema: excelSchemas[tool.name] ?? KNOWLEDGE_SCHEMAS[tool.name] ?? { type: "object", additionalProperties: true },
     annotations: { readOnlyHint: !tool.name.includes("import") && !tool.name.includes("create"), destructiveHint: false, idempotentHint: false },
   }));
 }
