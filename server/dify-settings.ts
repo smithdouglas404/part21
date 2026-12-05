@@ -22,6 +22,12 @@ export async function difyTokenPrincipalId() {
   return `connector:${crypto.createHash("sha256").update(token.tokenHash).digest("hex")}`;
 }
 
+/** Dify reaches the MCP server on Railway's private network, so a forked environment's Dify only ever talks to that environment's app. */
+export function privateMcpUrl() {
+  const host = process.env.RAILWAY_PRIVATE_DOMAIN;
+  return host ? `http://${host}:${process.env.PORT ?? "3000"}/mcp` : `${(process.env.PART21_PUBLIC_URL ?? "https://part21-app-production.up.railway.app").replace(/\/$/, "")}/mcp`;
+}
+
 export async function difyStatus() {
   const s = await setting();
   const url = await difyUrl();
@@ -34,7 +40,7 @@ export async function difyStatus() {
   if (url && key) {
     try { const r = await fetch(`${url}/v1/info`, { headers: { authorization: `Bearer ${key}` }, signal: AbortSignal.timeout(5000) }); keyWorks = r.ok; } catch { keyWorks = false; }
   }
-  return { url: url || null, reachable, version, mcpUrl: `${(process.env.PART21_PUBLIC_URL ?? "https://part21-app-production.up.railway.app").replace(/\/$/, "")}/mcp`, token: s.tokenId ? { id: s.tokenId, createdAt: s.tokenCreatedAt, createdBy: s.tokenCreatedBy } : null, key: key ? { last4: key.slice(-4), savedAt: s.keySavedAt ?? null, savedBy: s.keySavedBy ?? null, works: keyWorks } : null };
+  return { url: url || null, reachable, version, mcpUrl: privateMcpUrl(), token: s.tokenId ? { id: s.tokenId, createdAt: s.tokenCreatedAt, createdBy: s.tokenCreatedBy } : null, key: key ? { last4: key.slice(-4), savedAt: s.keySavedAt ?? null, savedBy: s.keySavedBy ?? null, works: keyWorks } : null };
 }
 
 /** Creates (or replaces) the token Dify uses. Returned once; the old one stops working. */

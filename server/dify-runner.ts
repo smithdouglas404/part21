@@ -184,5 +184,5 @@ export async function caseFlowStatus(auditId: string, caseId: string) {
   const envelope = await loadRun(auditId, caseId);
   if (!envelope) return null;
   const { formToken: _hidden, ...rest } = envelope.payload;
-  return { ...rest, difyUrl: base() || null };
+  return { ...rest, difyUrl: (process.env.DIFY_PUBLIC_URL ?? "").replace(/\/$/, "") || null };
 }

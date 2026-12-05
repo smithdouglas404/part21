@@ -1858,7 +1858,9 @@ async function startServer() {
   const port = Number(process.env.PORT || "3000");
   if (!Number.isInteger(port) || port < 1 || port > 65535) throw new Error("Invalid PORT");
   server.on("error", error => { console.error("Server failed:", error.message); process.exit(1); });
-  server.listen(port, "0.0.0.0", () => {
+  // "::" listens on IPv4 and IPv6: Railway's private network is IPv6, and Dify calls the MCP server
+  // there (with its token), so each environment's Dify talks to that environment's app.
+  server.listen(port, "::", () => {
     console.log(`Server listening on port ${port}`);
     const reconcile = () => reconcilePart21Supervision()
       .then(result => { if (result.checked) console.log(`[Part21] supervision reconciliation: ${result.rebound} rebound of ${result.checked} checked`); })
