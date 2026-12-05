@@ -25,7 +25,9 @@ const { canonicalSha256 } = await import("../../server/part21-export-json");
 const SYSTEM: any = { id: "stress-admin", actor: "Stress test administrator", roleIds: ["admin"], auditIds: [], access: "make_changes", isAdmin: true, qualified: false };
 const PEOPLE = [["shop", "shop_floor", false], ["eng", "engineering", true], ["eng2", "engineering", true], ["qa", "quality", true], ["ro", "responsible_officer", true]] as const;
 type Who = (typeof PEOPLE)[number][0];
-const S: Record<string, { token: string; personId: string }> = {};
+const S: Record<string, { token?: string; cookie?: string; personId: string }> = {};
+const LOGIN = process.env.STRESS_AUTH === "login";
+const FLOWS = process.env.STRESS_FLOWS === "1";
 const day = 86400000;
 const iso = (ms: number) => new Date(ms).toISOString().replace(/\.\d{3}Z$/, "Z");
 const now = Date.now();
@@ -54,15 +56,28 @@ for (const [key, role, qualified] of PEOPLE) {
   if (!(await getDomainRecord("person", personId))) await upsertDomainRecord({ recordType: "person", recordId: personId, payload: { id: personId, name: `Stress ${key}`, active: true, synthetic: false, principalId: openId, roleId: role } });
   const have = new Set((await listDomainRecords<any>("access_grant")).filter(g => g.principalId === openId && g.active).map(g => g.auditId));
   for (const id of auditIds) if (!have.has(id)) await issueAccessGrant({ principalId: openId, auditId: id, roleIds: [role], access: "make_changes", ...(qualified ? { personId, qualificationEvidenceId: `EV-${id}`, qualifiedUntil: "2027-12-31T00:00:00Z" } : {}) } as any, SYSTEM);
-  S[key] = { token: await sdk.signSession({ openId, appId: process.env.APP_ID ?? "part21-assurance-os", name: `Stress ${key}` } as any, { expiresInMs: 6 * 3600 * 1000 } as any), personId };
+  if (LOGIN) {
+    // Sign in the normal way: a throwaway password for this test person, checked by the app's own login.
+    const password = crypto.randomBytes(18).toString("base64url");
+    const salt = crypto.randomBytes(16);
+    const hash = `scrypt$${salt.toString("hex")}$${crypto.scryptSync(password, salt, 64).toString("hex")}`;
+    const { getStoreDatabase } = await import("../../server/domain-store");
+    await getStoreDatabase().query("CREATE TABLE IF NOT EXISTS user_credentials (userId INT NOT NULL PRIMARY KEY, passwordHash VARCHAR(255) NOT NULL, updatedAt TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP)");
+    await getStoreDatabase().query("INSERT INTO user_credentials (userId, passwordHash) VALUES (?, ?) ON DUPLICATE KEY UPDATE passwordHash = VALUES(passwordHash)", [user.id, hash]);
+    const r = await fetch(`${BASE}/api/auth/login`, { method: "POST", headers: { "content-type": "application/json", origin: new URL(BASE).origin }, body: JSON.stringify({ email: `${key}@stress.example`, password }) });
+    const cookie = (r.headers.getSetCookie?.() ?? [r.headers.get("set-cookie") ?? ""]).map(c => c.split(";")[0]).filter(Boolean).join("; ");
+    if (r.status !== 200 || !cookie) throw new Error(`login for ${key} failed: ${r.status} ${await r.text()}`);
+    S[key] = { cookie, personId };
+  } else S[key] = { token: await sdk.signSession({ openId, appId: process.env.APP_ID ?? "part21-assurance-os", name: `Stress ${key}` } as any, { expiresInMs: 6 * 3600 * 1000 } as any), personId };
 }
 console.log(`setup: ${COUNT} audits, ${PEOPLE.length} people, grants ready in ${Math.round((Date.now() - t0) / 1000)} s`);
 
 // ── HTTP client ───────────────────────────────────────────────────────────
+const auth = (who: Who): Record<string, string> => (S[who].cookie ? { cookie: S[who].cookie!, origin: new URL(BASE).origin } : { authorization: `Bearer ${S[who].token}` });
 async function call(who: Who, method: string, path: string, body?: unknown): Promise<[number, any]> {
   for (let attempt = 0; ; attempt++) {
     try {
-      const r = await fetch(BASE + path, { method, headers: { authorization: `Bearer ${S[who].token}`, "content-type": "application/json" }, body: body === undefined ? undefined : JSON.stringify(body) });
+      const r = await fetch(BASE + path, { method, headers: { ...auth(who), "content-type": "application/json" }, body: body === undefined ? undefined : JSON.stringify(body) });
       const text = await r.text();
       let j: any = text; try { j = JSON.parse(text); } catch { /* not JSON */ }
       return [r.status, j];
@@ -163,13 +178,31 @@ async function worker() {
     try { out = await (p.kind === "good" ? GOOD : BAD)[p.name](p.A); } catch (error) { out = { ok: false, detail: `threw: ${(error as Error).message}` }; }
     let exportCheck: string | null = null;
     if (p.kind === "good") {
-      const r = await fetch(`${BASE}/api/part21/audit-export.json?auditId=${p.A}`, { headers: { authorization: `Bearer ${S.qa.token}` } });
+      const r = await fetch(`${BASE}/api/part21/audit-export.json?auditId=${p.A}`, { headers: auth("qa") });
       const text = await r.text();
       if (r.status === 200) { fs.writeFileSync(`/tmp/stress/exports/${p.A}.json`, text); const j = JSON.parse(text); exportCheck = canonicalSha256(j) === j.integrity_and_provenance.package_sha256 ? "hash ok" : "HASH MISMATCH"; }
       else exportCheck = r.status === 404 ? "no cases" : `export ${r.status}`;
       if (exportCheck !== "hash ok" && exportCheck !== "no cases") out = { ok: false, detail: `${out.detail} | export: ${exportCheck}` };
     }
-    results.push({ audit: p.A, kind: p.kind, scenario: p.name, ok: out.ok, detail: out.detail, ms: Date.now() - started, export: exportCheck });
+    let flow: string | null = null;
+    if (FLOWS) {
+      // Every case's Dify flow must sit exactly on the stage the app says is current (or be finished when the case is).
+      const cases = (await call("qa", "GET", `/api/part21/cases?auditId=${p.A}`))[1];
+      const ids: string[] = (Array.isArray(cases) ? cases : cases?.cases ?? []).map((c: any) => c.caseId);
+      const bad: string[] = [];
+      for (const id of ids) {
+        let last: any = null;
+        for (let i = 0; i < 40; i++) {
+          last = (await call("qa", "GET", `/api/part21/casework/${id}/flow?auditId=${p.A}`))[1]?.flow;
+          if (last?.inStep) break;
+          await new Promise(r => setTimeout(r, 500));
+        }
+        if (!last?.inStep) bad.push(`${id}: flow ${last?.status ?? "missing"} at ${last?.waitingFor ?? "-"}, case at ${last?.caseGroup ?? "-"}${last?.error ? ` (${last.error})` : ""}`);
+      }
+      flow = bad.length ? `OUT OF STEP: ${bad.join("; ")}` : `${ids.length} flow${ids.length === 1 ? "" : "s"} in step`;
+      if (bad.length) out = { ok: false, detail: `${out.detail} | ${flow}` };
+    }
+    results.push({ audit: p.A, kind: p.kind, scenario: p.name, ok: out.ok, detail: out.detail, ms: Date.now() - started, export: exportCheck, flow });
     if (results.length % 50 === 0) console.log(`${results.length}/${plan.length} audits run`);
   }
 }
@@ -180,6 +213,7 @@ const summary = {
   good: { total: by("good").length, passed: by("good").filter(r => r.ok).length },
   bad: { total: by("bad").length, stopped: by("bad").filter(r => r.ok).length },
   exportsVerified: results.filter(r => r.export === "hash ok").length,
+  flowsInStep: FLOWS ? results.filter(r => r.flow && !String(r.flow).startsWith("OUT")).length : null,
   perScenario: Object.fromEntries([...goodNames.map(n => [`good: ${n}`, n]), ...badNames.map(n => [`bad: ${n}`, n])].map(([label, n]) => { const rows = results.filter(r => r.scenario === n); return [label, `${rows.filter(r => r.ok).length}/${rows.length}`]; })),
   failures: results.filter(r => !r.ok).slice(0, 40),
   slowestMs: Math.max(...results.map(r => r.ms)), medianMs: results.map(r => r.ms).sort((a, b) => a - b)[Math.floor(results.length / 2)],

@@ -36,7 +36,7 @@ export function stageGroup(stage: string): string {
   return "done";
 }
 
-type DifyRun = { id: string; auditId: string; caseId?: string; observationId?: string; runId?: string; status: "running" | "waiting" | "finished" | "failed"; waitingFor?: string; formToken?: string; nodeId?: string; startedAt: string; updatedAt: string; log: { at: string; event: string; detail?: string }[]; outputs?: unknown; error?: string };
+type DifyRun = { restarts?: number; id: string; auditId: string; caseId?: string; observationId?: string; runId?: string; status: "running" | "waiting" | "finished" | "failed"; waitingFor?: string; formToken?: string; nodeId?: string; startedAt: string; updatedAt: string; log: { at: string; event: string; detail?: string }[]; outputs?: unknown; error?: string };
 const RECORD = "dify_case_run";
 
 async function loadRun(auditId: string, id: string) { return getDomainRecordEnvelopeScoped<DifyRun>(RECORD, id, auditId); }
@@ -114,7 +114,12 @@ function serial<T>(id: string, work: () => Promise<T>): Promise<T> {
 export async function startCaseFlow(auditId: string, ref: { caseId?: string; observationId?: string }, reason: string) {
   if (!(await difyConfiguredAsync())) return null;
   const id = ref.caseId ?? `obs-${ref.observationId}`;
-  return serial(id, async () => {
+  return serial(id, () => startUnlocked(auditId, ref, reason));
+}
+
+async function startUnlocked(auditId: string, ref: { caseId?: string; observationId?: string }, reason: string) {
+  const id = ref.caseId ?? `obs-${ref.observationId}`;
+  {
     const existing = await loadRun(auditId, id);
     if (existing && ["running", "waiting"].includes(existing.payload.status)) return existing.payload;
     await ensureDifyGrant(auditId);
@@ -127,7 +132,7 @@ export async function startCaseFlow(auditId: string, ref: { caseId?: string; obs
     await saveRun(run, existing?.revision ?? 0, run.status === "waiting" ? "waiting" : run.status);
     if (run.status === "waiting" && run.caseId) await advanceUnlocked(auditId, id);
     return run;
-  });
+  }
 }
 
 /** After a case changes: release every wait step whose stage is finished, then follow the flow to its next wait. */
@@ -147,6 +152,19 @@ async function advanceUnlocked(auditId: string, caseId: string) {
     const envelope = await loadRun(auditId, caseId);
     if (!envelope) return null;
     const run = { ...envelope.payload };
+    if (run.status === "finished" && (run.restarts ?? 0) < 2 && (await currentGroup(auditId, caseId)) !== "done") {
+      // The flow ended on a branch that no longer fits the case (a decision changed later): run it again.
+      const restarts = (run.restarts ?? 0) + 1;
+      await saveRun({ ...run, status: "failed", error: "Restarted: the case changed after the flow chose its path." }, envelope.revision, "superseded");
+      const fresh = await loadRun(auditId, caseId);
+      const next: DifyRun = { id: caseId, auditId, caseId, status: "running", restarts, startedAt: new Date().toISOString(), updatedAt: new Date().toISOString(), log: [] };
+      try {
+        const res = await fetch(`${base()}/v1/workflows/run`, { method: "POST", headers: { authorization: `Bearer ${key()}`, "content-type": "application/json" }, body: JSON.stringify({ inputs: { auditId, caseId, observationId: "" }, response_mode: "streaming", user: USER }) });
+        await readStream(res, next);
+      } catch (error) { next.status = "failed"; next.error = (error as Error).message; }
+      await saveRun(next, fresh!.revision, "restarted");
+      continue;
+    }
     if (run.status !== "waiting" || !run.formToken || !run.runId) return run;
     const group = await currentGroup(auditId, caseId);
     if (group === run.waitingFor) return run; // still that stage's turn
@@ -167,9 +185,15 @@ async function advanceUnlocked(auditId: string, caseId: string) {
 export async function linkObservationRun(auditId: string, observationId: string, caseId: string) {
   if (!(await difyConfiguredAsync())) return;
   const obsId = `obs-${observationId}`;
+  // Wait for the observation's flow to finish starting before moving it to the case.
+  await (queues.get(obsId) ?? Promise.resolve()).catch(() => undefined);
   await serial(caseId, async () => {
     const envelope = await loadRun(auditId, obsId);
-    if (!envelope) return;
+    if (!envelope || !["running", "waiting"].includes(envelope.payload.status)) {
+      // No flow for the observation (Dify connected later, or it failed): start one for the case.
+      if (!(await loadRun(auditId, caseId))) await startUnlocked(auditId, { caseId }, "case opened");
+      return;
+    }
     const existing = await loadRun(auditId, caseId);
     if (existing) return;
     const run: DifyRun = { ...envelope.payload, id: caseId, caseId };
@@ -185,5 +209,6 @@ export async function caseFlowStatus(auditId: string, caseId: string) {
   const envelope = await loadRun(auditId, caseId);
   if (!envelope) return null;
   const { formToken: _hidden, ...rest } = envelope.payload;
-  return { ...rest, difyUrl: (process.env.DIFY_PUBLIC_URL ?? "").replace(/\/$/, "") || null };
+  const caseGroup = await currentGroup(auditId, caseId).catch(() => null);
+  return { ...rest, caseGroup, inStep: rest.status === "finished" ? caseGroup === "done" : rest.status === "waiting" ? rest.waitingFor === caseGroup : false, difyUrl: (process.env.DIFY_PUBLIC_URL ?? "").replace(/\/$/, "") || null };
 }
