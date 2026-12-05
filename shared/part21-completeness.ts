@@ -1,3 +1,4 @@
+import { completionChronologyIssue } from "./part21-rules";
 // Rule-based completeness checks for a Part 21 evaluation. No AI: the same record always gets
 // the same result. It flags what a qualified reviewer will need; it never decides reportability.
 
@@ -14,6 +15,12 @@ export type EvaluationDraft = {
   outcome?: "reportable" | "not_reportable" | "incomplete";
   completedAt?: string;
   evidenceIds?: string[];
+  /** 21.3 Dedication: the item is a commercial grade item that has been dedicated for safety use. */
+  commercialGradeDedicated?: "yes" | "no";
+  /** R-SCOPE-02: the purchaser's written confirmation that the item is not a basic component. */
+  purchaserScopeConfirmation?: string;
+  /** Structured affected items for 21.21(d)(4)(vi) and the 21.51(a)(3) purchaser record. */
+  traceability?: { partNumber: string; customerPo: string; subtierPos: string[]; lots: string[]; serials: string[]; disposition: string; purchasers: { name: string; facility: string; deliveryDate: string; quantity?: number }[] };
 };
 
 export type CompletenessIssue = { id: string; severity: "block" | "flag"; message: string; ask: string; citation: string };
@@ -31,6 +38,11 @@ export function evaluationCompleteness(input: {
   lateAcknowledged?: boolean;
   /** Engineering recorded the discovery and QA hasn't checked it yet (RBAC matrix: "Yes, with QA check"). */
   discoveryCheckPending?: boolean;
+  /** R-SUPP-01: the supplier recorded under 21.21(b) that it can't perform the evaluation. */
+  supplierCannotEvaluate?: boolean;
+  /** R-RO-02: the case was routed to the Responsible Officer as reportable. */
+  routedToOfficer?: boolean;
+  officerApproved?: boolean;
 }): { ready: boolean; issues: CompletenessIssue[]; daysToEvaluate: number | null; late: boolean } {
   const d = input.draft ?? {};
   const issues: CompletenessIssue[] = [];
@@ -43,6 +55,8 @@ export function evaluationCompleteness(input: {
   if (d.basicComponent !== "yes" && d.basicComponent !== "no") add({ id: "scope", severity: "block", message: "It isn't recorded whether the item is a basic component with a safety function.", ask: "Is the item a basic component, and what safety function does it perform? Part 21 scope turns on this, not on how small the deviation looks.", citation: "10 CFR 21.3 (Basic component)" });
   else if (!d.basicComponentBasis || d.basicComponentBasis.trim().length < 20) add({ id: "scope-basis", severity: "block", message: "The basic-component answer has no stated basis.", ask: "What document shows the item's safety classification (Q-list, purchase order quality level, design basis)?", citation: "10 CFR 21.3 (Basic component)" });
 
+  if (d.basicComponent === "no" && d.commercialGradeDedicated === "yes") add({ id: "dedication", severity: "block", message: "A dedicated commercial grade item is a basic component, but the evaluation says it isn't.", ask: "Once dedicated for safety use the item is a basic component, and the dedicating entity evaluates and reports for it. Change the answer to 'yes'. Rule R-SCOPE-03.", citation: "10 CFR 21.3 (Basic component, Dedication); 21.21(c)" });
+  if (d.basicComponent === "no" && d.part21OnPurchaseOrder === "yes" && (d.purchaserScopeConfirmation ?? "").trim().length < 40) add({ id: "scope-conflict", severity: "block", message: "The customer's purchase order says Part 21 applies, but the evaluation says the item isn't a basic component.", ask: "Either answer 'yes', or record the purchaser's written confirmation that the item isn't a basic component (who confirmed, when, and the document), linked as evidence. Rule R-SCOPE-02.", citation: "10 CFR 21.3 (Basic component); 21.31" });
   if (d.part21OnPurchaseOrder !== "yes" && d.part21OnPurchaseOrder !== "no") add({ id: "flowdown", severity: "flag", message: "It isn't recorded whether the purchase order invokes Part 21.", ask: "Does the customer's purchase order state that 10 CFR Part 21 applies? List the PO numbers.", citation: "10 CFR 21.31" });
 
   if (!d.safetyFunction || d.safetyFunction.trim().length < 80) add({ id: "safety-function", severity: "block", message: "The safety-function analysis is missing or too thin.", ask: "What safety function could be affected, and what happens to it under design-basis conditions if the deviation were left uncorrected?", citation: "10 CFR 21.3 (Substantial safety hazard)" });
@@ -58,6 +72,11 @@ export function evaluationCompleteness(input: {
   const basis = (d.basis ?? "").trim();
   if (!basis) add({ id: "basis", severity: "block", message: "There is no written rationale.", ask: "State why the deviation could or could not create a substantial safety hazard, pointing to the evidence.", citation: "10 CFR 21.3 (Evaluation)" });
   else if (basis.length < 150 || (HEDGES.test(basis) && !NUMBER.test(basis))) add({ id: "weak-basis", severity: "block", message: "The rationale reads as an opinion rather than a demonstrated conclusion.", ask: "Replace hedges such as 'probably fine' with the measured values, the re-test results and the safety-function margin that show it.", citation: "10 CFR 21.3 (Evaluation)" });
+
+  const chronology = completionChronologyIssue(input.discoveryAt, d.completedAt);
+  if (chronology) add({ id: "chronology", severity: "block", message: chronology, ask: "Enter the date the evaluation was actually completed: on or after discovery and not later than today.", citation: "10 CFR 21.21(a)(1)" });
+  if (input.supplierCannotEvaluate && d.outcome === "not_reportable") add({ id: "supplier-inability", severity: "block", message: "You recorded that you can't perform this evaluation, so you can't also close it as not reportable.", ask: "Tell the purchasers or affected licensees within 5 working days so they can evaluate it, record that, and close the case as referred. Rule R-SUPP-01.", citation: "10 CFR 21.21(b)" });
+  if (input.routedToOfficer && d.outcome === "not_reportable" && !input.officerApproved) add({ id: "officer-approval", severity: "block", message: "This was routed to the Responsible Officer as reportable. Changing it to 'not reportable' needs the Responsible Officer's approval.", ask: "The Responsible Officer reviews the new evaluation and approves the closure; engineering and QA alone can't reverse a routed reportable call. Rule R-RO-02.", citation: "10 CFR 21.21(a)(3); 21.61" });
 
   let daysToEvaluate: number | null = null;
   let late = false;

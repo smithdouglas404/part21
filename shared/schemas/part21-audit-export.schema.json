@@ -1,0 +1,305 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://example.org/schemas/part21-audit-export.v1.json",
+  "title": "10 CFR Part 21 Audit Export Package",
+  "description": "Self-contained export schema for nuclear 10 CFR Part 21 compliance, timelines, evaluations, approvals, traceability, and integrity proofs.",
+  "type": "object",
+  "required": [
+    "package_metadata",
+    "events",
+    "timelines",
+    "evaluations",
+    "approvals",
+    "traceability",
+    "integrity_and_provenance"
+  ],
+  "additionalProperties": false,
+  "properties": {
+    "package_metadata": {
+      "type": "object",
+      "required": [
+        "export_id",
+        "generated_at",
+        "generated_by_user_id",
+        "tenant_id",
+        "organization_name",
+        "organization_role",
+        "part21_procedure_version"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "export_id": { "type": "string", "minLength": 1 },
+        "generated_at": { "type": "string", "format": "date-time" },
+        "generated_by_user_id": { "type": "string", "minLength": 1 },
+        "tenant_id": { "type": "string", "minLength": 1 },
+        "organization_name": { "type": "string", "minLength": 1 },
+        "organization_role": {
+          "type": "string",
+          "enum": ["licensee", "basic_component_supplier", "commercial_grade_dedicator", "other"]
+        },
+        "part21_procedure_version": { "type": "string", "minLength": 1 },
+        "audit_scope_notes": { "type": "string" }
+      }
+    },
+    "events": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": [
+          "event_id",
+          "event_type",
+          "recorded_at",
+          "intake_mode",
+          "summary",
+          "linked_case_id"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "event_id": { "type": "string", "minLength": 1 },
+          "linked_case_id": { "type": "string", "minLength": 1 },
+          "event_type": {
+            "type": "string",
+            "enum": [
+              "raw_observation",
+              "documented_discovery",
+              "evaluation_started",
+              "evaluation_completed",
+              "interim_report_sent",
+              "inability_to_evaluate_notice_sent",
+              "responsible_officer_notified",
+              "initial_nrc_notice_sent",
+              "written_nrc_report_sent",
+              "purchaser_notified",
+              "record_version_created"
+            ]
+          },
+          "recorded_at": { "type": "string", "format": "date-time" },
+          "intake_mode": {
+            "type": "string",
+            "enum": ["voice", "visual", "text", "system_event", "mixed"]
+          },
+          "actor_user_id": { "type": "string" },
+          "summary": { "type": "string", "minLength": 1 },
+          "evidence_refs": {
+            "type": "array",
+            "items": { "type": "string" }
+          }
+        }
+      }
+    },
+    "timelines": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": [
+          "case_id",
+          "discovery_date",
+          "evaluation_due_date_60d",
+          "clock_status"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "case_id": { "type": "string", "minLength": 1 },
+          "discovery_date": { "type": "string", "format": "date-time" },
+          "evaluation_due_date_60d": { "type": "string", "format": "date-time" },
+          "evaluation_completed_date": { "type": ["string", "null"], "format": "date-time" },
+          "interim_report_required": { "type": "boolean" },
+          "interim_report_sent_date": { "type": ["string", "null"], "format": "date-time" },
+          "supplier_inability_to_evaluate_due_5bd": { "type": ["string", "null"], "format": "date-time" },
+          "supplier_inability_to_evaluate_sent_date": { "type": ["string", "null"], "format": "date-time" },
+          "responsible_officer_notified_due_5bd": { "type": ["string", "null"], "format": "date-time" },
+          "responsible_officer_notified_date": { "type": ["string", "null"], "format": "date-time" },
+          "initial_nrc_notice_due_2d": { "type": ["string", "null"], "format": "date-time" },
+          "initial_nrc_notice_sent_date": { "type": ["string", "null"], "format": "date-time" },
+          "written_nrc_report_due_30d": { "type": ["string", "null"], "format": "date-time" },
+          "written_nrc_report_sent_date": { "type": ["string", "null"], "format": "date-time" },
+          "clock_status": {
+            "type": "string",
+            "enum": ["on_track", "interim_filed", "overdue_flag", "closed_compliant"]
+          }
+        }
+      }
+    },
+    "evaluations": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": [
+          "evaluation_id",
+          "case_id",
+          "version",
+          "subject_type",
+          "safety_function_impact",
+          "substantial_safety_hazard_determination",
+          "rationale",
+          "retention_years"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "evaluation_id": { "type": "string", "minLength": 1 },
+          "case_id": { "type": "string", "minLength": 1 },
+          "version": { "type": "integer", "minimum": 1 },
+          "subject_type": {
+            "type": "string",
+            "enum": ["deviation", "failure_to_comply", "commercial_grade_item", "service"]
+          },
+          "is_basic_component": { "type": "boolean" },
+          "safety_function_impact": { "type": "string", "minLength": 1 },
+          "substantial_safety_hazard_determination": {
+            "type": "string",
+            "enum": [
+              "reportable_defect_or_noncompliance",
+              "not_a_substantial_safety_hazard",
+              "insufficient_information_to_evaluate",
+              "pending_evaluation"
+            ]
+          },
+          "rationale": { "type": "string", "minLength": 1 },
+          "objective_evidence_ids": {
+            "type": "array",
+            "items": { "type": "string" }
+          },
+          "corrective_actions": {
+            "type": "array",
+            "items": { "type": "string" }
+          },
+          "retention_years": { "type": "integer", "minimum": 5 }
+        }
+      }
+    },
+    "approvals": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": [
+          "approval_id",
+          "target_id",
+          "target_type",
+          "approver_user_id",
+          "approver_role",
+          "decision",
+          "signed_at",
+          "human_verified"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "approval_id": { "type": "string", "minLength": 1 },
+          "target_id": { "type": "string", "minLength": 1 },
+          "target_type": {
+            "type": "string",
+            "enum": ["evaluation", "non_reportable_closure", "interim_report", "initial_nrc_notice", "written_nrc_report", "purchaser_notice"]
+          },
+          "approver_user_id": { "type": "string", "minLength": 1 },
+          "approver_role": {
+            "type": "string",
+            "enum": ["engineering", "qa_lead", "responsible_officer", "other"]
+          },
+          "decision": {
+            "type": "string",
+            "enum": ["draft_submitted", "co_approved", "approved", "rejected", "returned_for_revision"]
+          },
+          "signed_at": { "type": "string", "format": "date-time" },
+          "human_verified": { "type": "boolean", "const": true },
+          "comments": { "type": "string" }
+        }
+      }
+    },
+    "traceability": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": [
+          "trace_id",
+          "case_id",
+          "part_or_service_id",
+          "lot_or_batch_ids",
+          "disposition_status",
+          "purchaser_records"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "trace_id": { "type": "string", "minLength": 1 },
+          "case_id": { "type": "string", "minLength": 1 },
+          "part_or_service_id": { "type": "string", "minLength": 1 },
+          "customer_po_ref": { "type": "string" },
+          "subtier_po_refs": {
+            "type": "array",
+            "items": { "type": "string" }
+          },
+          "lot_or_batch_ids": {
+            "type": "array",
+            "items": { "type": "string" }
+          },
+          "serial_numbers": {
+            "type": "array",
+            "items": { "type": "string" }
+          },
+          "disposition_status": {
+            "type": "string",
+            "enum": ["quarantined", "reworked_and_verified", "shipped_to_customer", "scrapped", "mixed"]
+          },
+          "purchaser_records": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": ["purchaser_name", "delivery_date", "retention_years"],
+              "additionalProperties": false,
+              "properties": {
+                "purchaser_name": { "type": "string", "minLength": 1 },
+                "facility_or_plant_name": { "type": "string" },
+                "delivery_date": { "type": "string", "format": "date" },
+                "quantity_shipped": { "type": "number", "minimum": 0 },
+                "retention_years": { "type": "integer", "minimum": 10 }
+              }
+            }
+          }
+        }
+      }
+    },
+    "integrity_and_provenance": {
+      "type": "object",
+      "required": [
+        "package_sha256",
+        "ai_assisted_content_present",
+        "human_authority_disclaimer"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "package_sha256": { "type": "string", "pattern": "^[a-fA-F0-9]{64}$" },
+        "ai_assisted_content_present": { "type": "boolean" },
+        "human_authority_disclaimer": { "type": "string", "minLength": 1 },
+        "agent_runs": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["run_id", "agent_or_skill_id", "executed_at", "output_classification"],
+            "additionalProperties": false,
+            "properties": {
+              "run_id": { "type": "string", "minLength": 1 },
+              "agent_or_skill_id": { "type": "string", "minLength": 1 },
+              "mcp_tools_used": {
+                "type": "array",
+                "items": { "type": "string" }
+              },
+              "executed_at": { "type": "string", "format": "date-time" },
+              "output_classification": {
+                "type": "string",
+                "enum": ["advisory_only", "draft_text", "completeness_check"]
+              }
+            }
+          }
+        },
+        "ledger_anchor": {
+          "type": ["object", "null"],
+          "additionalProperties": false,
+          "properties": {
+            "network": { "type": "string" },
+            "transaction_id": { "type": "string" },
+            "anchored_hash": { "type": "string", "pattern": "^[a-fA-F0-9]{64}$" },
+            "anchored_at": { "type": "string", "format": "date-time" }
+          }
+        }
+      }
+    }
+  }
+}

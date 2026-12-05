@@ -66,18 +66,41 @@ export async function confirmDiscovery(input: { auditId: string; caseId: string;
   return caseWorkView(input.auditId, input.caseId, principal);
 }
 
+/** Affected items, structured (10 CFR 21.21(d)(4)(vi); 21.51(a)(3)): part, lots, serials, disposition, purchasers. */
+const DISPOSITIONS = ["quarantined", "reworked_and_verified", "shipped_to_customer", "scrapped", "mixed"];
+export function parseTraceability(raw: unknown) {
+  if (!raw || typeof raw !== "object") return undefined;
+  const t = raw as Record<string, unknown>;
+  const list = (v: unknown) => (Array.isArray(v) ? v : String(v ?? "").split(/[,;\n]+/)).map(x => text(x, 120)).filter(Boolean);
+  const purchasers = (Array.isArray(t.purchasers) ? t.purchasers : []).map((p: any) => ({
+    name: text(p?.name, 300), facility: text(p?.facility, 300), deliveryDate: /^\d{4}-\d{2}-\d{2}$/.test(String(p?.deliveryDate ?? "")) ? String(p.deliveryDate) : "", quantity: Number.isFinite(Number(p?.quantity)) && String(p?.quantity ?? "") !== "" ? Math.max(0, Number(p.quantity)) : undefined,
+  })).filter(p => p.name);
+  for (const p of purchasers) if (!p.deliveryDate) throw new AssuranceAccessError(`Give the delivery date for ${p.name}: the purchaser record is kept 10 years from delivery (10 CFR 21.51(a)(3)).`, 400);
+  const out = { partNumber: text(t.partNumber, 120), customerPo: text(t.customerPo, 120), subtierPos: list(t.subtierPos), lots: list(t.lots), serials: list(t.serials), disposition: DISPOSITIONS.includes(String(t.disposition)) ? String(t.disposition) : "", purchasers };
+  return out.partNumber || out.lots.length || out.purchasers.length ? out : undefined;
+}
+
+/** R-RO-02: a reportable call has been routed to the Responsible Officer (on any revision). */
+export function routedToOfficer(facts: CaseFactsExtended) {
+  return (facts.signoffs ?? []).some(s => s.action === "route_reportable");
+}
+
 export function caseCompleteness(facts: CaseFactsExtended) {
   const draft = facts.evaluationDraft ?? {};
   const state = closureSignoffState(facts.signoffs ?? [], facts.evaluationDraft?.revision ?? 0);
+  const routed = routedToOfficer(facts);
   return {
     ...evaluationCompleteness({
       discoveryAt: facts.discovery?.documentedAt ?? null,
       interimIssuedAt: facts.interim?.issuedAt ?? null,
       draft,
-      closureReady: state.ready,
-      closureMissing: state.missing,
+      closureReady: routed ? Boolean(state.officer) : state.ready,
+      closureMissing: routed && !state.officer ? ["The Responsible Officer's approval (the case was routed to the officer as reportable)."] : state.missing,
       lateAcknowledged: Boolean(facts.lateAcknowledgement),
       discoveryCheckPending: discoveryCheckPending(facts),
+      supplierCannotEvaluate: Boolean(facts.supplier),
+      routedToOfficer: routed,
+      officerApproved: Boolean(state.officer),
     }),
     signoffs: state,
   };
@@ -158,6 +181,8 @@ export async function saveEvaluationDraft(input: { auditId: string; caseId: stri
   if (facts.closure) throw new AssuranceAccessError("The case is closed. A change needs a separate controlled reopening.", 409);
   const d = input.draft ?? {};
   const pick = (v: unknown, allowed: string[]) => (allowed.includes(String(v)) ? String(v) : undefined);
+  if (d.completedAt !== undefined && d.completedAt !== null && d.completedAt !== "" && !Number.isFinite(Date.parse(String(d.completedAt)))) throw new AssuranceAccessError("The completion date isn't a valid date.", 400);
+  { const issue = completionChronologyIssue(facts.discovery?.documentedAt, d.completedAt ? new Date(String(d.completedAt)).toISOString() : null); if (issue) throw new AssuranceAccessError(issue, 400); }
   const evidenceIds = Array.isArray(d.evidenceIds) ? d.evidenceIds.map(String).filter(Boolean) : [];
   for (const id of evidenceIds) {
     const record = await getDomainRecordEnvelopeScoped("evidence", id, input.auditId).catch(() => null) ?? await getDomainRecordEnvelopeScoped("document", id, input.auditId).catch(() => null);
@@ -175,6 +200,10 @@ export async function saveEvaluationDraft(input: { auditId: string; caseId: stri
     basis: text(d.basis),
     outcome: pick(d.outcome, ["reportable", "not_reportable", "incomplete"]) as EvaluationDraft["outcome"],
     completedAt: d.completedAt ? new Date(String(d.completedAt)).toISOString() : undefined,
+    commercialGradeDedicated: pick(d.commercialGradeDedicated, ["yes", "no"]) as EvaluationDraft["commercialGradeDedicated"],
+    traceability: parseTraceability(d.traceability),
+    ...(d.aiDrafted === true ? { aiDrafted: true } : {}),
+    purchaserScopeConfirmation: text(d.purchaserScopeConfirmation, 2000),
     evidenceIds,
     revision: (envelope.payload.evaluationDraft?.revision ?? 0) + 1,
     updatedBy: principal.actor,
@@ -274,7 +303,7 @@ export async function signOff(input: { auditId: string; caseId: string; action: 
   }
   if (notReportable) {
     // Everything except the sign-offs themselves must be complete before anyone signs.
-    const check = evaluationCompleteness({ discoveryAt: facts.discovery?.documentedAt, interimIssuedAt: facts.interim?.issuedAt, draft, lateAcknowledged: Boolean(facts.lateAcknowledgement), discoveryCheckPending: input.action === "propose" ? false : discoveryCheckPending(facts) });
+    const check = evaluationCompleteness({ discoveryAt: facts.discovery?.documentedAt, interimIssuedAt: facts.interim?.issuedAt, draft, lateAcknowledged: Boolean(facts.lateAcknowledgement), discoveryCheckPending: input.action === "propose" ? false : discoveryCheckPending(facts), supplierCannotEvaluate: Boolean(facts.supplier) });
     const blocking = check.issues.filter(issue => issue.severity === "block");
     if (blocking.length) throw new AssuranceAccessError(`Not complete yet: ${blocking.map(issue => issue.message).join(" ")}`, 409);
   }
@@ -282,10 +311,20 @@ export async function signOff(input: { auditId: string; caseId: string; action: 
   const role = primaryRole(principal, input.action === "propose" || input.action === "recommend_reportable" ? ["engineering"] : input.action === "coapprove" || input.action === "route_reportable" ? ["qa_lead"] : ["responsible_officer"]);
   const entry: Signoff = { action: input.action, by: principal.id, actor: principal.actor, role, at: new Date().toISOString(), note: text(input.note, 2000), evaluationRevision: draft.revision };
   facts.signoffs = [...signoffs, entry];
+  if (input.action === "route_reportable") {
+    // R-RO-01 (21.21(a)(3)): QA routing it is how the Responsible Officer is informed, so the officer
+    // "has the information" now. The 2-day and 30-day NRC clocks start here, whether or not the
+    // officer signs today. Waiting to sign can't hold the clock.
+    const evidence = (draft.evidenceIds ?? []).map(id => ({ id, kind: "evidence" as const }));
+    facts.evaluation = { completedAt: draft.completedAt ?? entry.at, outcome: "reportable", basis: draft.basis ?? "", decisionId: `P21D-${crypto.randomUUID()}`, reviewerPersonId: principal.personId ?? principal.id, evidence };
+    facts.officerReceipt = { receivedAt: entry.at, officerPersonId: "responsible_officer (routed)", routedBy: principal.actor, decisionId: `P21D-${crypto.randomUUID()}`, evidence } as any;
+  }
   if (input.action === "sign_reportable") {
-    // The Responsible Officer has the information now: the 2-day and 30-day NRC clocks start.
-    facts.evaluation = { completedAt: draft.completedAt ?? new Date().toISOString(), outcome: "reportable", basis: draft.basis ?? "", decisionId: `P21D-${crypto.randomUUID()}`, reviewerPersonId: principal.personId ?? principal.id, evidence: (draft.evidenceIds ?? []).map(id => ({ id, kind: "evidence" as const })) };
-    facts.officerReceipt = { receivedAt: entry.at, officerPersonId: principal.personId ?? principal.id, decisionId: `P21D-${crypto.randomUUID()}`, evidence: (draft.evidenceIds ?? []).map(id => ({ id, kind: "evidence" as const })) };
+    // The officer confirms the reportable call. The receipt time stays the routing time.
+    const evidence = (draft.evidenceIds ?? []).map(id => ({ id, kind: "evidence" as const }));
+    facts.evaluation = { completedAt: draft.completedAt ?? new Date().toISOString(), outcome: "reportable", basis: draft.basis ?? "", decisionId: `P21D-${crypto.randomUUID()}`, reviewerPersonId: principal.personId ?? principal.id, evidence };
+    const routedAt = (facts.officerReceipt as any)?.receivedAt;
+    facts.officerReceipt = { receivedAt: routedAt ?? entry.at, officerPersonId: principal.personId ?? principal.id, signedAt: entry.at, decisionId: `P21D-${crypto.randomUUID()}`, evidence } as any;
   }
   await saveCase(input.auditId, input.caseId, facts, envelope.revision, principal, `part21.signoff_${input.action}`, { evaluationRevision: draft.revision });
   if (input.action === "recommend_reportable" || input.action === "route_reportable") await alertResponsibleOfficer(input.auditId, input.caseId, facts.title, input.action === "route_reportable" ? "routed" : "recommended", principal).catch(error => console.error("[part21] officer alert failed", (error as Error).message));
@@ -367,6 +406,7 @@ export async function screenObservation(input: { auditId: string; observationId:
 
 // ── Notices: engineering drafts, QA prepares and verifies, the Responsible Officer signs ──
 import { NOTICE_KINDS, noticeContentIssues, type NoticeKind } from "../shared/part21-notices";
+import { completionChronologyIssue } from "../shared/part21-rules";
 
 type NoticeVersion = { version: number; text: string; elements: Record<string, string>; by: string; actor: string; at: string };
 type Notice = { id: string; kind: NoticeKind; versions: NoticeVersion[]; prepared?: { version: number; by: string; actor: string; at: string; note: string }; signed?: { version: number; by: string; actor: string; at: string; note: string } };
@@ -411,6 +451,11 @@ async function stepNotice(input: { auditId: string; caseId: string; noticeId: un
   if (latest.by === principal.id) throw new AssuranceAccessError("Separation of duties: the person who wrote this version can't also " + (step === "sign" ? "sign" : "prepare") + " it.", 403);
   if (step === "sign") {
     if (!notice.prepared || notice.prepared.version !== latest.version) throw new AssuranceAccessError("QA must prepare and verify this version before the Responsible Officer signs it.", 409);
+    if (notice.kind === "nrc_written") {
+      // R-NRC-02: the 30-day written report doesn't replace the 2-day initial notification.
+      const initialDone = (facts.notices ?? []).some((n: Notice) => n.kind === "nrc_initial" && n.signed) || (facts.transmissions ?? []).some((t: any) => t.branch === "nrc-initial");
+      if (!initialDone) throw new AssuranceAccessError("The initial notification to the NRC Operations Center (within 2 days, 10 CFR 21.21(d)(3)(i)) isn't on file. Sign that first; the 30-day written report doesn't replace it. Rule R-NRC-02.", 409);
+    }
     requireQualifiedReviewer(principal, input.auditId);
   }
   const entry = { version: latest.version, by: principal.id, actor: principal.actor, at: new Date().toISOString(), note: text(input.note, 2000) };
@@ -421,3 +466,96 @@ async function stepNotice(input: { auditId: string; caseId: string; noticeId: un
 }
 export const prepareNotice = (input: { auditId: string; caseId: string; noticeId: unknown; note?: unknown }, principal: AssurancePrincipal) => stepNotice(input, principal, "prepare");
 export const signNotice = (input: { auditId: string; caseId: string; noticeId: unknown; note?: unknown }, principal: AssurancePrincipal) => stepNotice(input, principal, "sign");
+
+// ── 10 CFR 21.21(b): the supplier can't perform the evaluation (rule R-SUPP-01) ─────────────
+/** QA or the Responsible Officer records that the organization can't evaluate this. The 5-working-day clock to tell purchasers starts now. */
+export async function declareCannotEvaluate(input: { auditId: string; caseId: string; reason: unknown }, principal: AssurancePrincipal) {
+  assertAuditPermission(principal, input.auditId, true);
+  requireSignedInPerson(principal, "Recording that you can't evaluate");
+  requirePart21(principal, "notice.prepare");
+  const envelope = await loadCase(input.auditId, input.caseId);
+  const facts: any = { ...envelope.payload };
+  if (facts.closure) throw new AssuranceAccessError("The case is closed.", 409);
+  if (facts.supplier) throw new AssuranceAccessError("This is already recorded.", 409);
+  const reason = text(input.reason, 2000);
+  if (reason.length < 20) throw new AssuranceAccessError("Say why the evaluation can't be done here (at least 20 characters): for example, no access to the plant's design basis.", 400);
+  facts.supplier = { determinedAt: new Date().toISOString(), reason, recipients: [], evidence: [], recordedBy: principal.actor };
+  await saveCase(input.auditId, input.caseId, facts, envelope.revision, principal, "part21.cannot_evaluate", { rule: "R-SUPP-01", citation: "10 CFR 21.21(b)" });
+  return caseWorkView(input.auditId, input.caseId, principal);
+}
+
+/** Record which purchasers or affected licensees were told, and when. */
+export async function recordPurchasersTold(input: { auditId: string; caseId: string; recipients: unknown; notifiedAt: unknown; evidenceIds?: unknown }, principal: AssurancePrincipal) {
+  assertAuditPermission(principal, input.auditId, true);
+  requireSignedInPerson(principal, "Recording the notice to purchasers");
+  requirePart21(principal, "notice.prepare");
+  const envelope = await loadCase(input.auditId, input.caseId);
+  const facts: any = { ...envelope.payload };
+  if (facts.closure) throw new AssuranceAccessError("The case is closed.", 409);
+  if (!facts.supplier) throw new AssuranceAccessError("Record first that you can't evaluate this (10 CFR 21.21(b)).", 409);
+  const recipients = (Array.isArray(input.recipients) ? input.recipients : String(input.recipients ?? "").split(/[\n;]+/)).map(r => text(r, 300)).filter(Boolean);
+  if (!recipients.length) throw new AssuranceAccessError("Name the purchasers or affected licensees who were told.", 400);
+  const at = Date.parse(String(input.notifiedAt ?? ""));
+  if (!Number.isFinite(at)) throw new AssuranceAccessError("Give the date and time they were told.", 400);
+  const notifiedAt = new Date(at).toISOString();
+  const { futureDateIssue } = await import("../shared/part21-rules");
+  const future = futureDateIssue(notifiedAt, "The date purchasers were told");
+  if (future) throw new AssuranceAccessError(future, 400);
+  if (at < Date.parse(facts.supplier.determinedAt) - 60000) throw new AssuranceAccessError("Purchasers can't have been told about this before you determined you couldn't evaluate it.", 400);
+  const evidenceIds = Array.isArray(input.evidenceIds) ? input.evidenceIds.map(String).filter(Boolean) : [];
+  facts.supplier = { ...facts.supplier, notifiedAt, recipients, evidence: evidenceIds.map(id => ({ id, kind: "document" })), notifiedRecordedBy: principal.actor };
+  await saveCase(input.auditId, input.caseId, facts, envelope.revision, principal, "part21.purchasers_told", { rule: "R-SUPP-01", recipients, notifiedAt });
+  return caseWorkView(input.auditId, input.caseId, principal);
+}
+
+/** Close as referred: purchasers were told and evaluate it themselves. */
+export async function closeReferred(input: { auditId: string; caseId: string; disposition?: unknown }, principal: AssurancePrincipal) {
+  assertAuditPermission(principal, input.auditId, true);
+  requireSignedInPerson(principal, "Closing a case");
+  if (!can(principal.roleIds, "closure.coapprove") && !can(principal.roleIds, "closure.approve")) throw new AssuranceAccessError(denial("closure.approve"), 403);
+  requireQualifiedReviewer(principal, input.auditId);
+  const envelope = await loadCase(input.auditId, input.caseId);
+  const facts: any = { ...envelope.payload };
+  if (facts.closure) throw new AssuranceAccessError("The case is already closed.", 409);
+  if (!facts.supplier?.notifiedAt || !facts.supplier.recipients?.length) throw new AssuranceAccessError("Record which purchasers or affected licensees were told, and when, before closing it as referred (10 CFR 21.21(b)). Rule R-SUPP-01.", 409);
+  facts.closure = { closedAt: new Date().toISOString(), disposition: text(input.disposition, 2000) || `Referred under 10 CFR 21.21(b) to ${facts.supplier.recipients.join(", ")}, who evaluate it.`, decisionId: `P21D-${crypto.randomUUID()}`, reviewerPersonId: principal.personId ?? principal.id, referred: true };
+  await saveCase(input.auditId, input.caseId, facts, envelope.revision, principal, "part21.closed_referred", { rule: "R-SUPP-01" });
+  return caseWorkView(input.auditId, input.caseId, principal);
+}
+
+/** After final sign-off: record that the notice was actually sent. This (not the signature) satisfies the clock. */
+const NOTICE_BRANCH: Record<string, string> = { interim: "interim-report", nrc_initial: "nrc-initial", nrc_written: "nrc-written", customer: "customer", supplier_inability: "supplier-notification" };
+export async function recordNoticeSent(input: { auditId: string; caseId: string; noticeId: unknown; method: unknown; sentAt: unknown; recipients?: unknown; confirmation: unknown; receiptDocumentId?: unknown }, principal: AssurancePrincipal) {
+  assertAuditPermission(principal, input.auditId, true);
+  requireSignedInPerson(principal, "Recording that a notice was sent");
+  if (!can(principal.roleIds, "notice.prepare") && !can(principal.roleIds, "notice.signoff")) throw new AssuranceAccessError(denial("notice.signoff"), 403);
+  const envelope = await loadCase(input.auditId, input.caseId);
+  const facts: any = { ...envelope.payload };
+  const notice = (facts.notices ?? []).find((n: any) => n.id === input.noticeId);
+  if (!notice) throw new AssuranceAccessError("Notice not found on this case.", 404);
+  if (!notice.signed) throw new AssuranceAccessError("Only a signed notice can be sent.", 409);
+  if (notice.sent) throw new AssuranceAccessError("This notice is already recorded as sent.", 409);
+  const method = String(input.method ?? "");
+  if (!["fax", "phone", "email", "mail", "portal"].includes(method)) throw new AssuranceAccessError("Choose how it was sent: fax, phone, email, mail or portal.", 400);
+  const at = Date.parse(String(input.sentAt ?? ""));
+  if (!Number.isFinite(at)) throw new AssuranceAccessError("Give the date and time it was sent.", 400);
+  const sentAt = new Date(at).toISOString();
+  const { futureDateIssue } = await import("../shared/part21-rules");
+  const future = futureDateIssue(sentAt, "The send date");
+  if (future) throw new AssuranceAccessError(future, 400);
+  if (at < Date.parse(notice.signed.at) - 60000) throw new AssuranceAccessError("A notice can't be sent before the Responsible Officer signed it.", 400);
+  const confirmation = text(input.confirmation, 1000);
+  if (confirmation.length < 10) throw new AssuranceAccessError(method === "fax" ? "Say how receipt was confirmed: 10 CFR 21.21(d)(3)(i) asks you to call the NRC Operations Center to verify the fax arrived." : "Say how receipt was confirmed (who, reference number).", 400);
+  const isNrc = ["interim", "nrc_initial", "nrc_written"].includes(notice.kind);
+  const recipients = (Array.isArray(input.recipients) ? input.recipients : String(input.recipients ?? "").split(/[\n;]+/)).map(r => text(r, 300)).filter(Boolean);
+  if (!isNrc && !recipients.length) throw new AssuranceAccessError("Name who it was sent to.", 400);
+  const receipt = input.receiptDocumentId ? String(input.receiptDocumentId) : undefined;
+  if (receipt && !(await getDomainRecordEnvelopeScoped("document", receipt, input.auditId).catch(() => null))) throw new AssuranceAccessError("The receipt document isn't in this audit.", 400);
+  const branch = NOTICE_BRANCH[notice.kind];
+  facts.notices = facts.notices.map((n: any) => (n.id === notice.id ? { ...n, sent: { at: sentAt, method, confirmation, by: principal.id, actor: principal.actor } } : n));
+  facts.transmissions = [...(facts.transmissions ?? []), { branch, transmittedAt: sentAt, method, recipients: isNrc ? (recipients.length ? recipients : ["NRC Operations Center"]) : recipients, artifact: { id: notice.id, kind: "notice" }, ...(receipt ? { receipt: { id: receipt, kind: "document" } } : {}), confirmation, recordedBy: principal.actor }];
+  if (notice.kind === "supplier_inability" && facts.supplier && !facts.supplier.notifiedAt) facts.supplier = { ...facts.supplier, notifiedAt: sentAt, recipients };
+  if (notice.kind === "interim" && !facts.interim) facts.interim = { issuedAt: sentAt, expectedCompletionAt: sentAt, decisionId: `P21D-${crypto.randomUUID()}`, evidence: [{ id: notice.id, kind: "notice" }] };
+  await saveCase(input.auditId, input.caseId, facts, envelope.revision, principal, "part21.notice_sent", { noticeId: notice.id, kind: notice.kind, branch, sentAt, method });
+  return caseWorkView(input.auditId, input.caseId, principal);
+}

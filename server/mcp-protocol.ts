@@ -25,6 +25,7 @@ const KNOWLEDGE_SCHEMAS: Record<string, unknown> = {
   part21_grounding_check: { type: "object", properties: { answer: { type: "string" }, citations: { type: "array", items: { type: "string" } }, context: { type: "string", description: "Other source text the answer relied on" } }, required: ["answer", "citations"] },
   part21_prep_checklist: { type: "object", properties: {} },
   part21_role_matrix: { type: "object", properties: { action: { type: "string" } } },
+  part21_rules: { type: "object", properties: { citation: { type: "string", description: "A citation such as 21.21(b), a rule id such as R-SUPP-01, or a word" } } },
 };
 
 async function standardTools() {

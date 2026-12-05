@@ -6,6 +6,7 @@ import { assertAuditPermission, requireQualifiedReviewer, AssuranceAccessError, 
 import { computeDueAt, DEFAULT_WORKING_WEEKDAYS, type DeclaredCalendar } from "./part21-calendar";
 import { getLatestControlledConfiguration } from "./config-store";
 import { can, denial, part21RolesOf, type Part21Action } from "../shared/part21-roles";
+import { futureDateIssue, completionChronologyIssue, retentionIssue } from "../shared/part21-rules";
 import { PART21_BRANCHES, PART21_GATES, PART21_SEPARATION_NOTE, part21Gate, type Part21GateId } from "../shared/part21-process";
 
 export const PART21_CASE_RECORD = "part21_case";
@@ -37,6 +38,13 @@ export type ScheduleRow = {
 function isoInstant(value: unknown, label: string): string {
   if (typeof value !== "string" || !/(Z|[+-]\d{2}:\d{2})$/.test(value) || !Number.isFinite(Date.parse(value))) throw new Error(`${label} must be a timezone-qualified ISO timestamp.`);
   return new Date(value).toISOString();
+}
+/** A date that must already have happened (rule R-DISC-01, R-EVAL-02): never in the future. */
+function pastInstant(value: unknown, label: string): string {
+  const at = isoInstant(value, label);
+  const issue = futureDateIssue(at, label);
+  if (issue) throw new AssuranceAccessError(issue, 400);
+  return at;
 }
 function required(value: unknown, label: string): string {
   if (typeof value !== "string" || !value.trim()) throw new Error(`${label} is required.`);
@@ -310,7 +318,7 @@ export async function createPart21CaseRecord(input: { auditId: string; caseId?: 
   const now = new Date().toISOString();
   const facts: Part21CaseFacts = {
     caseId, auditId, title: required(input.title, "title"), findingId: input.findingId, productId: input.productId,
-    discovery: { documentedAt: isoInstant(input.documentedAt, "documentedAt"), basis: required(input.basis, "basis"), decisionId: `P21D-${crypto.randomUUID()}`, reviewerPersonId: String(reviewer.id ?? input.reviewerPersonId), evidence, recordedById: principal.id, recordedBy: principal.actor, recordedByRoles: part21RolesOf(principal.roleIds), recordedAt: new Date().toISOString() } as any,
+    discovery: { documentedAt: pastInstant(input.documentedAt, "The discovery date"), basis: required(input.basis, "basis"), decisionId: `P21D-${crypto.randomUUID()}`, reviewerPersonId: String(reviewer.id ?? input.reviewerPersonId), evidence, recordedById: principal.id, recordedBy: principal.actor, recordedByRoles: part21RolesOf(principal.roleIds), recordedAt: new Date().toISOString() } as any,
     transmissions: [], holds: [], createdBy: principal.actor, createdAt: now, updatedAt: now,
   };
   await upsertDomainRecord({ recordType: PART21_CASE_RECORD, recordId: caseId, auditId, payload: facts as unknown as Record<string, unknown> }, { expectedRevision: 0, actor: principal.id, createOnly: true });
@@ -348,19 +356,21 @@ export async function recordPart21Fact(input: { auditId: string; caseId: string;
   const data = input.data ?? {};
   switch (gate.id) {
     case "applicability":
-      facts.applicability = { outcome: ["in_scope", "out_of_scope", "unknown"].includes(String(data.outcome)) ? data.outcome as any : (() => { throw new Error("outcome must be in_scope, out_of_scope or unknown."); })(), basis: required(data.basis, "basis"), decidedAt: isoInstant(data.decidedAt ?? new Date().toISOString(), "decidedAt"), decisionId: `P21D-${crypto.randomUUID()}`, reviewerPersonId: required(data.reviewerPersonId, "reviewerPersonId"), evidence: await requireEvidence(auditId, data.evidence) };
+      facts.applicability = { outcome: ["in_scope", "out_of_scope", "unknown"].includes(String(data.outcome)) ? data.outcome as any : (() => { throw new Error("outcome must be in_scope, out_of_scope or unknown."); })(), basis: required(data.basis, "basis"), decidedAt: pastInstant(data.decidedAt ?? new Date().toISOString(), "decidedAt"), decisionId: `P21D-${crypto.randomUUID()}`, reviewerPersonId: required(data.reviewerPersonId, "reviewerPersonId"), evidence: await requireEvidence(auditId, data.evidence) };
       break;
     case "evaluation":
-      facts.evaluation = { completedAt: isoInstant(data.completedAt, "completedAt"), outcome: ["reportable", "not_reportable", "incomplete"].includes(String(data.outcome)) ? data.outcome as any : (() => { throw new Error("outcome must be reportable, not_reportable or incomplete."); })(), basis: required(data.basis, "basis"), decisionId: `P21D-${crypto.randomUUID()}`, reviewerPersonId: required(data.reviewerPersonId, "reviewerPersonId"), evidence: await requireEvidence(auditId, data.evidence) };
+      facts.evaluation = { completedAt: pastInstant(data.completedAt, "completedAt"), outcome: ["reportable", "not_reportable", "incomplete"].includes(String(data.outcome)) ? data.outcome as any : (() => { throw new Error("outcome must be reportable, not_reportable or incomplete."); })(), basis: required(data.basis, "basis"), decisionId: `P21D-${crypto.randomUUID()}`, reviewerPersonId: required(data.reviewerPersonId, "reviewerPersonId"), evidence: await requireEvidence(auditId, data.evidence) };
+      { const issue = completionChronologyIssue(facts.discovery?.documentedAt, facts.evaluation.completedAt); if (issue) throw new AssuranceAccessError(issue, 400); }
       break;
     case "interim":
-      facts.interim = { issuedAt: isoInstant(data.issuedAt, "issuedAt"), expectedCompletionAt: isoInstant(data.expectedCompletionAt, "expectedCompletionAt"), decisionId: `P21D-${crypto.randomUUID()}`, evidence: await requireEvidence(auditId, data.evidence) };
+      facts.interim = { issuedAt: pastInstant(data.issuedAt, "issuedAt"), expectedCompletionAt: isoInstant(data.expectedCompletionAt, "expectedCompletionAt"), decisionId: `P21D-${crypto.randomUUID()}`, evidence: await requireEvidence(auditId, data.evidence) };
       break;
     case "supplier":
-      facts.supplier = { determinedAt: isoInstant(data.determinedAt, "determinedAt"), notifiedAt: data.notifiedAt ? isoInstant(data.notifiedAt, "notifiedAt") : undefined, recipients: Array.isArray(data.recipients) ? data.recipients.map(String) : (() => { throw new Error("recipients are required."); })(), evidence: await requireEvidence(auditId, data.evidence) };
+      if (data.notifiedAt && !(Array.isArray(data.recipients) && data.recipients.length)) throw new AssuranceAccessError("Name the purchasers or affected licensees who were told (10 CFR 21.21(b)).", 400);
+      facts.supplier = { determinedAt: pastInstant(data.determinedAt, "determinedAt"), notifiedAt: data.notifiedAt ? pastInstant(data.notifiedAt, "notifiedAt") : undefined, recipients: Array.isArray(data.recipients) ? data.recipients.map(String) : (() => { throw new Error("recipients are required."); })(), evidence: await requireEvidence(auditId, data.evidence) };
       break;
     case "officer":
-      facts.officerReceipt = { receivedAt: isoInstant(data.receivedAt, "receivedAt"), officerPersonId: required(data.officerPersonId, "officerPersonId"), decisionId: `P21D-${crypto.randomUUID()}`, evidence: await requireEvidence(auditId, data.evidence) };
+      facts.officerReceipt = { receivedAt: pastInstant(data.receivedAt, "receivedAt"), officerPersonId: required(data.officerPersonId, "officerPersonId"), decisionId: `P21D-${crypto.randomUUID()}`, evidence: await requireEvidence(auditId, data.evidence) };
       await requireReviewerPerson(auditId, facts.officerReceipt.officerPersonId, false);
       break;
     case "reportability":
@@ -370,23 +380,27 @@ export async function recordPart21Fact(input: { auditId: string; caseId: string;
     case "transmission": {
       const artifact = (await requireEvidence(auditId, [data.artifact]))[0];
       const receipt = data.receipt ? (await requireEvidence(auditId, [data.receipt]))[0] : undefined;
-      facts.transmissions = [...(facts.transmissions ?? []), { branch: required(data.branch, "branch"), transmittedAt: isoInstant(data.transmittedAt, "transmittedAt"), method: required(data.method, "method"), recipients: Array.isArray(data.recipients) ? data.recipients.map(String) : [], artifact, receipt, recordedBy: principal.actor }];
+      facts.transmissions = [...(facts.transmissions ?? []), { branch: required(data.branch, "branch"), transmittedAt: pastInstant(data.transmittedAt, "transmittedAt"), method: required(data.method, "method"), recipients: Array.isArray(data.recipients) ? data.recipients.map(String) : [], artifact, receipt, recordedBy: principal.actor }];
       break;
     }
     case "records":
-      facts.records = { retentionBasis: required(data.retentionBasis, "retentionBasis"), recordClass: required(data.recordClass, "recordClass"), retrievalVerified: data.retrievalVerified === true, evidence: await requireEvidence(auditId, data.evidence) };
+      { const issue = retentionIssue(String(data.recordClass ?? ""), data.retentionYears); if (issue) throw new AssuranceAccessError(issue, 400); }
+      facts.records = { retentionBasis: required(data.retentionBasis, "retentionBasis"), recordClass: required(data.recordClass, "recordClass"), retentionYears: Number(data.retentionYears), retrievalVerified: data.retrievalVerified === true, evidence: await requireEvidence(auditId, data.evidence) } as any;
       break;
     case "closure": {
       // A closure without a reportable outcome must have a complete evaluation (record trap).
       const draft = (facts as any).evaluationDraft;
-      if (facts.evaluation?.outcome !== "reportable") {
+      if (facts.supplier) {
+        // R-SUPP-01 (21.21(b)): the supplier can't evaluate, so it closes as referred once purchasers are told.
+        if (!facts.supplier.notifiedAt || !facts.supplier.recipients?.length) throw new AssuranceAccessError("You recorded that you can't evaluate this (10 CFR 21.21(b)). Record which purchasers or affected licensees were told, and when, before closing it as referred. Rule R-SUPP-01.", 409);
+      } else if (facts.evaluation?.outcome !== "reportable") {
         const { evaluationCompleteness } = await import("../shared/part21-completeness");
         const check = evaluationCompleteness({ discoveryAt: facts.discovery?.documentedAt, interimIssuedAt: facts.interim?.issuedAt, draft: draft ?? { outcome: facts.evaluation?.outcome, basis: facts.evaluation?.basis, completedAt: facts.evaluation?.completedAt, evidenceIds: facts.evaluation?.evidence?.map(e => e.id) }, lateAcknowledged: Boolean((facts as any).lateAcknowledgement), discoveryCheckPending: Boolean((facts.discovery as any)?.recordedByRoles?.length) && !(facts as any).discoveryCheck && !((facts.discovery as any).recordedByRoles as string[]).some(r => r === "qa_lead" || r === "responsible_officer") });
         const blocking = check.issues.filter(issue => issue.severity === "block");
         if (blocking.length) throw new AssuranceAccessError(`The case can't close yet: ${blocking.map(issue => issue.message).join(" ")}`, 409);
       }
     }
-      facts.closure = { closedAt: isoInstant(data.closedAt ?? new Date().toISOString(), "closedAt"), disposition: required(data.disposition, "disposition"), decisionId: `P21D-${crypto.randomUUID()}`, reviewerPersonId: required(data.reviewerPersonId, "reviewerPersonId") };
+      facts.closure = { closedAt: pastInstant(data.closedAt ?? new Date().toISOString(), "closedAt"), disposition: required(data.disposition, "disposition"), decisionId: `P21D-${crypto.randomUUID()}`, reviewerPersonId: required(data.reviewerPersonId, "reviewerPersonId") };
       break;
     case "discovery":
       throw new Error("Discovery is recorded when the case is opened; it cannot be rewritten to restart the clock.");

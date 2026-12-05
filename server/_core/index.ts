@@ -583,6 +583,19 @@ async function startServer() {
   app.post("/api/part21/casework/:caseId/notice/prepare", hitlRoute(async req => (await import("../part21-hitl")).prepareNotice({ auditId: auditOf(req), caseId: req.params.caseId, noticeId: req.body?.noticeId, note: req.body?.note }, requireWritePrincipal())));
   app.post("/api/part21/casework/:caseId/notice/sign", hitlRoute(async req => { if (req.headers["x-agent-call"] === "1") throw Object.assign(new Error("An agent can't sign a notice."), { status: 403 }); return (await import("../part21-hitl")).signNotice({ auditId: auditOf(req), caseId: req.params.caseId, noticeId: req.body?.noticeId, note: req.body?.note }, requireWritePrincipal()); }));
   app.post("/api/part21/casework/:caseId/close", hitlRoute(async req => (await import("../part21-hitl")).closeNotReportable({ auditId: auditOf(req), caseId: req.params.caseId, disposition: req.body?.disposition }, requireWritePrincipal())));
+  app.post("/api/part21/casework/:caseId/notice/sent", hitlRoute(async req => (await import("../part21-hitl")).recordNoticeSent({ auditId: auditOf(req), caseId: req.params.caseId, noticeId: req.body?.noticeId, method: req.body?.method, sentAt: req.body?.sentAt, recipients: req.body?.recipients, confirmation: req.body?.confirmation, receiptDocumentId: req.body?.receiptDocumentId }, requireWritePrincipal())));
+  app.post("/api/part21/casework/:caseId/cannot-evaluate", hitlRoute(async req => (await import("../part21-hitl")).declareCannotEvaluate({ auditId: auditOf(req), caseId: req.params.caseId, reason: req.body?.reason }, requireWritePrincipal())));
+  app.post("/api/part21/casework/:caseId/purchasers-told", hitlRoute(async req => (await import("../part21-hitl")).recordPurchasersTold({ auditId: auditOf(req), caseId: req.params.caseId, recipients: req.body?.recipients, notifiedAt: req.body?.notifiedAt, evidenceIds: req.body?.evidenceIds }, requireWritePrincipal())));
+  app.post("/api/part21/casework/:caseId/close-referred", hitlRoute(async req => (await import("../part21-hitl")).closeReferred({ auditId: auditOf(req), caseId: req.params.caseId, disposition: req.body?.disposition }, requireWritePrincipal())));
+  app.get("/api/part21/rules", hitlRoute(async () => { const r = await import("../../shared/part21-rules"); return { ok: true, rules: r.PART21_RULES, retention: r.RETENTION_MINIMUM_YEARS }; }));
+  app.get("/api/part21/casework/:caseId/export.json", async (req, res) => {
+    try {
+      const pkg = await (await import("../part21-export-json")).exportCaseJson(auditOf(req), req.params.caseId, currentPrincipal());
+      res.setHeader("content-type", "application/json; charset=utf-8");
+      res.setHeader("content-disposition", `attachment; filename="part21-${req.params.caseId}-audit-export.json"`);
+      res.end(JSON.stringify(pkg, null, 2));
+    } catch (error) { aiError(res, error); }
+  });
   app.get("/api/part21/casework/:caseId/export", async (req, res) => {
     try {
       const html = await (await import("../part21-export")).exportCasePackage(auditOf(req), req.params.caseId, currentPrincipal());

@@ -19,6 +19,7 @@ export const KNOWLEDGE_TOOLS = [
   { name: "part21_read_regulation", group: "Part 21 knowledge", description: "Read the regulation back word for word for a spoken or typed request, e.g. 'twenty one point twenty one a two' or 'postings'. No AI wording.", example: "{ query: '21.21(a)(2)' }" },
   { name: "part21_grounding_check", group: "Part 21 knowledge", description: "Before answering, check a draft answer: every citation and number in it must appear in the quoted regulation text for the citations you grounded on. Returns grounded, partially_grounded or ungrounded with what to fix.", example: "{ answer: 'Under 10 CFR 21.21(a)(2) an interim report is due within 60 days.', citations: ['10 CFR 21.21(a)(2)'] }" },
   { name: "part21_prep_checklist", group: "Part 21 knowledge", description: "The 11-item pre-audit preparation checklist in four categories, each with its citation.", example: "{}" },
+  { name: "part21_rules", group: "Part 21 knowledge", description: "The rules pulled from the text of 10 CFR Part 21 that the app enforces, each with its id (R-…), citation, whether it blocks, flags or guides, and where. Also the 21.51(a) retention minimums. Use it to explain why an action was refused.", example: "{ citation: '21.21(b)' }" },
   { name: "part21_role_matrix", group: "Part 21 knowledge", description: "Who may do what in a Part 21 case (shop floor, engineering, QA lead, Responsible Officer, tenant admin). Agents can't sign off or verify AI output.", example: "{ action: 'closure.approve' }" },
 ] as const;
 
@@ -114,6 +115,12 @@ export async function callKnowledgeTool(name: string, args: Record<string, unkno
     case "part21_prep_checklist": {
       const { PART21_PREP_CHECKLIST } = await import("../shared/part21-prep-checklist");
       return { checklist: PART21_PREP_CHECKLIST, notice: NOTICE };
+    }
+    case "part21_rules": {
+      const { PART21_RULES, RETENTION_MINIMUM_YEARS } = await import("../shared/part21-rules");
+      const q = String(args.citation ?? args.id ?? args.query ?? "").toLowerCase().replace(/^10 cfr\s*/, "");
+      const rules = PART21_RULES.filter(r => !q || r.id.toLowerCase() === q || r.citation.toLowerCase().includes(q) || r.rule.toLowerCase().includes(q));
+      return { source: "10 CFR Part 21 (pinned eCFR text, as amended 91 FR 15775, Mar. 30, 2026)", rules, retentionMinimumYears: RETENTION_MINIMUM_YEARS, note: "block = the app refuses the action; flag = shown to the reviewer and auditor; guide = an audit checklist question because the evidence is outside the app." };
     }
     case "part21_role_matrix": {
       const { MATRIX, ACTION_LABELS } = await import("../shared/part21-roles");
