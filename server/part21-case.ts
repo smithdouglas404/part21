@@ -173,8 +173,12 @@ export function computePart21Schedule(facts: Part21CaseFacts, calendar: Declared
       rows.push({ ...base, triggerAt, dueAt: null, localDue: null, status: "unknown", explanation: error instanceof Error ? error.message : "Calendar interpretation unavailable.", daysRemaining: null });
       continue;
     }
+    // The evaluation is done when engineering records a decided outcome with a completion date,
+    // even before the closure sign-offs; the sign-offs are a separate step.
+    const draft = (facts as any).evaluationDraft as { outcome?: string; completedAt?: string } | undefined;
+    const draftDone = draft && (draft.outcome === "reportable" || draft.outcome === "not_reportable") ? draft.completedAt ?? null : null;
     const satisfiedAt =
-      branch.id === "evaluation" ? facts.evaluation?.completedAt ?? null
+      branch.id === "evaluation" ? facts.evaluation?.completedAt ?? draftDone
       : branch.id === "interim-report" ? facts.interim?.issuedAt ?? null
       : branch.id === "officer-notification" ? facts.officerReceipt?.receivedAt ?? null
       : branch.id === "supplier-notification" ? facts.supplier?.notifiedAt ?? null
@@ -184,7 +188,7 @@ export function computePart21Schedule(facts: Part21CaseFacts, calendar: Declared
     // The interim report (21.21(a)(2)) is required only when the evaluation was not completed
     // within 60 days of discovery. An evaluation completed on time makes it not required.
     if (branch.id === "interim-report" && !satisfiedAt) {
-      const evaluatedAt = facts.evaluation?.completedAt ? Date.parse(facts.evaluation.completedAt) : null;
+      const evaluatedAt = facts.evaluation?.completedAt ? Date.parse(facts.evaluation.completedAt) : draftDone ? Date.parse(draftDone) : null;
       if (evaluatedAt !== null && evaluatedAt <= dueMs) {
         rows.push({ ...base, triggerAt, dueAt: due.dueAt, localDue: due.localDue, status: "not_required", explanation: "The evaluation was completed within 60 days of discovery, so no interim report was required.", daysRemaining: null });
         continue;
