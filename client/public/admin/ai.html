@@ -121,7 +121,7 @@
         <p id="dfState" class="muted">Checking…</p>
         <p class="muted">Console: <a class="lnDify" target="_blank" rel="noopener">open Dify</a> (sign in with your Dify account).</p>
         <h3>1. The token Dify uses to call this app</h3>
-        <p class="muted">Create it here, then in Dify open <b>Integrations → MCP → Add MCP Server (HTTP)</b> and enter: server URL <code id="dfMcpUrl"></code>, name <b>Part 21 Assurance OS</b>, server identifier <b>part21</b>, and under <b>Headers</b> add <code>Authorization</code> with the value <code>Bearer</code> followed by a space and the token. The token has an engineering role, no audits of its own, and can never sign or decide.</p>
+        <p class="muted">Create it here, then in Dify open <b>Integrations → MCP → Add MCP Server (HTTP)</b> and enter: server URL <code id="dfMcpUrl"></code>, name <b>Part 21 Assurance OS</b>, server identifier <b>part21</b>, and under <b>Headers</b> add <code>Authorization</code> with the token as its value (with or without <code>Bearer </code> in front). The token has an engineering role, no audits of its own, and can never sign or decide.</p>
         <div class="row"><button id="dfTokenBtn" type="button">Create Dify's token</button></div>
         <div id="dfTokenBox" hidden>
           <label for="dfToken">Copy it now; it isn't shown again</label>

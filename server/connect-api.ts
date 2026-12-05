@@ -9,7 +9,7 @@ import { writeTools } from "./tool-policy";
 type ConnectToken = { id: string; tokenHash: string; label: string; actor: string; role: string; auditId?: string; access: "look_only" | "make_changes"; createdAt: string; revokedAt?: string };
 export { writeTools };
 
-function bearer(req: Request) { const value = String(req.headers.authorization ?? ""); return value.startsWith("Bearer ") ? value.slice(7).trim() : ""; }
+function bearer(req: Request) { const value = String(req.headers.authorization ?? "").trim(); return /^bearer\s+/i.test(value) ? value.replace(/^bearer\s+/i, "").trim() : /^p21_[A-Za-z0-9_-]+$/.test(value) ? value : ""; }
 function hash(value: string) { return crypto.createHash("sha256").update(value).digest("hex"); }
 
 function configuredStudioBridgeToken(): ConnectToken | undefined {

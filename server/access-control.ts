@@ -80,7 +80,8 @@ export async function resolveRequestPrincipal(req: Request): Promise<AssurancePr
   const cached = (req as Request & { assurancePrincipal?: AssurancePrincipal }).assurancePrincipal;
   if (cached) return cached;
   const authorization = String(req.headers.authorization ?? "");
-  const rawBearer = authorization.startsWith("Bearer ") ? authorization.slice(7).trim() : "";
+  // Accept "Bearer <token>" and, for app tokens (p21_…), the bare token: tools like Dify ask only for a header value.
+  const rawBearer = /^bearer\s+/i.test(authorization) ? authorization.replace(/^bearer\s+/i, "").trim() : /^p21_[A-Za-z0-9_-]+$/.test(authorization.trim()) ? authorization.trim() : "";
   if (req.headers.cookie || rawBearer.split(".").length === 3) {
     try {
       const user = await sdk.authenticateRequest(req);
