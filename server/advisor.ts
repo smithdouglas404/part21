@@ -25,7 +25,8 @@ How you answer:
 - Label audit practice (interviews, sampling, closing meetings) as practice, not Part 21 text.
 - Part 21 is nuclear only. For other industries say support is coming and their own rules apply.
 - The audit's knowledge graph (nodes typed by the controlled ontology, and the edges between them) is given to you. When you state a fact about the audit, name the record ID or graph node it comes from. Don't state relationships that aren't edges in the graph.
-- Every answer is recorded and checked against this material, then verified by a person.`;
+- Every answer is recorded and checked against this material, then verified by a person.
+- When an open case is given, answer for that case and section and for the person's role (what their role may and may not do). Ask for the facts its open questions list (discovery date, lots and serial numbers, Part 21 on the purchase order, safety function, as-found data, verification, evidence). Say what is missing in plain words. Never tell them what to decide, and never say it is or isn't a defect.`;
 
 function citationsIn(text: string) {
   const found = text.match(/\b21\.\d+(?:\([a-z0-9]+\))*/gi) ?? [];
@@ -57,7 +58,7 @@ async function auditContext(auditId: string, lensId: string, principal: Assuranc
   };
 }
 
-export async function advisorReply(input: { messages: ChatTurn[]; auditId?: string; lensId?: string; screen?: string }, principal: AssurancePrincipal) {
+export async function advisorReply(input: { messages: ChatTurn[]; auditId?: string; lensId?: string; screen?: string; caseId?: string; section?: string }, principal: AssurancePrincipal) {
   const history = (input.messages ?? []).filter(turn => turn && typeof turn.content === "string" && turn.content.trim()).slice(-12);
   const question = [...history].reverse().find(turn => turn.role === "user")?.content ?? "";
   if (!question.trim()) throw Object.assign(new Error("Ask a question first."), { status: 400 });
@@ -65,12 +66,36 @@ export async function advisorReply(input: { messages: ChatTurn[]; auditId?: stri
 
   const knowledge = findKnowledge(question, 3);
   const citations = [...new Set([...citationsIn(question), ...knowledge.flatMap(entry => entry.citations)])].slice(0, 6);
-  const regulation = citations.length ? await regulatoryExcerptsFor(citations, 6) : [];
+
   const wantsChecklist = /checklist|stage|audit step|what does an auditor|walk ?through/i.test(question);
   const audit = input.auditId ? await auditContext(input.auditId, input.lensId ?? "", principal).catch(() => null) : null;
 
+  // Section-aware: when a case is open, use its facts, the checker's open questions and the person's role.
+  let openCase: Record<string, unknown> | undefined;
+  if (input.auditId && input.caseId) {
+    try {
+      const { caseWorkView } = await import("./part21-hitl");
+      const view: any = await caseWorkView(input.auditId, input.caseId, principal);
+      const draft = view.facts?.evaluationDraft ?? {};
+      openCase = {
+        caseId: view.caseId, title: view.title, section: input.section ?? null,
+        yourRoles: view.you?.roles, whatYourRoleMayDo: view.you?.allowed,
+        discovery: view.facts?.discovery ? { documentedAt: view.facts.discovery.documentedAt, basis: view.facts.discovery.basis } : null,
+        evaluationDraft: { revision: draft.revision, basicComponent: draft.basicComponent, part21OnPurchaseOrder: draft.part21OnPurchaseOrder, outcome: draft.outcome, completedAt: draft.completedAt, asFound: draft.asFound, verification: draft.verification, extentOfCondition: draft.extentOfCondition, safetyFunction: draft.safetyFunction, basis: draft.basis, evidenceIds: draft.evidenceIds },
+        openQuestions: (view.completeness?.issues ?? []).map((i: any) => ({ id: i.id, severity: i.severity, message: i.message, ask: i.ask, citation: i.citation })),
+        clocks: (view.schedule ?? []).map((row: any) => ({ step: row.label, citation: row.citation, status: row.status, due: row.localDue ?? row.dueAt })),
+      };
+    } catch (error) {
+      openCase = { unavailable: (error as Error).message };
+    }
+  }
+  // Quote the regulation for every citation the open case points to, so the answer can rely on it.
+  const caseCitations = openCase ? [...new Set(JSON.stringify(openCase).match(/10 CFR 21\.\d+(?:\([a-z0-9]+\))*/g) ?? [])] : [];
+  const allCitations = [...new Set([...citations, ...caseCitations])].slice(0, 10);
+  const regulation = allCitations.length ? await regulatoryExcerptsFor(allCitations, 10) : [];
   const graph: import("./ai-trace").GraphGrounding = await graphGrounding(input.auditId, question, citations).catch(error => ({ available: false, reason: String((error as Error).message).slice(0, 200), nodes: [], edges: [] }));
   const grounding = {
+    openCase,
     knowledgeGraph: graph.available ? { ontologyVersion: graph.ontologyVersion, nodes: graph.nodes, edges: graph.edges } : undefined,
     regulationText: regulation.filter(item => item.status === "quoted").map(item => ({ citation: item.citation, heading: item.heading, text: item.text, snapshotAsOf: item.sourceAsOf })),
     knowledge: knowledge.map(entry => ({ topic: entry.topic, explanation: entry.answer, citations: entry.citations, practice: entry.practice === true })),

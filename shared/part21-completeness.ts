@@ -29,12 +29,16 @@ export function evaluationCompleteness(input: {
   closureReady?: boolean;
   closureMissing?: string[];
   lateAcknowledged?: boolean;
+  /** Engineering recorded the discovery and QA hasn't checked it yet (RBAC matrix: "Yes, with QA check"). */
+  discoveryCheckPending?: boolean;
 }): { ready: boolean; issues: CompletenessIssue[]; daysToEvaluate: number | null; late: boolean } {
   const d = input.draft ?? {};
   const issues: CompletenessIssue[] = [];
   const add = (issue: CompletenessIssue) => issues.push(issue);
 
   if (!input.discoveryAt) add({ id: "discovery", severity: "block", message: "No discovery date is recorded.", ask: "When was the documentation first identifying this deviation completed? A raw note or photo is not a discovery date.", citation: "10 CFR 21.3 (Discovery)" });
+
+  if (input.discoveryAt && input.discoveryCheckPending) add({ id: "discovery-check", severity: "block", message: "QA hasn't checked the discovery date that engineering recorded.", ask: "A QA lead confirms the discovery date and basis before the case can close.", citation: "10 CFR 21.21(a); QA program" });
 
   if (d.basicComponent !== "yes" && d.basicComponent !== "no") add({ id: "scope", severity: "block", message: "It isn't recorded whether the item is a basic component with a safety function.", ask: "Is the item a basic component, and what safety function does it perform? Part 21 scope turns on this, not on how small the deviation looks.", citation: "10 CFR 21.3 (Basic component)" });
   else if (!d.basicComponentBasis || d.basicComponentBasis.trim().length < 20) add({ id: "scope-basis", severity: "block", message: "The basic-component answer has no stated basis.", ask: "What document shows the item's safety classification (Q-list, purchase order quality level, design basis)?", citation: "10 CFR 21.3 (Basic component)" });
@@ -62,6 +66,11 @@ export function evaluationCompleteness(input: {
     const end = d.completedAt ? Date.parse(d.completedAt.slice(0, 10)) : Date.now();
     daysToEvaluate = Math.round((end - start) / DAY);
     const interimOnTime = input.interimIssuedAt ? Date.parse(input.interimIssuedAt.slice(0, 10)) - start <= 60 * DAY : false;
+    if (d.outcome && d.outcome !== "incomplete" && !d.completedAt) add({ id: "completed-at", severity: "block", message: "There's no evaluation completion date.", ask: "When was the evaluation completed? The 60-day limit is measured to this date.", citation: "10 CFR 21.21(a)(1)" });
+    if (!d.completedAt && daysToEvaluate <= 60) {
+      const due = new Date(start + 60 * DAY).toISOString().slice(0, 10);
+      add({ id: "clock", severity: "flag", message: `The 60-day evaluation clock is running: ${60 - daysToEvaluate} days left (due ${due}).`, ask: input.interimIssuedAt ? "An interim report is on file." : "If the evaluation can't finish by then, an interim report is due within the 60 days.", citation: "10 CFR 21.21(a)(1)–(2)" });
+    }
     if (daysToEvaluate > 60 && !interimOnTime) {
       late = true;
       add({ id: "sixty-days", severity: input.lateAcknowledged ? "flag" : "block", message: `${d.completedAt ? "The evaluation took" : "The evaluation has been open"} ${daysToEvaluate} days with no interim report within 60 days.`, ask: input.lateAcknowledged ? "Recorded as a late evaluation with corrective action." : "This breach stands even if the outcome is not reportable. Record it, with the corrective action, before closing.", citation: "10 CFR 21.21(a)(1)–(2)" });

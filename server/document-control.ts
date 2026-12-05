@@ -31,7 +31,7 @@ export function createDocumentControlService(vault:EvidenceVaultService) {
         await tx.requireAudit(auditId);
         const id = `DOC-${randomUUID()}`; const now = await tx.now();
         const policy = await vault.retention(auditId,"document",id);
-        const initial = { id,title,documentNumber:number,revision,mimeType,sizeBytes:bytes.length,source,auditId,auditIds:[auditId],tags:input.tags ?? [],receivedAt:now,effectiveDate:input.effectiveDate,status:"pending_review",retention:policy,cybersecurity:{ status:"not_reviewed",classification:input.classification ?? "controlled",controls:[] } };
+        const initial = { id,title,documentNumber:number,revision,mimeType,sizeBytes:bytes.length,source,auditId,auditIds:[auditId],tags:input.tags ?? [],uploadedBy:actor,receivedAt:now,effectiveDate:input.effectiveDate,status:"pending_review",retention:policy,cybersecurity:{ status:"not_reviewed",classification:input.classification ?? "controlled",controls:[] } };
         await tx.putRecord("document",id,auditId,initial,actor,0);
         const asset = await vault.preserve(tx,{ assetId:id,auditId,ownerType:"document",ownerId:id,filename:title,mediaType:mimeType,bytes,actor,representation:"original",originalStatus:"present",retention:policy });
         const document = await tx.putRecord("document",id,auditId,{ ...initial,sha256:asset.sha256,assetId:id,assetRevision:asset.revision,storageStatus:asset.storageStatus },actor,1) as DocumentRecord;

@@ -29,7 +29,8 @@ export type Part21Action =
   | "records.record"
   | "export.package"
   | "admin.manage"
-  | "ai.verify";
+  | "ai.verify"
+  | "discovery.check";
 
 /** The application's role ids for each Part 21 role. QA Lead is the existing quality role. */
 export const ROLE_IDS: Record<Part21Role, string[]> = {
@@ -69,6 +70,7 @@ export const MATRIX: Record<Part21Action, Part21Role[]> = {
   "admin.manage": ["tenant_admin"],
   // Verifying an AI answer is a technical judgment, so it sits with the people who make them.
   "ai.verify": ["engineering", "qa_lead", "responsible_officer"],
+  "discovery.check": ["qa_lead"],
 };
 
 export const ACTION_LABELS: Record<Part21Action, string> = {
@@ -91,6 +93,7 @@ export const ACTION_LABELS: Record<Part21Action, string> = {
   "export.package": "export the audit package",
   "admin.manage": "manage users, roles and settings",
   "ai.verify": "verify, correct or reject an AI answer",
+  "discovery.check": "check a discovery date that engineering recorded",
 };
 
 export function part21RolesOf(roleIds: readonly string[] | undefined): Part21Role[] {
@@ -132,4 +135,18 @@ export function closureSignoffState(signoffs: Signoff[], evaluationRevision: num
       ...(!officer && proposal && !coapproval ? ["QA co-approval by a different person than the engineer who proposed it (or the Responsible Officer's approval)"] : []),
     ],
   };
+}
+
+
+/** A tenant admin with no technical Part 21 role sees metadata and configuration only. */
+export function metadataOnly(roleIds: readonly string[] | undefined, isAdmin?: boolean) {
+  if (isAdmin) return false;
+  const roles = part21RolesOf(roleIds);
+  return roles.includes("tenant_admin") && !roles.some(r => r === "engineering" || r === "qa_lead" || r === "responsible_officer");
+}
+/** Shop floor users (and nobody else) see only their own drafts and uploads. */
+export function ownItemsOnly(roleIds: readonly string[] | undefined, isAdmin?: boolean) {
+  if (isAdmin) return false;
+  const roles = part21RolesOf(roleIds);
+  return roles.includes("shop_floor") && !roles.some(r => r === "engineering" || r === "qa_lead" || r === "responsible_officer" || r === "tenant_admin");
 }

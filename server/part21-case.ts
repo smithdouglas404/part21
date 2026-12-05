@@ -5,7 +5,7 @@ import { appendAssuranceEvent } from "./event-store";
 import { assertAuditPermission, requireQualifiedReviewer, AssuranceAccessError, type AssurancePrincipal } from "./access-control";
 import { computeDueAt, DEFAULT_WORKING_WEEKDAYS, type DeclaredCalendar } from "./part21-calendar";
 import { getLatestControlledConfiguration } from "./config-store";
-import { can, denial, type Part21Action } from "../shared/part21-roles";
+import { can, denial, part21RolesOf, type Part21Action } from "../shared/part21-roles";
 import { PART21_BRANCHES, PART21_GATES, PART21_SEPARATION_NOTE, part21Gate, type Part21GateId } from "../shared/part21-process";
 
 export const PART21_CASE_RECORD = "part21_case";
@@ -297,6 +297,7 @@ export async function createPart21CaseRecord(input: { auditId: string; caseId?: 
   const auditId = required(input.auditId, "auditId");
   assertAuditPermission(principal, auditId, true);
   if (!can(principal.roleIds, "discovery.record")) throw new AssuranceAccessError(denial("discovery.record"), 403);
+  if (principal.id.startsWith("connector:")) throw new AssuranceAccessError("Recording discovery needs a signed-in person. Agents and integrations connect with tokens and can't make this decision.", 403);
   const reviewer = await requireReviewerPerson(auditId, required(input.reviewerPersonId, "reviewerPersonId"));
   const evidence = await requireEvidence(auditId, input.evidence);
   if (input.findingId) {
@@ -309,7 +310,7 @@ export async function createPart21CaseRecord(input: { auditId: string; caseId?: 
   const now = new Date().toISOString();
   const facts: Part21CaseFacts = {
     caseId, auditId, title: required(input.title, "title"), findingId: input.findingId, productId: input.productId,
-    discovery: { documentedAt: isoInstant(input.documentedAt, "documentedAt"), basis: required(input.basis, "basis"), decisionId: `P21D-${crypto.randomUUID()}`, reviewerPersonId: String(reviewer.id ?? input.reviewerPersonId), evidence },
+    discovery: { documentedAt: isoInstant(input.documentedAt, "documentedAt"), basis: required(input.basis, "basis"), decisionId: `P21D-${crypto.randomUUID()}`, reviewerPersonId: String(reviewer.id ?? input.reviewerPersonId), evidence, recordedById: principal.id, recordedBy: principal.actor, recordedByRoles: part21RolesOf(principal.roleIds), recordedAt: new Date().toISOString() } as any,
     transmissions: [], holds: [], createdBy: principal.actor, createdAt: now, updatedAt: now,
   };
   await upsertDomainRecord({ recordType: PART21_CASE_RECORD, recordId: caseId, auditId, payload: facts as unknown as Record<string, unknown> }, { expectedRevision: 0, actor: principal.id, createOnly: true });
@@ -342,6 +343,7 @@ export async function recordPart21Fact(input: { auditId: string; caseId: string;
   if (envelope.payload.closure) throw new Error("The case is closed; reopening requires a separate controlled decision.");
   if (DECISION_GATES.includes(gate.id) && input.data.reviewerPersonId) await requireReviewerPerson(auditId, String(input.data.reviewerPersonId), !STRONG_GATES.includes(gate.id));
   if (STRONG_GATES.includes(gate.id)) requireQualifiedReviewer(principal, auditId);
+  if (principal.id.startsWith("connector:") && gate.id !== "records") throw new AssuranceAccessError("Recording a Part 21 decision needs a signed-in person. Agents and integrations connect with tokens and can't make this decision.", 403);
   const facts: Part21CaseFacts = { ...envelope.payload, updatedAt: new Date().toISOString() };
   const data = input.data ?? {};
   switch (gate.id) {
@@ -379,7 +381,7 @@ export async function recordPart21Fact(input: { auditId: string; caseId: string;
       const draft = (facts as any).evaluationDraft;
       if (facts.evaluation?.outcome !== "reportable") {
         const { evaluationCompleteness } = await import("../shared/part21-completeness");
-        const check = evaluationCompleteness({ discoveryAt: facts.discovery?.documentedAt, interimIssuedAt: facts.interim?.issuedAt, draft: draft ?? { outcome: facts.evaluation?.outcome, basis: facts.evaluation?.basis, completedAt: facts.evaluation?.completedAt, evidenceIds: facts.evaluation?.evidence?.map(e => e.id) }, lateAcknowledged: Boolean((facts as any).lateAcknowledgement) });
+        const check = evaluationCompleteness({ discoveryAt: facts.discovery?.documentedAt, interimIssuedAt: facts.interim?.issuedAt, draft: draft ?? { outcome: facts.evaluation?.outcome, basis: facts.evaluation?.basis, completedAt: facts.evaluation?.completedAt, evidenceIds: facts.evaluation?.evidence?.map(e => e.id) }, lateAcknowledged: Boolean((facts as any).lateAcknowledgement), discoveryCheckPending: Boolean((facts.discovery as any)?.recordedByRoles?.length) && !(facts as any).discoveryCheck && !((facts.discovery as any).recordedByRoles as string[]).some(r => r === "qa_lead" || r === "responsible_officer") });
         const blocking = check.issues.filter(issue => issue.severity === "block");
         if (blocking.length) throw new AssuranceAccessError(`The case can't close yet: ${blocking.map(issue => issue.message).join(" ")}`, 409);
       }

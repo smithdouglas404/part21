@@ -866,3 +866,14 @@ kbd { margin-left: auto; border: 1px solid #2d4358; padding: 2px 5px; border-rad
   font-size: 12.5px;
   line-height: 1.55;
 }
+.audit-prep-step { display: flex; flex-direction: column; gap: 4px; width: 100%; margin: 14px 0; padding: 12px 14px; border: 1px solid #34747e; border-left: 3px solid #e7b66d; border-radius: 6px; color: #d6e5ec; background: #10222f; text-align: left; cursor: pointer; }
+.audit-prep-step span { color: #e7b66d; font-size: 12px; font-weight: 700; }
+.audit-prep-step strong { color: #eef6fa; font-size: 15px; }
+.audit-prep-step small { color: #8fa9b8; font-size: 12.5px; }
+.audit-prep-step:hover { border-color: #53d5e4; }
+@media (max-width: 760px) {
+  .app-header { height: auto; min-height: 58px; flex-wrap: wrap; gap: 8px; padding: 10px 14px; }
+  .header-actions { flex-wrap: wrap; gap: 6px; max-width: 100%; }
+  .header-actions button { padding: 6px 9px; font-size: 12.5px; }
+  .main-content, .app-main, .workspace-main { min-width: 0; max-width: 100vw; }
+}

@@ -48,6 +48,34 @@ function Grounding({ item }: { item: Item }) {
 }
 
 /** Every AI answer and agent recommendation in this audit, with its grounding and the human verification that follows. */
+function ToolCalls({ auditId }: { auditId: string }) {
+  const calls = useResource<{ calls: any[] }>(scoped("/api/ai/tool-calls", auditId, { limit: 50 }));
+  const list = calls.data?.calls ?? [];
+  return (
+    <section className="cw-panel">
+      <h4>Tool and MCP calls</h4>
+      <p className="cw-muted">Every tool an agent called through the MCP server: who, when, the inputs, a fingerprint and excerpt of what came back, how long it took, whether it failed, and the data versions it read.</p>
+      {calls.error && <p className="cw-muted">{calls.error.message}</p>}
+      {!list.length && !calls.error && <p className="cw-muted">{calls.loading ? "Loading…" : "No tool calls recorded yet."}</p>}
+      {list.length > 0 && (
+        <table className="cw-table">
+          <thead><tr><th>When</th><th>Tool</th><th>Who</th><th>Status</th><th>Time</th><th>Inputs</th><th>Data versions</th><th>Output</th></tr></thead>
+          <tbody>
+            {list.map(c => (
+              <tr key={c.id}>
+                <td>{new Date(c.at).toLocaleString()}</td><td><code>{c.tool}</code></td><td>{c.actor}</td><td>{c.status}{c.error ? `: ${c.error}` : ""}</td><td>{c.durationMs ?? "—"} ms</td>
+                <td><code className="aiv-hash">{c.arguments ? JSON.stringify(c.arguments).slice(0, 140) : "—"}</code></td>
+                <td>{c.versions ? Object.entries(c.versions).filter(([, v]) => v !== null && v !== undefined).map(([k, v]) => `${k}: ${Array.isArray(v) ? (v as unknown[]).join(", ") : v}`).join("; ") : "—"}</td>
+                <td>{c.outputSha256 ? <span className="aiv-hash" title={c.outputExcerpt}>{c.outputChars} chars · SHA-256 {String(c.outputSha256).slice(0, 12)}…{c.partial ? " (excerpt kept)" : ""}</span> : "—"}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      )}
+    </section>
+  );
+}
+
 export function AiVerification({ auditId, canWrite }: { auditId: string; canWrite: boolean }) {
   const queue = useResource<{ items: Item[]; awaiting: number; canVerify: boolean }>(scoped("/api/ai/verification", auditId));
   const [filter, setFilter] = useState("awaiting_verification");
@@ -71,6 +99,7 @@ export function AiVerification({ auditId, canWrite }: { auditId: string; canWrit
         ))}
       </div>
       {queue.error && <ErrorNotice error={queue.error} />}
+      {(queue.data as any)?.metadataOnly && <p className="cw-warn">You're seeing metadata only. Questions and answers are visible to engineering, QA and the Responsible Officer.</p>}
       {!items.length && <p className="cw-muted">{queue.loading ? "Loading…" : "Nothing here."}</p>}
       {items.map(item => (
         <article key={`${item.targetKind}:${item.id}`} className={`aiv-item ${item.state}`}>
@@ -107,6 +136,7 @@ export function AiVerification({ auditId, canWrite }: { auditId: string; canWrit
           ))}
         </article>
       ))}
+      <ToolCalls auditId={auditId} />
     </div>
   );
 }

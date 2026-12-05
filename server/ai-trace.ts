@@ -14,7 +14,7 @@ import { assertAuditPermission, AssuranceAccessError, type AssurancePrincipal } 
 import { listDomainRecords, writeDomainRecordWithEvent } from "./domain-store";
 import { listAuditGraphProjection } from "./graph-store";
 import { getControlledConfiguration } from "./config-store";
-import { can, denial } from "../shared/part21-roles";
+import { can, denial, metadataOnly } from "../shared/part21-roles";
 
 const sha = (value: unknown) => crypto.createHash("sha256").update(typeof value === "string" ? value : JSON.stringify(value)).digest("hex");
 
@@ -198,7 +198,8 @@ export async function listAiVerificationQueue(auditId: string | null, principal:
     verificationsFor(auditId),
     auditId ? listDomainRecords<any>("agent_run", auditId).catch(() => []) : Promise.resolve([]),
   ]);
-  const own = !can(principal.roleIds, "ai.verify");
+  // Shop floor and other non-reviewers see their own AI answers; a tenant admin sees metadata for all.
+  const own = !can(principal.roleIds, "ai.verify") && !metadataOnly(principal.roleIds, principal.isAdmin) && !principal.isAdmin;
   const latest = (kind: string, id: string) => verifications.filter(v => v.targetKind === kind && v.targetId === id).sort((a, b) => b.at.localeCompare(a.at));
   const items = [
     ...traces
@@ -208,9 +209,11 @@ export async function listAiVerificationQueue(auditId: string | null, principal:
       .filter((r: any) => r?.traceId)
       .map((r: any) => ({ targetKind: "agent_run" as const, id: String(r.traceId), kind: "agent_recommendation", at: String(r.completedAt ?? r.startedAt ?? ""), by: String(r.actor ?? ""), question: `Skill ${r.skillId}${r.findingId ? ` on ${r.findingId}` : ""}`, answer: String(r.answer ?? r.narrative?.summary ?? r.recommendation ?? ""), model: r.model ?? null, check: null, grounding: { graph: { ontologyVersion: r.graph?.ontologyVersion ?? null, nodes: (r.graph?.nodes ?? []).length, edges: (r.graph?.edges ?? []).length }, sourceIds: r.sourceIds ?? [], humanGate: r.humanGate ?? null }, verifications: latest("agent_run", String(r.traceId)) })),
   ].sort((a, b) => String(b.at).localeCompare(String(a.at)));
+  const meta = metadataOnly(principal.roleIds, principal.isAdmin);
   return {
     auditId,
-    items: items.map(item => ({ ...item, state: item.verifications[0]?.decision ?? "awaiting_verification" })),
+    metadataOnly: meta,
+    items: items.map(item => ({ ...item, ...(meta ? { question: "", answer: "", grounding: null, verifications: item.verifications.map(v => ({ ...v, note: "", correction: undefined })) } : {}), state: item.verifications[0]?.decision ?? "awaiting_verification" })),
     awaiting: items.filter(i => !i.verifications.length).length,
     canVerify: can(principal.roleIds, "ai.verify"),
   };
@@ -220,6 +223,7 @@ export async function listAiVerificationQueue(auditId: string | null, principal:
 export async function verifyAiOutput(input: { auditId: string | null; targetKind: unknown; targetId: unknown; decision: unknown; note: unknown; correction?: unknown; viaAgent?: boolean }, principal: AssurancePrincipal) {
   if (input.viaAgent) throw new AssuranceAccessError("An agent can't verify AI output. A person does this.", 403);
   if (!can(principal.roleIds, "ai.verify")) throw new AssuranceAccessError(denial("ai.verify"), 403);
+  if (principal.id.startsWith("connector:")) throw new AssuranceAccessError("Verifying AI output needs a signed-in person. Agents and integrations connect with tokens and can't verify.", 403);
   const auditId = input.auditId || null;
   if (auditId) assertAuditPermission(principal, auditId, true);
   const targetKind = input.targetKind === "agent_run" ? "agent_run" : input.targetKind === "ai_trace" ? "ai_trace" : null;
@@ -255,3 +259,18 @@ export async function verifyAiOutput(input: { auditId: string | null; targetKind
 }
 
 export { sha as sha256Of };
+
+
+/** The recorded MCP and agent tool calls: tool, inputs, output fingerprint, timing, status and data versions. */
+export async function listToolCalls(auditId: string | null, principal: AssurancePrincipal, limit = 100) {
+  if (auditId) assertAuditPermission(principal, auditId, false);
+  const meta = metadataOnly(principal.roleIds, principal.isAdmin);
+  if (!meta && !principal.isAdmin && !can(principal.roleIds, "ai.verify")) throw new AssuranceAccessError("Tool-call records are for engineering, QA, the Responsible Officer and administrators.", 403);
+  const { listAssuranceEvents } = await import("./event-store");
+  const events = await listAssuranceEvents({ type: "mcp.tool_called", limit: Math.min(Math.max(limit, 1), 500) });
+  return {
+    calls: (events as any[])
+      .filter(e => !e.auditId || e.auditId === auditId)
+      .map(e => ({ id: e.id, at: e.occurredAt, actor: e.actor, auditId: e.auditId ?? null, ...(meta ? { tool: e.payload?.tool, status: e.payload?.status, durationMs: e.payload?.durationMs } : e.payload) })),
+  };
+}

@@ -3,6 +3,7 @@ import { useChat } from "@ai-sdk/react";
 import { TextStreamChatTransport, type UIMessage } from "ai";
 import { Headphones, MessageCircle, Mic, MicOff, Send, Square, Volume2, VolumeX, X, Maximize2, Minimize2 } from "lucide-react";
 import { ObservationIntake, RegulationReader } from "./AdvisorTools";
+import { getAdvisorFocus, onAdvisorFocus, type AdvisorFocus } from "./advisorContext";
 import "./advisor.css";
 
 type VoiceInfo = { enabled: boolean; voiceId: string } | null;
@@ -144,6 +145,8 @@ export function Advisor({ auditId, lensId, screen }: { auditId?: string; lensId?
   const [mode, setMode] = useState<Mode>("idle");
   const [notice, setNotice] = useState<string | null>(null);
   const [tab, setTab] = useState<"ask" | "read" | "observe">("ask");
+  const [focus, setFocus] = useState<AdvisorFocus>(getAdvisorFocus());
+  useEffect(() => onAdvisorFocus(setFocus), []);
   // One entry per AI answer, in order: its trace record and grounding check result.
   const [traces, setTraces] = useState<{ traceId: string | null; grounding: string | null }[]>([]);
   const audio = useRef<HTMLAudioElement | null>(null);
@@ -156,7 +159,7 @@ export function Advisor({ auditId, lensId, screen }: { auditId?: string; lensId?
       new TextStreamChatTransport<UIMessage>({
         api: "/api/advisor/chat",
         credentials: "include",
-        body: () => ({ ...contextRef.current }),
+        body: () => ({ ...contextRef.current, ...getAdvisorFocus() }),
         fetch: (async (url: RequestInfo | URL, init?: RequestInit) => {
           const res = await fetch(url, init);
           if (res.ok) setTraces(list => [...list, { traceId: res.headers.get("x-ai-trace-id"), grounding: res.headers.get("x-ai-grounding") }]);
@@ -328,7 +331,7 @@ export function Advisor({ auditId, lensId, screen }: { auditId?: string; lensId?
         <div>
           <strong>Part 21 Advisor</strong>
           <small>
-            {auditId ? `Using audit ${auditId}` : "General Part 21 help"} · answers cite the regulation
+            {focus.caseId ? `${focus.caseTitle ?? focus.caseId}${focus.section ? `, ${focus.section}` : ""}` : auditId ? `Using audit ${auditId}` : "General Part 21 help"} · answers cite the regulation
           </small>
         </div>
         <div className="advisor-head-actions">
@@ -350,14 +353,14 @@ export function Advisor({ auditId, lensId, screen }: { auditId?: string; lensId?
         <button type="button" role="tab" aria-selected={tab === "observe"} className={tab === "observe" ? "active" : ""} onClick={() => setTab("observe")}>Report an observation</button>
       </div>
       {tab === "read" && <div className="advisor-messages"><RegulationReader voiceEnabled={Boolean(voice?.enabled)} /></div>}
-      {tab === "observe" && <div className="advisor-messages"><ObservationIntake auditId={auditId} /></div>}
+      {tab === "observe" && <div className="advisor-messages"><ObservationIntake auditId={auditId} voiceEnabled={Boolean(voice?.enabled)} /></div>}
       {tab === "ask" && <>
       <div className="advisor-messages" aria-live="polite">
         {messages.length === 0 && (
           <div className="advisor-empty">
             <p>Ask about any part of 10 CFR Part 21, a deadline, an audit step, or the audit you have open. Type, tap the mic, or start a hands-free conversation.</p>
             <div className="advisor-suggestions">
-              {SUGGESTIONS.filter(s => auditId || !s.includes("this audit")).map(s => (
+              {(focus.caseId ? ["Is this automatically a Part 21 defect, and what am I missing in this section?", "What does the regulation require at this step?", ...SUGGESTIONS.slice(0, 2)] : SUGGESTIONS.filter(s => auditId || !s.includes("this audit"))).map(s => (
                 <button key={s} type="button" onClick={() => send(s)}>{s}</button>
               ))}
             </div>

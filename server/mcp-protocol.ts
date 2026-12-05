@@ -1,5 +1,6 @@
 import { callMcpTool, getMcpManifest } from "./mcp";
-import { getEventStoreStatus, listAssuranceEvents } from "./event-store";
+import crypto from "node:crypto";
+import { appendAssuranceEvent, getEventStoreStatus, listAssuranceEvents } from "./event-store";
 import { currentPrincipal, requireAdministrator } from "./access-control";
 
 const excelSchemas: Record<string, Record<string, unknown>> = {
@@ -43,7 +44,7 @@ function resultContent(value: unknown, isError = false) {
 export async function handleMcpJsonRpc(message: any) {
   const id = message?.id ?? null;
   const method = String(message?.method ?? "");
-  if (method === "initialize") return { jsonrpc: "2.0", id, result: { protocolVersion: "2025-06-18", capabilities: { tools: { listChanged: false }, resources: { subscribe: false, listChanged: false } }, serverInfo: { name: "part21-assurance-os", version: "1.0.0" }, instructions: "Part 21 assurance MCP server. Operational records come from the database. Synthetic data is available only through explicit administrator demo loading. Human review is required before graph mutation, reporting, or notification." } };
+  if (method === "initialize") return { jsonrpc: "2.0", id, result: { protocolVersion: "2025-06-18", capabilities: { tools: { listChanged: true }, resources: { subscribe: false, listChanged: false } }, serverInfo: { name: "part21-assurance-os", version: "1.0.0" }, instructions: "Part 21 assurance MCP server. Operational records come from the database. Synthetic data is available only through explicit administrator demo loading. Human review is required before graph mutation, reporting, or notification." } };
   if (method === "notifications/initialized") return null;
   if (method === "ping") return { jsonrpc: "2.0", id, result: {} };
   if (method === "tools/list") return { jsonrpc: "2.0", id, result: { tools: await standardTools() } };
@@ -62,12 +63,86 @@ export async function handleMcpJsonRpc(message: any) {
   if (method === "tools/call") {
     const name = String(message?.params?.name ?? "");
     const args = message?.params?.arguments && typeof message.params.arguments === "object" ? message.params.arguments : {};
+    const started = Date.now();
+    let value: unknown;
+    let failure: string | null = null;
     try {
-      const value = await callMcpTool(name, args);
-      return { jsonrpc: "2.0", id, result: resultContent(value, Boolean((value as any)?.error)) };
+      value = await callMcpTool(name, args);
     } catch (error) {
-      return { jsonrpc: "2.0", id, result: resultContent({ error: error instanceof Error ? error.message : "Tool execution failed" }, true) };
+      failure = error instanceof Error ? error.message : "Tool execution failed";
     }
+    await logToolCall(name, args, value, failure, Date.now() - started).catch(error => console.error("[mcp] tool-call log failed", (error as Error).message));
+    if (failure) return { jsonrpc: "2.0", id, result: resultContent({ error: failure }, true) };
+    return { jsonrpc: "2.0", id, result: resultContent(value, Boolean((value as any)?.error)) };
   }
   return { jsonrpc: "2.0", id, error: { code: -32601, message: `Method not found: ${method}` } };
+}
+
+
+/** Every MCP tool call is recorded: who, which tool, the inputs, a fingerprint and excerpt of the
+ *  output, how long it took, whether it failed, and the versions of the data it read. */
+async function logToolCall(name: string, args: Record<string, unknown>, value: unknown, failure: string | null, durationMs: number) {
+  let principal: ReturnType<typeof currentPrincipal> | null = null;
+  try { principal = currentPrincipal(); } catch { principal = null; }
+  const output = failure ? "" : JSON.stringify(value ?? null);
+  const versions: Record<string, unknown> = { app: process.env.RAILWAY_GIT_COMMIT_SHA?.slice(0, 12) ?? null };
+  const v = value as any;
+  if (v && typeof v === "object") {
+    for (const key of ["sourceAsOf", "snapshotAsOf", "ontologyVersion", "version", "source"]) if (v[key] !== undefined && typeof v[key] !== "object") versions[key] = v[key];
+    const excerpts = Array.isArray(v.excerpts) ? v.excerpts : Array.isArray(v.regulation) ? v.regulation : null;
+    if (excerpts) versions.regulationSnapshots = [...new Set(excerpts.map((e: any) => e?.sourceAsOf ?? e?.snapshotAsOf).filter(Boolean))];
+    if (Array.isArray(v.skills)) versions.skills = v.skills.map((k: any) => `${k.id}@${k.version ?? "built-in"}`);
+  }
+  const auditId = typeof args.auditId === "string" ? args.auditId : undefined;
+  await appendAssuranceEvent({
+    type: "mcp.tool_called",
+    actor: principal?.actor ?? "unauthenticated",
+    auditId,
+    entityId: name,
+    payload: {
+      tool: name,
+      principalId: principal?.id ?? null,
+      arguments: JSON.parse(JSON.stringify(args ?? {}, (_k, val) => (typeof val === "string" && val.length > 2000 ? `${val.slice(0, 2000)}…` : val))),
+      status: failure ? "failed" : v?.error ? "error" : "ok",
+      error: failure ?? (v?.error ? String(v.error).slice(0, 500) : null),
+      durationMs,
+      timedOut: false,
+      outputSha256: output ? crypto.createHash("sha256").update(output).digest("hex") : null,
+      outputChars: output.length,
+      outputExcerpt: output.slice(0, 4000),
+      partial: output.length > 4000,
+      versions,
+    },
+  });
+}
+
+
+// ── tools/list_changed ──────────────────────────────────────────────────────
+// Nasiko's MCP gateway keeps a cached copy of our tool list and refreshes it only when we say it
+// changed. When the tool list differs from the one last announced, the next reply to a client that
+// accepts an event stream carries notifications/tools/list_changed first, once.
+export async function toolManifestHash() {
+  const tools = await standardTools();
+  return crypto.createHash("sha256").update(JSON.stringify(tools.map((t: any) => [t.name, t.description, t.inputSchema]))).digest("hex");
+}
+
+export async function mcpHttpReply(payload: any, accept: string) {
+  const result = Array.isArray(payload) ? (await Promise.all(payload.map(handleMcpJsonRpc))).filter(Boolean) : await handleMcpJsonRpc(payload);
+  if (result === null || (Array.isArray(result) && result.length === 0)) return { status: 202 as const };
+  if (!accept.includes("text/event-stream")) return { status: 200 as const, json: result };
+  const { getSetting, setSetting } = await import("./ai-accounts");
+  const current = await toolManifestHash().catch(() => null);
+  // Announced per client (each MCP client keeps its own cached copy, e.g. Nasiko's gateway token).
+  let client = "anonymous";
+  try { client = crypto.createHash("sha256").update(currentPrincipal().id).digest("hex").slice(0, 16); } catch { /* unauthenticated */ }
+  const key = `mcp.tools.announcedHash.${client}`;
+  const announced = await getSetting<string>(key).catch(() => null);
+  const frames: unknown[] = [];
+  if (current && current !== announced) {
+    frames.push({ jsonrpc: "2.0", method: "notifications/tools/list_changed" });
+    await setSetting(key, current, "system:mcp").catch(() => undefined);
+    await appendAssuranceEvent({ type: "mcp.tools_list_changed_announced", actor: "system:mcp", entityId: "part21-mcp", payload: { manifestSha256: current, previous: announced ?? null } }).catch(() => undefined);
+  }
+  for (const item of Array.isArray(result) ? result : [result]) frames.push(item);
+  return { status: 200 as const, sse: frames.map(f => `event: message\ndata: ${JSON.stringify(f)}\n\n`).join("") };
 }

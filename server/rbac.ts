@@ -54,6 +54,8 @@ const ALL_PERMISSIONS = RBAC_AREAS.flatMap(area => area.actions.map(action => `$
 
 const readAll = RBAC_AREAS.map(area => `${area.id}.read`);
 
+const TENANT_ADMIN_PERMISSIONS = ["command_center.read", "admin.read", "admin.configure", "admin.assign", "data.read", "data.administer", "agents.read", "governance.read", "clocks.read", "graph.export"];
+
 const DEFAULT_ROLES: RbacRole[] = [
   {
     id: "shop_floor",
@@ -67,7 +69,8 @@ const DEFAULT_ROLES: RbacRole[] = [
     id: "tenant_admin",
     name: "Tenant / compliance admin",
     description: "Manages users, roles, settings and audit exports. Cannot alter historical compliance records, backdate discovery or approve technical or safety determinations.",
-    permissions: [...RBAC_AREAS.map(area => `${area.id}.read`), "admin.configure", "admin.assign", "data.administer", "graph.export"],
+    // Metadata and configuration only (RBAC matrix): no browsing of evaluations, evidence or documents.
+    permissions: TENANT_ADMIN_PERMISSIONS,
     active: true,
     system: true,
   },
@@ -89,8 +92,8 @@ const DEFAULT_ROLES: RbacRole[] = [
   },
   {
     id: "quality",
-    name: "Quality / compliance approver",
-    description: "Independently verifies evidence and approves reportability and final report decisions.",
+    name: "Quality assurance lead",
+    description: "Enforces Part 21 workflow rules, verifies PO flow-downs and timelines, checks discovery dates, reviews completeness, co-approves 'not a substantial safety hazard' closures and prepares notices. Does not replace the Responsible Officer.",
     permissions: [...readAll, "governance.decide", "evidence.verify", "reports.approve"],
     active: true,
     system: true,
@@ -191,6 +194,13 @@ export async function saveAdministrativeRecord(recordType: "rbac_role" | "person
 }
 
 /** Added when an area gains an action: roles that held the old capability get the new one once. */
+
+/** One-time, role-specific updates for roles already stored in the database. */
+const ROLE_MIGRATIONS: { id: string; roleId: string; set: Partial<RbacRole> }[] = [
+  { id: "2026-12-tenant-admin-metadata-only", roleId: "tenant_admin", set: { permissions: TENANT_ADMIN_PERMISSIONS } },
+  { id: "2026-12-quality-is-qa-lead", roleId: "quality", set: { name: "Quality assurance lead", description: "Enforces Part 21 workflow rules, verifies PO flow-downs and timelines, checks discovery dates, reviews completeness, co-approves 'not a substantial safety hazard' closures and prepares notices. Does not replace the Responsible Officer." } },
+];
+
 const PERMISSION_MIGRATIONS = [
   { id: "2026-12-audit-create", whenRoleHas: "audit.write", grant: "audit.create" },
 ];
@@ -207,6 +217,11 @@ async function seedDefaultRoles() {
       if (applied.has(migration.id)) continue;
       applied.add(migration.id); changed = true;
       if (!role.permissions.includes("*") && role.permissions.includes(migration.whenRoleHas) && !role.permissions.includes(migration.grant)) role.permissions = [...role.permissions, migration.grant];
+    }
+    for (const migration of ROLE_MIGRATIONS) {
+      if (migration.roleId !== role.id || applied.has(migration.id)) continue;
+      applied.add(migration.id); changed = true;
+      Object.assign(role, migration.set);
     }
     if (changed) {
       const record = { ...role, migrationsApplied: [...applied], updatedBy: "system:permission-migration", updatedAt: new Date().toISOString() };

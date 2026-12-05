@@ -53,25 +53,58 @@ export function useReadAloud(voiceEnabled: boolean) {
   return { play, stop, playing };
 }
 
-/** Listens once through the browser and returns the words. */
-function useDictation(onText: (text: string) => void) {
+/** Listens and returns the words. Uses the company voice service (ElevenLabs) when it is set up,
+ *  which works in every browser; otherwise the browser's own speech recognition. */
+function useDictation(onText: (text: string) => void, serverVoice = false) {
   const [on, setOn] = useState(false);
+  const [busy, setBusy] = useState(false);
   const rec = useRef<any>(null);
-  const start = () => {
-    const r = recognizer();
-    if (!r) throw new Error("Speaking needs Chrome, Edge or Safari. You can type instead.");
-    r.lang = "en-US";
-    r.interimResults = false;
-    r.continuous = false;
-    r.onresult = (e: any) => onText(String(e.results?.[0]?.[0]?.transcript ?? ""));
-    r.onend = () => setOn(false);
-    r.onerror = () => setOn(false);
-    r.start();
-    rec.current = r;
+  const media = useRef<{ recorder: MediaRecorder; stream: MediaStream; chunks: Blob[] } | null>(null);
+  const start = async () => {
+    const browser = recognizer();
+    if (serverVoice || !browser) {
+      if (!navigator.mediaDevices?.getUserMedia || typeof MediaRecorder === "undefined") throw new Error("This browser can't record audio. You can type instead.");
+      if (!serverVoice) throw new Error("Speaking needs Chrome, Edge or Safari, or an administrator can turn on the company voice service. You can type instead.");
+      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      const type = ["audio/webm;codecs=opus", "audio/webm", "audio/mp4"].find(t => (MediaRecorder as any).isTypeSupported?.(t)) ?? "";
+      const recorder = new MediaRecorder(stream, type ? { mimeType: type } : undefined);
+      const chunks: Blob[] = [];
+      recorder.ondataavailable = e => e.data.size && chunks.push(e.data);
+      recorder.onstop = async () => {
+        stream.getTracks().forEach(t => t.stop());
+        const blob = new Blob(chunks, { type: recorder.mimeType || "audio/webm" });
+        setBusy(true);
+        try {
+          const res = await fetch("/api/advisor/transcribe", { method: "POST", credentials: "include", headers: { "content-type": blob.type || "audio/webm" }, body: blob });
+          const data = await res.json().catch(() => ({}));
+          if (!res.ok) throw new Error(data.error || "I couldn't hear that.");
+          if (data.text) onText(String(data.text));
+        } finally {
+          setBusy(false);
+        }
+      };
+      recorder.start();
+      media.current = { recorder, stream, chunks };
+      setOn(true);
+      return;
+    }
+    browser.lang = "en-US";
+    browser.interimResults = false;
+    browser.continuous = false;
+    browser.onresult = (e: any) => onText(String(e.results?.[0]?.[0]?.transcript ?? ""));
+    browser.onend = () => setOn(false);
+    browser.onerror = () => setOn(false);
+    browser.start();
+    rec.current = browser;
     setOn(true);
   };
-  const stop = () => { rec.current?.stop(); setOn(false); };
-  return { on, start, stop };
+  const stop = () => {
+    rec.current?.stop();
+    if (media.current && media.current.recorder.state !== "inactive") media.current.recorder.stop();
+    media.current = null;
+    setOn(false);
+  };
+  return { on, busy, start, stop };
 }
 
 type Reading = { matchedBy: string; topic: { title: string; explanation: string; note: string } | null; excerpts: { citation: string; heading?: string; text: string; truncated: boolean; sourceAsOf?: string }[]; unresolved: string[]; readAloud: string; source: string };
@@ -96,12 +129,12 @@ export function RegulationReader({ voiceEnabled }: { voiceEnabled: boolean }) {
       setBusy(false);
     }
   };
-  const dictation = useDictation(text => { setQuery(text); void read(text, true); });
+  const dictation = useDictation(text => { setQuery(text); void read(text, true); }, voiceEnabled);
   return (
     <div className="advisor-tool">
       <p className="advisor-tool-intro">Say or type a section and hear the regulation's own words from the pinned eCFR text. Nothing here is written by AI.</p>
       <form className="advisor-input inline" onSubmit={e => { e.preventDefault(); if (query.trim()) void read(query, true); }}>
-        <button type="button" className={`advisor-mic ${dictation.on ? "on" : ""}`} onClick={() => { try { dictation.on ? dictation.stop() : dictation.start(); } catch (e) { setNotice((e as Error).message); } }} aria-label={dictation.on ? "Stop listening" : "Say a section"}>
+        <button type="button" className={`advisor-mic ${dictation.on ? "on" : ""}`} disabled={dictation.busy} onClick={() => { if (dictation.on) dictation.stop(); else dictation.start().catch(e => setNotice((e as Error).message)); }} aria-label={dictation.on ? "Stop listening" : "Say a section"}>
           {dictation.on ? <MicOff size={18} /> : <Mic size={18} />}
         </button>
         <input value={query} onChange={e => setQuery(e.target.value)} placeholder="21.21(a)(2), postings, retention…" aria-label="Section or topic" />
@@ -132,7 +165,7 @@ export function RegulationReader({ voiceEnabled }: { voiceEnabled: boolean }) {
           )}
           {reading.excerpts.map(ex => (
             <blockquote key={ex.citation}>
-              <cite>{ex.citation}{ex.heading ? `, ${ex.heading}` : ""}</cite>
+              <cite>{ex.citation}{ex.heading && !ex.citation.includes(ex.heading.replace(/^§\s*/, "")) ? `, ${ex.heading}` : ""}</cite>
               <p>{ex.text}</p>
               {ex.truncated && <small>Shortened. See the full section in the eCFR.</small>}
             </blockquote>
@@ -143,7 +176,7 @@ export function RegulationReader({ voiceEnabled }: { voiceEnabled: boolean }) {
   );
 }
 
-export function ObservationIntake({ auditId }: { auditId?: string }) {
+export function ObservationIntake({ auditId, voiceEnabled = false }: { auditId?: string; voiceEnabled?: boolean }) {
   const [text, setText] = useState("");
   const [lot, setLot] = useState("");
   const [photos, setPhotos] = useState<File[]>([]);
@@ -151,7 +184,7 @@ export function ObservationIntake({ auditId }: { auditId?: string }) {
   const [notice, setNotice] = useState<string | null>(null);
   const [saved, setSaved] = useState<string | null>(null);
   const [spoken, setSpoken] = useState(false);
-  const dictation = useDictation(words => { setText(t => (t ? `${t} ${words}` : words)); setSpoken(true); });
+  const dictation = useDictation(words => { setText(t => (t ? `${t} ${words}` : words)); setSpoken(true); }, voiceEnabled);
   if (!auditId) return <div className="advisor-tool"><p className="advisor-tool-intro">Open an audit to report an observation against it.</p></div>;
   const submit = async () => {
     setNotice(null);
@@ -179,9 +212,11 @@ export function ObservationIntake({ auditId }: { auditId?: string }) {
         <textarea rows={4} value={text} onChange={e => setText(e.target.value)} placeholder="For example: bench power supply calibration sticker expired 14 days ago, lot RL-2026-088 was tested on it." />
       </label>
       <div className="advisor-row">
-        <button type="button" className={`advisor-mic ${dictation.on ? "on" : ""}`} onClick={() => { try { dictation.on ? dictation.stop() : dictation.start(); } catch (e) { setNotice((e as Error).message); } }} aria-label={dictation.on ? "Stop listening" : "Speak your observation"}>
+        <button type="button" className={`advisor-mic ${dictation.on ? "on" : ""}`} disabled={dictation.busy} onClick={() => { if (dictation.on) dictation.stop(); else dictation.start().catch(e => setNotice((e as Error).message)); }} aria-label={dictation.on ? "Stop listening" : "Speak your observation"}>
           {dictation.on ? <MicOff size={18} /> : <Mic size={18} />}
         </button>
+        {dictation.on && <span className="advisor-ok">Listening… tap the mic when you're done.</span>}
+        {dictation.busy && <span className="advisor-ok">Turning speech into text…</span>}
         <label className="advisor-photo"><Camera size={16} /> {photos.length ? `${photos.length} attached` : "Add photos or files"}
           <input type="file" multiple accept="image/*,application/pdf,*/*" capture="environment" onChange={e => setPhotos([...(e.target.files ?? [])])} />
         </label>

@@ -357,6 +357,7 @@ function AuditStartPath({
         .map(([, value]) => value as Row)
     : [];
   const cards = useResource(scoped("/api/kanban", auditId));
+  const prep = useResource<{ done: number; total: number }>(scoped("/api/part21/prep", auditId));
   const baselineCards = rows(cards.data, "items", "cards")
     .map(payload)
     .filter(card =>
@@ -392,6 +393,11 @@ function AuditStartPath({
           evidence it expects.
         </p>
       </div>
+      <button type="button" className="audit-prep-step" onClick={() => navigate("prep")}>
+        <span>Before you start</span>
+        <strong>Prepare: {prep.data ? `${prep.data.done} of ${prep.data.total} done` : "11-item checklist"}</strong>
+        <small>Gather postings, procedures, POs, NCRs, evaluation logs, notices and records before the audit begins.</small>
+      </button>
       <div className="audit-phase-path">
         {phases.map((phase, index) => (
           <button

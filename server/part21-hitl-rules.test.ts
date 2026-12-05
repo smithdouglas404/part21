@@ -143,3 +143,39 @@ describe("AI verification permission", () => {
     expect([SHOP, ENG, QA, RO, ADMIN, OWNER].map(r => can(r, "ai.verify"))).toEqual([false, true, true, true, false, false]);
   });
 });
+
+import { metadataOnly, ownItemsOnly } from "../shared/part21-roles";
+import { noticeContentIssues, WRITTEN_REPORT_ELEMENTS } from "../shared/part21-notices";
+describe("matrix: what each role sees", () => {
+  it("tenant admin alone sees metadata only; with a technical role, full view", () => {
+    expect(metadataOnly(["user", "tenant_admin"])).toBe(true);
+    expect(metadataOnly(["user", "tenant_admin", "quality"])).toBe(false);
+    expect(metadataOnly(["admin"], true)).toBe(false);
+  });
+  it("shop floor sees only their own items", () => {
+    expect(ownItemsOnly(["user", "shop_floor"])).toBe(true);
+    expect(ownItemsOnly(["user", "engineering"])).toBe(false);
+  });
+  it("only a QA lead checks a discovery date engineering recorded", () => {
+    expect([SHOP, ENG, QA, RO, ADMIN].map(r => can(r, "discovery.check"))).toEqual([false, false, true, false, false]);
+  });
+});
+describe("notice contents", () => {
+  it("the 30-day written report needs all nine 21.21(d)(4) items", () => {
+    const text = "Vanguard reports a deviation in relay lot RL-2026-088 supplied to Northstar Nuclear.";
+    expect(noticeContentIssues("nrc_written", text, {}).length).toBe(9);
+    const all = Object.fromEntries(WRITTEN_REPORT_ELEMENTS.map(e => [e.id, "provided"]));
+    expect(noticeContentIssues("nrc_written", text, all)).toEqual([]);
+    expect(noticeContentIssues("nrc_initial", text)).toEqual([]);
+  });
+});
+describe("completeness: QA check and clock prompts", () => {
+  it("an engineer-recorded discovery blocks closure until QA checks it", () => {
+    const r = evaluationCompleteness({ discoveryAt: "2026-05-04T14:00:00Z", draft: strong, closureReady: true, discoveryCheckPending: true });
+    expect(r.issues.map(i => i.id)).toContain("discovery-check");
+    expect(r.ready).toBe(false);
+  });
+  it("an outcome with no completion date is pushed back", () => {
+    expect(evaluationCompleteness({ discoveryAt: "2026-05-04T14:00:00Z", draft: { ...strong, completedAt: undefined } }).issues.map(i => i.id)).toContain("completed-at");
+  });
+});

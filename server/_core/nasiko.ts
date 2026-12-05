@@ -81,6 +81,16 @@ async function register(): Promise<Identity> {
   // Nasiko presents this credential on every call it makes to /a2a.
   await api(session, `/api/agents/${agentId}/credential`, { method: "PUT", body: { value: a2aCredential() } });
   console.log(`[Nasiko] Part 21 agent ${agentId} registered (${added?.data?.created ? "new" : "existing"}), status ${added?.data?.status}`);
+  if (!added?.data?.created) {
+    // Nasiko never re-reads a card on its own; sync makes it pick up new skills and descriptions.
+    try {
+      const synced = await api(session, `/api/agents/${agentId}/sync`, { method: "POST", body: {} });
+      const skills = synced?.data?.skills ?? synced?.data?.agent?.skills ?? synced?.data?.card?.skills;
+      console.log(`[Nasiko] Part 21 agent card re-read by Nasiko${Array.isArray(skills) ? `: ${skills.length} skills (${skills.map((k: any) => k.id ?? k.name).join(", ")})` : ""}`);
+    } catch (error) {
+      console.warn(`[Nasiko] agent card sync failed: ${(error as Error).message}`);
+    }
+  }
   return { agentId, ownerId: session.userId };
 }
 
@@ -126,6 +136,17 @@ async function ensureMcpConnector(agentId: string) {
   await api(session, `/api/mcp/agents/${agentId}/connectors/${connectorId}`, { method: "PUT", body: { enabled: true } });
   await api(session, `/api/mcp/agents/${agentId}/tools`, { method: "PUT", body: { rules: MCP_TOOL_RULES.map(rule => ({ connector_id: connectorId, tool_pattern: rule.pattern, stance: rule.stance })) } });
   console.log(`[Nasiko] Part 21 MCP server connected through the gateway (connector ${connectorId})`);
+  // Report what Nasiko's gateway lists for the agent, so a stale tool catalog shows up in the logs.
+  try {
+    const listed = await api(session, `/api/mcp/agents/${agentId}/connectors/${connectorId}/tools`);
+    const tools: any[] = listed?.data?.tools ?? [];
+    const { getMcpManifest } = await import("../mcp");
+    const ours = (await getMcpManifest()).tools.map((t: any) => t.name);
+    const missing = ours.filter((n: string) => !tools.some(t => t.name === n));
+    console.log(`[Nasiko] gateway lists ${tools.length} of our ${ours.length} tools${missing.length ? `; not yet in Nasiko's catalog: ${missing.join(", ")} (announced on the gateway's next call)` : "; catalog is current"}`);
+  } catch (error) {
+    console.warn(`[Nasiko] couldn't read the gateway's tool list: ${(error as Error).message}`);
+  }
 }
 
 function connectInBackground(attempt = 1) {

@@ -37,7 +37,7 @@ import { approveWorkbookImport, compareSnapshots, getExcelAdapterStatus, importW
 import { buildAuditWorkbook, ingestAuditWorkbook } from "../audit-workbook";
 import { addHitlMessage, assignHitlItem, canDecideHitl, createHitlItem, decideHitlItem, getHitlItem, hitlSummary, listHitlItems } from "../hitl-store";
 import { getServiceHealth } from "../service-health";
-import { handleMcpJsonRpc } from "../mcp-protocol";
+import { handleMcpJsonRpc, mcpHttpReply } from "../mcp-protocol";
 import { eventPageWindow, getEventStoreStatus, listAssuranceEvents } from "../event-store";
 import { connectorStatus, runWeeklySourceSync } from "../weekly-sync";
 import { checkConnector } from "../connector-registry";
@@ -343,10 +343,10 @@ async function startServer() {
   });
   app.get("/api/mcp", (_req, res) => res.json({ name: "part21-assurance-os", endpoint: "/api/mcp", transport: "Streamable HTTP", protocol: "MCP JSON-RPC 2.0" }));
   app.post("/api/mcp", async (req, res) => {
-    const payload = req.body;
-    const result = Array.isArray(payload) ? (await Promise.all(payload.map(handleMcpJsonRpc))).filter(Boolean) : await handleMcpJsonRpc(payload);
-    if (result === null || (Array.isArray(result) && result.length === 0)) return res.status(202).end();
-    res.type("application/json").json(result);
+    const reply = await mcpHttpReply(req.body, String(req.headers.accept ?? ""));
+    if (reply.status === 202) return res.status(202).end();
+    if (reply.sse !== undefined) { res.setHeader("content-type", "text/event-stream"); res.setHeader("cache-control", "no-store"); return res.end(reply.sse); }
+    res.type("application/json").json(reply.json);
   });
   app.get("/api/v1/studio/merge-status", (req, res) => res.json(getStudioGatewayStatus(`${req.protocol}://${req.get("host")}`)));
   app.get("/api/v1/openapi.json", async (req, res) => {
@@ -410,10 +410,10 @@ async function startServer() {
   app.use("/api/v1", studioProxyMiddleware);
   app.get("/mcp", (_req, res) => res.json({ name: "part21-assurance-os", endpoint: "/mcp", transport: "Streamable HTTP", protocol: "MCP JSON-RPC 2.0", instructions: "POST initialize, tools/list, tools/call, resources/list, or resources/read requests to this endpoint." }));
   app.post("/mcp", async (req, res) => {
-    const payload = req.body;
-    const result = Array.isArray(payload) ? (await Promise.all(payload.map(handleMcpJsonRpc))).filter(Boolean) : await handleMcpJsonRpc(payload);
-    if (result === null || (Array.isArray(result) && result.length === 0)) return res.status(202).end();
-    res.type("application/json").json(result);
+    const reply = await mcpHttpReply(req.body, String(req.headers.accept ?? ""));
+    if (reply.status === 202) return res.status(202).end();
+    if (reply.sse !== undefined) { res.setHeader("content-type", "text/event-stream"); res.setHeader("cache-control", "no-store"); return res.end(reply.sse); }
+    res.type("application/json").json(reply.json);
   });
   app.get("/api/events/status", async (_req, res) => res.json(await getEventStoreStatus()));
   app.get("/api/events", jsonRoute(async (req: any, res: any) => {
@@ -527,7 +527,7 @@ async function startServer() {
         role: m?.role === "assistant" ? "assistant" : "user",
         content: typeof m?.content === "string" ? m.content : Array.isArray(m?.parts) ? m.parts.filter((p: any) => p?.type === "text").map((p: any) => p.text).join("") : "",
       }));
-      const reply = await advisorReply({ messages, auditId: typeof body.auditId === "string" ? body.auditId : undefined, lensId: typeof body.lensId === "string" ? body.lensId : undefined, screen: typeof body.screen === "string" ? body.screen : undefined }, principal);
+      const reply = await advisorReply({ messages, auditId: typeof body.auditId === "string" ? body.auditId : undefined, lensId: typeof body.lensId === "string" ? body.lensId : undefined, screen: typeof body.screen === "string" ? body.screen : undefined, caseId: typeof body.caseId === "string" ? body.caseId : undefined, section: typeof body.section === "string" ? body.section : undefined }, principal);
       res.setHeader("content-type", "text/plain; charset=utf-8");
       res.setHeader("cache-control", "no-store");
       if (reply.traceId) res.setHeader("x-ai-trace-id", reply.traceId);
@@ -578,6 +578,10 @@ async function startServer() {
   app.post("/api/part21/casework/:caseId/comment", hitlRoute(async req => (await import("../part21-hitl")).commentOnEvaluation({ auditId: auditOf(req), caseId: req.params.caseId, text: req.body?.text }, requireWritePrincipal())));
   app.post("/api/part21/casework/:caseId/late", hitlRoute(async req => (await import("../part21-hitl")).acknowledgeLateEvaluation({ auditId: auditOf(req), caseId: req.params.caseId, note: req.body?.note, correctiveActionRef: req.body?.correctiveActionRef }, requireWritePrincipal())));
   app.post("/api/part21/casework/:caseId/signoff", hitlRoute(async req => (await import("../part21-hitl")).signOff({ auditId: auditOf(req), caseId: req.params.caseId, action: req.body?.action, note: req.body?.note, viaAgent: req.headers["x-agent-call"] === "1" }, requireWritePrincipal())));
+  app.post("/api/part21/casework/:caseId/discovery-check", hitlRoute(async req => (await import("../part21-hitl")).confirmDiscovery({ auditId: auditOf(req), caseId: req.params.caseId, note: req.body?.note }, requireWritePrincipal())));
+  app.post("/api/part21/casework/:caseId/notice", hitlRoute(async req => (await import("../part21-hitl")).draftNotice({ auditId: auditOf(req), caseId: req.params.caseId, noticeId: req.body?.noticeId, kind: req.body?.kind, text: req.body?.text, elements: req.body?.elements }, requireWritePrincipal())));
+  app.post("/api/part21/casework/:caseId/notice/prepare", hitlRoute(async req => (await import("../part21-hitl")).prepareNotice({ auditId: auditOf(req), caseId: req.params.caseId, noticeId: req.body?.noticeId, note: req.body?.note }, requireWritePrincipal())));
+  app.post("/api/part21/casework/:caseId/notice/sign", hitlRoute(async req => { if (req.headers["x-agent-call"] === "1") throw Object.assign(new Error("An agent can't sign a notice."), { status: 403 }); return (await import("../part21-hitl")).signNotice({ auditId: auditOf(req), caseId: req.params.caseId, noticeId: req.body?.noticeId, note: req.body?.note }, requireWritePrincipal()); }));
   app.post("/api/part21/casework/:caseId/close", hitlRoute(async req => (await import("../part21-hitl")).closeNotReportable({ auditId: auditOf(req), caseId: req.params.caseId, disposition: req.body?.disposition }, requireWritePrincipal())));
   app.get("/api/part21/casework/:caseId/export", async (req, res) => {
     try {
@@ -591,6 +595,7 @@ async function startServer() {
   // AI traceability and human verification
   app.get("/api/ai/verification", hitlRoute(async req => (await import("../ai-trace")).listAiVerificationQueue(auditOf(req) || null, currentPrincipal())));
   app.post("/api/ai/verification", hitlRoute(async req => (await import("../ai-trace")).verifyAiOutput({ auditId: auditOf(req) || null, targetKind: req.body?.targetKind, targetId: req.body?.targetId, decision: req.body?.decision, note: req.body?.note, correction: req.body?.correction, viaAgent: req.headers["x-agent-call"] === "1" }, requireWritePrincipal())));
+  app.get("/api/ai/tool-calls", hitlRoute(async req => (await import("../ai-trace")).listToolCalls(auditOf(req) || null, currentPrincipal(), Number(req.query.limit ?? 100))));
   app.post("/api/advisor/read", hitlRoute(async req => (await import("../regulation-reader")).readRegulation(String(req.body?.query ?? ""))));
 
   app.get("/api/demo/stories", async (_req, res) => {
@@ -697,7 +702,14 @@ async function startServer() {
     const auditId = typeof req.query.auditId === "string" ? req.query.auditId : "";
     res.json(await getDocumentControlStatus(auditId || undefined));
   });
-  app.get("/api/documents", async (req, res) => res.json({ documents: await listControlledDocuments({ auditId: typeof req.query.auditId === "string" ? req.query.auditId : undefined }) }));
+  app.get("/api/documents", async (req, res) => {
+    const docs = await listControlledDocuments({ auditId: typeof req.query.auditId === "string" ? req.query.auditId : undefined });
+    const { ownItemsOnly } = await import("../../shared/part21-roles");
+    let principal: any = null;
+    try { principal = currentPrincipal(); } catch { principal = null; }
+    // Shop floor sees only the documents they uploaded (RBAC matrix: own drafts).
+    res.json({ documents: principal && ownItemsOnly(principal.roleIds, principal.isAdmin) ? docs.filter((d: any) => d.uploadedBy === principal.id) : docs });
+  });
   app.post("/api/documents", async (req, res) => {
     const principal = requireWritePrincipal();
     // Adding a document is allowed to anyone who may change documents or evidence, and to anyone
@@ -1613,7 +1625,10 @@ async function startServer() {
     if (!auditId) return res.status(400).json({ ok: false, error: "auditId is required to download evidence" });
     const revision = req.query.revision === undefined ? undefined : Number(req.query.revision);
     if (revision !== undefined && (!Number.isInteger(revision) || revision < 1)) return res.status(400).json({ ok: false, error: "revision must be a positive integer" });
-    const result = await readEvidenceAsset(req.params.assetId, auditId, currentPrincipal() as any, revision);
+    const { metadataOnly } = await import("../../shared/part21-roles");
+    const downloader = currentPrincipal();
+    if (metadataOnly(downloader.roleIds, downloader.isAdmin)) return res.status(403).json({ ok: false, error: "A tenant admin manages settings and exports, not record contents. Ask QA or the Responsible Officer." });
+    const result = await readEvidenceAsset(req.params.assetId, auditId, downloader as any, revision);
     for (const [key, value] of Object.entries(result.headers)) res.setHeader(key, String(value));
     return res.send(Buffer.from(result.bytes));
   }));

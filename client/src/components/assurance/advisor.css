@@ -106,3 +106,6 @@
 .advisor-photo { display: inline-flex; align-items: center; gap: 6px; padding: 8px 12px; border: 1px dashed #2a5866; border-radius: 6px; font-size: 13px; color: #cfe6ee; cursor: pointer; }
 .advisor-photo input { display: none; }
 .advisor-ok { margin: 0; font-size: 13px; color: #7fd6a8; }
+.advisor-input.inline { display: flex; gap: 8px; align-items: center; }
+.advisor-input.inline input { flex: 1; min-width: 0; }
+.advisor-input.inline button[type="submit"] { flex: none; padding: 0 14px; width: auto; }

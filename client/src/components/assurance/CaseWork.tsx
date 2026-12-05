@@ -1,7 +1,14 @@
 import { useEffect, useState } from "react";
 import { request, scoped, useAction, useResource } from "./api";
 import { ErrorNotice } from "./Common";
+import { setAdvisorFocus } from "./advisorContext";
+import { NOTICE_KINDS, WRITTEN_REPORT_ELEMENTS, noticeContentIssues, type NoticeKind } from "@shared/part21-notices";
 import "./casework.css";
+
+const when = (value: unknown) => {
+  const t = Date.parse(String(value ?? ""));
+  return Number.isFinite(t) ? new Date(t).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" }) : String(value ?? "");
+};
 
 type Issue = { id: string; severity: "block" | "flag"; message: string; ask: string; citation: string };
 type View = {
@@ -9,7 +16,8 @@ type View = {
   facts: any;
   schedule: { label?: string; citation?: string; status: string; localDue?: string; dueAt?: string; explanation?: string }[];
   completeness: { ready: boolean; issues: Issue[]; daysToEvaluate: number | null; late: boolean };
-  history: { revision: number; at: string; by: string; evaluationRevision: number | null; outcome: string | null; signoffs: number }[];
+  history: { change?: string; revision: number; at: string; by: string; evaluationRevision: number | null; outcome: string | null; signoffs: number; basis?: string | null; pushback?: { id: string; severity: string; message: string }[] | null }[];
+  metadataOnly?: boolean;
   you: { roles: string[]; allowed: string[]; actor: string };
 };
 
@@ -32,6 +40,79 @@ const SIGN: Record<string, { action: string; label: string; needs: string }> = {
   "reportable.sign": { action: "sign_reportable", label: "Sign: reportable (starts NRC clocks)", needs: "Responsible Officer" },
 };
 
+function Notices({ auditId, caseId, notices, allowed, canWrite, closed, onDone }: { auditId: string; caseId: string; notices: any[]; allowed: string[]; canWrite: boolean; closed: boolean; onDone: () => Promise<unknown> }) {
+  const [kind, setKind] = useState<NoticeKind>("nrc_initial");
+  const [editing, setEditing] = useState<string | null>(null);
+  const [text, setText] = useState("");
+  const [elements, setElements] = useState<Record<string, string>>({});
+  const [note, setNote] = useState("");
+  const act = useAction();
+  const may = (a: string) => canWrite && allowed.includes(a);
+  const post = (path: string, body: object) => act.run(async () => { await request(`/api/part21/casework/${encodeURIComponent(caseId)}/${path}`, { auditId, ...body }); await onDone(); return true; });
+  const startEdit = (n?: any) => {
+    const latest = n?.versions?.[n.versions.length - 1];
+    setEditing(n?.id ?? "new");
+    if (n) setKind(n.kind);
+    setText(latest?.text ?? "");
+    setElements(latest?.elements ?? {});
+  };
+  const issues = noticeContentIssues(kind, text, elements);
+  return (
+    <section className="cw-panel">
+      <h4>Notices</h4>
+      <p className="cw-muted">Engineering drafts the text, QA prepares and verifies it, and the Responsible Officer gives final sign-off. Each change is a new version; earlier versions stay on record.</p>
+      {notices.map(n => {
+        const latest = n.versions[n.versions.length - 1];
+        const k = NOTICE_KINDS[n.kind as NoticeKind];
+        const status = n.signed ? `Signed by ${n.signed.actor}, ${new Date(n.signed.at).toLocaleString()}` : n.prepared && n.prepared.version === latest?.version ? `Prepared by ${n.prepared.actor}; waiting for Responsible Officer sign-off` : `Draft version ${latest?.version ?? 0}; waiting for QA`;
+        return (
+          <div key={n.id} className="cw-notice">
+            <div className="cw-notice-head"><strong>{k?.label ?? n.kind}</strong><span className="cw-cite">{k?.citation}</span><span className="cw-muted">{status}</span></div>
+            {latest && <p className="cw-notice-text">{latest.text}</p>}
+            {latest && Object.keys(latest.elements ?? {}).length > 0 && (
+              <dl className="cw-elements">{WRITTEN_REPORT_ELEMENTS.map(el => <div key={el.id}><dt>{el.citation}</dt><dd>{latest.elements[el.id] || "—"}</dd></div>)}</dl>
+            )}
+            <small className="cw-muted">{n.versions.length} version{n.versions.length === 1 ? "" : "s"} · last by {latest?.actor}</small>
+            {!n.signed && !closed && (
+              <div className="cw-actions">
+                {may("notice.draft") && <button type="button" className="ghost-button" onClick={() => startEdit(n)}>Write a new version</button>}
+                {may("notice.prepare") && <button type="button" className="ghost-button" disabled={act.busy} onClick={() => void post("notice/prepare", { noticeId: n.id, note })}>Prepare and verify</button>}
+                {may("notice.signoff") && <button type="button" className="primary-button" disabled={act.busy} onClick={() => void post("notice/sign", { noticeId: n.id, note })}>Final sign-off</button>}
+              </div>
+            )}
+          </div>
+        );
+      })}
+      {!notices.length && <p className="cw-muted">No notices yet.</p>}
+      {(may("notice.prepare") || may("notice.signoff")) && notices.some(n => !n.signed) && <input value={note} onChange={e => setNote(e.target.value)} placeholder="Note with your preparation or sign-off" />}
+      {may("notice.draft") && !closed && editing === null && <button type="button" className="ghost-button" onClick={() => startEdit()}>Draft a notice</button>}
+      {editing !== null && (
+        <div className="cw-notice-form">
+          {editing === "new" && (
+            <label className="cw-label">Kind of notice
+              <select value={kind} onChange={e => setKind(e.target.value as NoticeKind)}>
+                {Object.entries(NOTICE_KINDS).map(([id, k]) => <option key={id} value={id}>{k.label} ({k.citation})</option>)}
+              </select>
+            </label>
+          )}
+          <p className="cw-muted">{NOTICE_KINDS[kind].due}.</p>
+          <label className="cw-label">Notice text<textarea rows={6} value={text} onChange={e => setText(e.target.value)} /></label>
+          {kind === "nrc_written" && WRITTEN_REPORT_ELEMENTS.map(el => (
+            <label key={el.id} className="cw-label">{el.citation}: {el.label}<textarea rows={2} value={elements[el.id] ?? ""} onChange={e => setElements(x => ({ ...x, [el.id]: e.target.value }))} /></label>
+          ))}
+          {issues.length > 0 && <ul className="cw-issues">{issues.map(i => <li key={i} className="flag"><span>{i}</span></li>)}</ul>}
+          <ErrorNotice error={act.error} />
+          <div className="cw-actions">
+            <button type="button" className="primary-button" disabled={act.busy} onClick={() => void post("notice", { noticeId: editing === "new" ? undefined : editing, kind, text, elements }).then(ok => ok && setEditing(null))}>Save version</button>
+            <button type="button" className="ghost-button" onClick={() => setEditing(null)}>Cancel</button>
+          </div>
+        </div>
+      )}
+      {editing === null && <ErrorNotice error={act.error} />}
+    </section>
+  );
+}
+
 function CaseDetail({ auditId, caseId, canWrite }: { auditId: string; caseId: string; canWrite: boolean }) {
   const view = useResource<View>(scoped(`/api/part21/casework/${encodeURIComponent(caseId)}`, auditId));
   const [draft, setDraft] = useState<Record<string, any>>({});
@@ -39,12 +120,21 @@ function CaseDetail({ auditId, caseId, canWrite }: { auditId: string; caseId: st
   const [note, setNote] = useState("");
   const [late, setLate] = useState({ note: "", correctiveActionRef: "" });
   const act = useAction();
+  const docs = useResource<{ documents: any[] }>(scoped("/api/documents", auditId));
+  const docList = docs.data?.documents ?? [];
   const v = view.data;
   useEffect(() => { if (v) setDraft({ ...(v.facts.evaluationDraft ?? {}) }); }, [v?.revision]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => { if (v) setAdvisorFocus({ caseId, caseTitle: v.title, section: "Evaluation" }); return () => setAdvisorFocus({}); }, [v?.title, caseId]); // eslint-disable-line react-hooks/exhaustive-deps
+  const focusSection = (section: string) => v && setAdvisorFocus({ caseId, caseTitle: v.title, section });
   if (!v) return <p className="cw-muted">{view.error ? view.error.message : "Loading the case…"}</p>;
   const may = (a: string) => canWrite && v.you.allowed.includes(a);
   const run = (path: string, body: unknown) => act.run(async () => { await request(`/api/part21/casework/${encodeURIComponent(caseId)}/${path}`, { auditId, ...(body as object) }); await view.refresh(); return true; });
   const blocks = v.completeness.issues.filter(i => i.severity === "block");
+  const draftOutcome = v.facts.evaluationDraft?.outcome;
+  const currentRev = v.facts.evaluationDraft?.revision;
+  const done = new Set((v.facts.signoffs ?? []).filter((x: any) => x.evaluationRevision === currentRev).map((x: any) => x.action));
+  // Show only the sign-offs that fit this evaluation's outcome and haven't been given yet.
+  const relevant = (action: string) => !done.has(action) && (["propose", "coapprove", "approve"].includes(action) ? draftOutcome === "not_reportable" : draftOutcome === "reportable");
   const set = (key: string, value: unknown) => setDraft(d => ({ ...d, [key]: value }));
   return (
     <div className="cw-case">
@@ -60,14 +150,28 @@ function CaseDetail({ auditId, caseId, canWrite }: { auditId: string; caseId: st
         {v.schedule.filter(s => s.status !== "not_required").map((s, i) => (
           <div key={i} className={`cw-clock ${s.status}`}>
             <strong>{s.label}</strong>
-            <span>{s.status.replace(/_/g, " ")}{s.localDue ? ` · due ${s.localDue}` : ""}</span>
+            <span>{s.status.replace(/_/g, " ")}{s.localDue || s.dueAt ? ` · due ${when(s.localDue ?? s.dueAt)}` : ""}</span>
             <small>{s.citation}</small>
           </div>
         ))}
       </section>
 
+      {v.metadataOnly && <p className="cw-warn">You're seeing metadata only. Evaluation text, comments and notices are visible to engineering, QA and the Responsible Officer.</p>}
+      {!v.metadataOnly && v.facts.discovery && (
+        <section className="cw-panel cw-discovery" onMouseEnter={() => focusSection("Screening and discovery")}>
+          <h4>Discovery</h4>
+          <p>Documented {new Date(v.facts.discovery.documentedAt).toLocaleString()} by {v.facts.discovery.recordedBy ?? "—"}. {v.facts.discovery.basis}</p>
+          {v.facts.discoveryCheck ? <p className="cw-muted">Checked by {v.facts.discoveryCheck.actor}, {new Date(v.facts.discoveryCheck.at).toLocaleString()}: {v.facts.discoveryCheck.note}</p>
+            : v.completeness.issues.some(i => i.id === "discovery-check") ? (
+              v.you.allowed.includes("discovery.check") ? (
+                <div className="cw-row"><input value={comment} onChange={e => setComment(e.target.value)} placeholder="What you checked: the screening record, date and basis" /><button type="button" className="ghost-button" disabled={act.busy || comment.trim().length < 10} onClick={() => void run("discovery-check", { note: comment }).then(() => setComment(""))}>Confirm discovery date</button></div>
+              ) : <p className="cw-warn">Waiting for a QA lead to check the discovery date.</p>
+            ) : null}
+        </section>
+      )}
+
       <div className="cw-grid">
-        <section className="cw-panel">
+        <section className="cw-panel" onFocusCapture={() => focusSection("Evaluation")} onMouseEnter={() => focusSection("Evaluation")}>
           <h4>Engineering evaluation {v.facts.evaluationDraft ? `(revision ${v.facts.evaluationDraft.revision})` : ""}</h4>
           {!may("evaluation.edit") && <p className="cw-muted">Only engineering writes the evaluation. You can read it{may("evaluation.comment") ? " and comment" : ""}.</p>}
           <div className="cw-choices">
@@ -95,13 +199,24 @@ function CaseDetail({ auditId, caseId, canWrite }: { auditId: string; caseId: st
               <textarea rows={f.rows ?? 2} value={draft[f.key] ?? ""} placeholder={f.hint} disabled={!may("evaluation.edit")} onChange={e => set(f.key, e.target.value)} />
             </label>
           ))}
-          <label className="cw-label">Evidence record IDs (comma separated)
-            <input value={(draft.evidenceIds ?? []).join(", ")} disabled={!may("evaluation.edit")} onChange={e => set("evidenceIds", e.target.value.split(",").map(x => x.trim()).filter(Boolean))} placeholder="DOC-…, EVD-…" />
-          </label>
+          <fieldset className="cw-evidence">
+            <legend>Objective evidence for this evaluation</legend>
+            {docList.length === 0 && <p className="cw-muted">No documents in this audit yet. Add them under Documents by section.</p>}
+            {docList.map((doc: any) => {
+              const on = (draft.evidenceIds ?? []).includes(doc.id);
+              return (
+                <label key={doc.id} className={on ? "on" : ""}>
+                  <input type="checkbox" checked={on} disabled={!may("evaluation.edit")} onChange={() => set("evidenceIds", on ? (draft.evidenceIds ?? []).filter((x: string) => x !== doc.id) : [...(draft.evidenceIds ?? []), doc.id])} />
+                  <span>{doc.title}</span>
+                  <small>{(doc.tags ?? []).filter((t: string) => t.startsWith("10 CFR")).join(", ")}</small>
+                </label>
+              );
+            })}
+          </fieldset>
           {may("evaluation.edit") && <button type="button" className="primary-button" disabled={act.busy} onClick={() => void run("evaluation", { draft, expectedRevision: v.revision })}>Save as a new revision</button>}
         </section>
 
-        <section className="cw-panel">
+        <section className="cw-panel" onFocusCapture={() => focusSection("Completeness and sign-off")} onMouseEnter={() => focusSection("Completeness and sign-off")}>
           <h4>{v.completeness.ready ? "Ready for sign-off" : `Not ready: ${blocks.length} thing${blocks.length === 1 ? "" : "s"} to fix`}</h4>
           {v.completeness.daysToEvaluate !== null && <p className={v.completeness.late ? "cw-warn" : "cw-muted"}>{v.completeness.daysToEvaluate} days from discovery to evaluation{v.completeness.late ? " — past the 60-day limit" : ""}.</p>}
           <ul className="cw-issues">
@@ -132,10 +247,10 @@ function CaseDetail({ auditId, caseId, canWrite }: { auditId: string; caseId: st
           </ul>
           <textarea rows={2} placeholder="Note with your sign-off" value={note} onChange={e => setNote(e.target.value)} disabled={!canWrite} />
           <div className="cw-actions">
-            {Object.entries(SIGN).filter(([a]) => may(a)).map(([a, s]) => (
-              <button key={a} type="button" className="ghost-button" disabled={act.busy || v.closed} onClick={() => void run("signoff", { action: s.action, note })}>{s.label}</button>
+            {Object.entries(SIGN).filter(([a, s]) => may(a) && relevant(s.action)).map(([a, s]) => (
+              <button key={a} type="button" className="ghost-button" disabled={act.busy || v.closed || blocks.some(i => i.id !== "signoffs")} title={blocks.some(i => i.id !== "signoffs") ? "Fix the items listed above first" : undefined} onClick={() => void run("signoff", { action: s.action, note })}>{s.label}</button>
             ))}
-            {(may("closure.coapprove") || may("closure.approve")) && <button type="button" className="primary-button" disabled={act.busy || v.closed || !v.completeness.ready} onClick={() => void run("close", { disposition: note })}>Close as not reportable</button>}
+            {(may("closure.coapprove") || may("closure.approve")) && draftOutcome === "not_reportable" && <button type="button" className="primary-button" disabled={act.busy || v.closed || !v.completeness.ready} onClick={() => void run("close", { disposition: note })}>Close as not reportable</button>}
           </div>
           {!Object.keys(SIGN).some(a => may(a)) && <p className="cw-muted">Your role doesn't sign this case. No one approves their own work, and agents never sign.</p>}
           <ErrorNotice error={act.error} />
@@ -153,12 +268,23 @@ function CaseDetail({ auditId, caseId, canWrite }: { auditId: string; caseId: st
         </section>
       </div>
 
+      {!v.metadataOnly && <Notices auditId={auditId} caseId={caseId} notices={v.facts.notices ?? []} allowed={v.you.allowed} canWrite={canWrite} closed={v.closed} onDone={view.refresh} />}
+
       <section className="cw-panel">
         <h4>History (nothing is overwritten)</h4>
         <table className="cw-table">
-          <thead><tr><th>Revision</th><th>When</th><th>By</th><th>Evaluation rev.</th><th>Outcome</th><th>Sign-offs</th></tr></thead>
+          <thead><tr><th>Revision</th><th>When</th><th>By</th><th>Evaluation rev.</th><th>Outcome</th><th>Sign-offs</th><th>What happened</th><th>Basis and pushback at that revision</th></tr></thead>
           <tbody>
-            {v.history.map(h => <tr key={h.revision}><td>{h.revision}</td><td>{new Date(h.at).toLocaleString()}</td><td>{h.by}</td><td>{h.evaluationRevision ?? "—"}</td><td>{h.outcome ?? "—"}</td><td>{h.signoffs}</td></tr>)}
+            {v.history.map((h, i) => {
+              const prev = v.history[i - 1];
+              const newDraft = h.evaluationRevision && h.evaluationRevision !== prev?.evaluationRevision;
+              return (
+                <tr key={h.revision}>
+                  <td>{h.revision}</td><td>{new Date(h.at).toLocaleString()}</td><td>{h.by}</td><td>{h.evaluationRevision ?? "—"}</td><td>{h.outcome ?? "—"}</td><td>{h.signoffs}</td><td>{h.change ?? "—"}</td>
+                  <td>{newDraft ? (<><div className="cw-hist-basis">{h.basis || "—"}</div>{(h.pushback ?? []).length ? <ul className="cw-hist-push">{(h.pushback ?? []).map(p => <li key={p.id} className={p.severity}>{p.message}</li>)}</ul> : <span className="cw-muted">No pushback</span>}</>) : <span className="cw-muted">—</span>}</td>
+                </tr>
+              );
+            })}
           </tbody>
         </table>
       </section>

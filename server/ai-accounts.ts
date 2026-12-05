@@ -175,7 +175,10 @@ export async function getSetting<T>(key: string): Promise<T | null> {
   await ensureAiTables();
   const [rows] = await db().query<any[]>("SELECT value FROM part21_app_settings WHERE setting_key = ?", [key]);
   if (!rows[0]) return null;
-  return (typeof rows[0].value === "string" ? JSON.parse(rows[0].value) : rows[0].value) as T;
+  const raw = rows[0].value;
+  if (typeof raw !== "string") return raw as T;
+  // A JSON column comes back already decoded, so a stored string arrives as plain text.
+  try { return JSON.parse(raw) as T; } catch { return raw as unknown as T; }
 }
 export async function setSetting(key: string, value: unknown, actor: string) {
   await ensureAiTables();
