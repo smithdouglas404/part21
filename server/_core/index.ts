@@ -1857,7 +1857,12 @@ async function startServer() {
 
   const port = Number(process.env.PORT || "3000");
   if (!Number.isInteger(port) || port < 1 || port > 65535) throw new Error("Invalid PORT");
-  server.on("error", error => { console.error("Server failed:", error.message); process.exit(1); });
+  let triedIpv4 = false;
+  server.on("error", (error: NodeJS.ErrnoException) => {
+    // Hosts without IPv6 (some test machines) fall back to IPv4 only.
+    if ((error.code === "EAFNOSUPPORT" || error.code === "EADDRNOTAVAIL") && !triedIpv4) { triedIpv4 = true; server.listen(port, "0.0.0.0"); return; }
+    console.error("Server failed:", error.message); process.exit(1);
+  });
   // "::" listens on IPv4 and IPv6: Railway's private network is IPv6, and Dify calls the MCP server
   // there (with its token), so each environment's Dify talks to that environment's app.
   server.listen(port, "::", () => {
