@@ -9,6 +9,7 @@ import { createServer } from "http";
 import { createExpressMiddleware } from "@trpc/server/adapters/express";
 import { registerOAuthRoutes } from "./oauth";
 import { invokeLLM } from "./llm";
+import { decideProfile, getProfile, listProfiles, roleRoster, submitProfile, userByOpenId } from "../user-profiles";
 import { registerNasikoRoutes, myKeys, saveMyKey, makeMyDefault, companyKeys, saveCompanyKey, makeCompanyDefault } from "./nasiko";
 import { createAppUser, createInvite, getUserByOpenId, listAppUsers, setCompanyFallback, updateAppUser, usageReport } from "../ai-accounts";
 import { publicPlatformScript } from "./publicConfig";
@@ -489,8 +490,44 @@ async function startServer() {
     try { const principal = requireWritePrincipal(); requireAdministrator(principal); await setCompanyFallback(req.body?.enabled === true, principal.actor); res.json({ ok: true, ...(await companyKeys()) }); } catch (error) { aiError(res, error); }
   });
 
+  const usersWithProfiles = async () => {
+    const [list, profiles, roster] = await Promise.all([listAppUsers(), listProfiles(), roleRoster()]);
+    const byUser = new Map(profiles.map(p => [p.userId, p]));
+    const roleName = new Map(roster.map(r => [r.id, r.name]));
+    return list.map(u => {
+      const p = byUser.get(u.id) ?? null;
+      return { ...u, profile: p && { ...p, requestedRoleName: p.requestedRoleId ? roleName.get(p.requestedRoleId) ?? p.requestedRoleId : null, approvedRoleName: p.approvedRoleId ? roleName.get(p.approvedRoleId) ?? p.approvedRoleId : null } };
+    });
+  };
+  app.get("/api/public/roles", async (_req, res) => {
+    try { res.json({ ok: true, roles: await roleRoster() }); } catch (error) { aiError(res, error); }
+  });
+  app.get("/api/me/profile", async (_req, res) => {
+    try {
+      const principal = currentPrincipal();
+      const user = await userByOpenId(principal.id);
+      if (!user) return res.status(404).json({ ok: false, error: "This sign-in has no Part 21 profile." });
+      const [profile, roles] = await Promise.all([getProfile(user.id), roleRoster()]);
+      res.json({ ok: true, user: { name: user.name, email: user.email, isAdmin: user.role === "admin" }, profile, roles, complete: Boolean(profile?.requestedRoleId) });
+    } catch (error) { aiError(res, error); }
+  });
+  app.post("/api/me/profile", async (req, res) => {
+    try {
+      const principal = requireWritePrincipal();
+      const profile = await submitProfile(principal.id, req.body ?? {});
+      res.json({ ok: true, profile });
+    } catch (error) { aiError(res, error); }
+  });
+  app.post("/api/admin/users/:id/access", async (req, res) => {
+    try {
+      const principal = requireWritePrincipal(); requireAdministrator(principal);
+      const decision = req.body?.decision === "decline" ? "decline" : "approve";
+      await decideProfile(Number(req.params.id), decision, principal.actor, { roleId: req.body?.roleId, note: req.body?.note });
+      res.json({ ok: true, users: await usersWithProfiles() });
+    } catch (error) { aiError(res, error); }
+  });
   app.get("/api/admin/users", async (_req, res) => {
-    try { requireAdministrator(currentPrincipal()); res.json({ ok: true, users: await listAppUsers() }); } catch (error) { aiError(res, error); }
+    try { requireAdministrator(currentPrincipal()); res.json({ ok: true, users: await usersWithProfiles(), roles: await roleRoster() }); } catch (error) { aiError(res, error); }
   });
   const inviteLink = (req: any, token: string, email: string) => `${(process.env.PART21_PUBLIC_URL || `${req.protocol}://${req.get("host")}`).replace(/\/$/, "")}/login.html?invite=${encodeURIComponent(token)}&email=${encodeURIComponent(email)}`;
   app.post("/api/admin/users", async (req, res) => {
@@ -500,14 +537,14 @@ async function startServer() {
       if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) return res.status(400).json({ ok: false, error: "Enter a valid email address." });
       const user = await createAppUser({ email, name: String(req.body?.name ?? ""), role: req.body?.role === "admin" ? "admin" : "user" });
       const token = await createInvite({ id: user.id, email }, principal.actor);
-      res.json({ ok: true, user, inviteLink: inviteLink(req, token, email), users: await listAppUsers() });
+      res.json({ ok: true, user, inviteLink: inviteLink(req, token, email), users: await usersWithProfiles() });
     } catch (error) { aiError(res, error); }
   });
   app.patch("/api/admin/users/:id", async (req, res) => {
     try {
       requireAdministrator(requireWritePrincipal());
       await updateAppUser(Number(req.params.id), { name: typeof req.body?.name === "string" ? req.body.name : undefined, role: req.body?.role });
-      res.json({ ok: true, users: await listAppUsers() });
+      res.json({ ok: true, users: await usersWithProfiles() });
     } catch (error) { aiError(res, error); }
   });
   app.post("/api/admin/users/:id/invite", async (req, res) => {

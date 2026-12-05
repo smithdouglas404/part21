@@ -145,6 +145,9 @@ export function AuditCreation({
 }
 export function Launch({
   principal,
+  roster,
+  myRoleId,
+  isAdmin,
   audits,
   personas,
   selectedAudit,
@@ -156,6 +159,9 @@ export function Launch({
   refreshAudits,
 }: {
   principal: Principal;
+  roster: { id: string; name: string; example: { name: string; title: string } | null }[];
+  myRoleId: string | null;
+  isAdmin: boolean;
   audits: ReturnType<typeof useResource>;
   personas: {
     data: Row[];
@@ -186,8 +192,8 @@ export function Launch({
       <div className="launch-topbar">
         <Brand />
         <span className="tiny-label">
-          Signed in: {principal.actor} ·{" "}
-          {principal.roleIds?.join(", ") || "No assigned role"}
+          Signed in as {principal.actor}
+          {myRoleId ? `, ${roster.find(r => r.id === myRoleId)?.name ?? myRoleId}` : ""}
         </span>
       </div>
       <main className="launch-content">
@@ -196,8 +202,9 @@ export function Launch({
             <div className="eyebrow">AUTHENTICATED ASSURANCE WORKSPACE</div>
             <h1>Start with the decision you need to make.</h1>
             <p>
-              Select an audit and a governed persona lens. The lens changes
-              perspective—not identity, qualifications, or access rights.
+              Choose whose view to work in, then open an audit. A view changes
+              what is emphasised for that role. What you can see and change
+              still follows your own approved role.
             </p>
           </div>
           <div className="launch-hero-orbit">
@@ -210,10 +217,11 @@ export function Launch({
           <div className="launch-panel">
             <div className="launch-panel-head">
               <div>
-                <span className="tiny-label">01 · PERSPECTIVE</span>
-                <h2>Select your assurance lens</h2>
+                <span className="tiny-label">01 · ROLE VIEW</span>
+                <h2>Choose a role view</h2>
                 <p>
-                  Loaded from exact active database configuration revisions.
+                  Each role is shown with the person who performs it. Yours is
+                  marked.
                 </p>
               </div>
             </div>
@@ -221,6 +229,7 @@ export function Launch({
             <div className="launch-personas">
               {personas.data.map(envelope => {
                 const p = payload(envelope);
+                const holder = roster.find(r => r.id === id(envelope));
                 return (
                   <button
                     key={id(envelope)}
@@ -231,13 +240,23 @@ export function Launch({
                       <UserCog size={17} />
                     </span>
                     <span>
-                      <strong>{label(p)}</strong>
-                      <small>{text(p.title, "")}</small>
+                      <strong>
+                        {label(p)}
+                        {id(envelope) === myRoleId && <span className="launch-you">Your role</span>}
+                      </strong>
+                      <span className="launch-holder">
+                        {id(envelope) === myRoleId
+                          ? principal.actor
+                          : holder?.example
+                            ? `${holder.example.name}, ${holder.example.title}`
+                            : text(p.title, "")}
+                      </span>
                       <em>{text(p.description, "")}</em>
-                      <small>
-                        Configuration {text(envelope.configId)} ·{" "}
-                        {text(envelope.version)}
-                      </small>
+                      {isAdmin && (
+                        <small>
+                          Configuration {text(envelope.configId)} · {text(envelope.version)}
+                        </small>
+                      )}
                     </span>
                   </button>
                 );
@@ -245,8 +264,8 @@ export function Launch({
             </div>
             {!personas.loading && !personas.error && !personas.data.length && (
               <Empty>
-                No active persona configuration. A governed lens must be
-                configured before entry.
+                No role views are set up yet. An administrator must activate at
+                least one before audits can be opened.
               </Empty>
             )}
           </div>
@@ -318,7 +337,7 @@ export function Launch({
                         title={
                           lens
                             ? `Open ${id(envelope)}`
-                            : "Select an assurance lens first"
+                            : "Choose a role view first"
                         }
                         onClick={event => {
                           event.stopPropagation();

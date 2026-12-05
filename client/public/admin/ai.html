@@ -20,6 +20,12 @@
     <div class="msg" id="pageError" role="alert"></div>
 
     <div id="tab-people" hidden>
+      <section id="requestsSection" hidden>
+        <h2>Access requests</h2>
+        <p class="muted">These people signed up and chose the role they perform. Their role grants nothing until you approve it. You can approve a different role than the one they asked for.</p>
+        <div class="table-wrap"><table id="requestTable"><thead><tr><th>Name</th><th>Email</th><th>Job title</th><th>Asked for</th><th>Approve as</th><th></th></tr></thead><tbody></tbody></table></div>
+        <div class="msg" id="requestMsg" role="status"></div>
+      </section>
       <section>
         <h2>Add a person</h2>
         <form id="personForm" novalidate>
@@ -27,7 +33,7 @@
             <div><label for="pName">Name</label><input id="pName" autocomplete="off" /></div>
             <div><label for="pEmail">Email</label><input id="pEmail" type="email" autocomplete="off" /></div>
           </div>
-          <label for="pRole">Application role</label>
+          <label for="pRole">Access</label>
           <select id="pRole"><option value="user">User</option><option value="admin">Administrator</option></select>
           <p class="hint">Audit access is granted separately under Access &amp; configuration administration.</p>
           <div class="row" style="margin-top:16px"><button id="addPersonBtn" type="submit">Add and create invite link</button></div>
@@ -37,15 +43,18 @@
       </section>
       <section>
         <h2>People</h2>
-        <div class="table-wrap"><table id="peopleTable"><thead><tr><th>Name</th><th>Email</th><th>Role</th><th>Status</th><th>Last sign-in</th><th></th></tr></thead><tbody></tbody></table></div>
+        <div class="table-wrap"><table id="peopleTable"><thead><tr><th>Name</th><th>Email</th><th>Work role</th><th>Access</th><th>Status</th><th>Last sign-in</th><th></th></tr></thead><tbody></tbody></table></div>
         <div class="msg" id="peopleMsg" role="status"></div>
         <div id="editBox" hidden style="margin-top:16px;border-top:1px solid #1f2f42;padding-top:14px">
           <h2>Edit <span id="editWho" class="muted"></span></h2>
           <form id="editForm" novalidate>
             <div class="grid2">
               <div><label for="eName">Name</label><input id="eName" autocomplete="off" /></div>
-              <div><label for="eRole">Application role</label><select id="eRole"><option value="user">User</option><option value="admin">Administrator</option></select></div>
+              <div><label for="eRole">Access</label><select id="eRole"><option value="user">User</option><option value="admin">Administrator</option></select></div>
             </div>
+            <label for="eWorkRole">Work role</label>
+            <select id="eWorkRole"></select>
+            <p class="hint">The work role decides what they can see, create, change and approve. Change what each role allows under Roles &amp; permissions.</p>
             <div class="row" style="margin-top:14px"><button id="saveEditBtn" type="submit">Save</button><button class="secondary" id="cancelEdit" type="button">Close</button></div>
             <div class="msg" id="editMsg" role="status"></div>
           </form>
@@ -126,10 +135,53 @@
       copyFrom($("inviteLink"), $("copyBtn")); copyFrom($("reinviteLink"), $("recopyBtn"));
 
       // People
+      var roles = [];
+      function roleOptions(select, selected, blank) {
+        select.innerHTML = "";
+        if (blank) { var o = document.createElement("option"); o.value = ""; o.textContent = blank; select.appendChild(o); }
+        roles.forEach(function (r) { var o = document.createElement("option"); o.value = r.id; o.textContent = r.name; if (r.id === selected) o.selected = true; select.appendChild(o); });
+      }
+      function workRole(u) {
+        var p = u.profile;
+        if (!p || !p.requestedRoleId) return "Not chosen yet";
+        if (p.status === "declined") return "Declined (asked for " + p.requestedRoleName + ")";
+        if (p.status !== "approved") return "Waiting: " + p.requestedRoleName;
+        if (p.requestedRoleId && p.requestedRoleId !== p.approvedRoleId) return p.approvedRoleName + " (asked to change to " + p.requestedRoleName + ")";
+        return p.approvedRoleName;
+      }
+      function needsDecision(u) {
+        var p = u.profile;
+        return p && p.requestedRoleId && u.role !== "admin" && (p.status === "pending" || (p.status === "approved" && p.requestedRoleId !== p.approvedRoleId));
+      }
+      function renderRequests(users) {
+        var waiting = users.filter(needsDecision);
+        $("requestsSection").hidden = waiting.length === 0;
+        var body = $("requestTable").querySelector("tbody"); body.innerHTML = "";
+        waiting.forEach(function (u) {
+          var tr = A.row(body, [u.name || "", u.email || "", u.profile.jobTitle || "", u.profile.requestedRoleName, "", ""]);
+          var pick = document.createElement("select"); pick.setAttribute("aria-label", "Approve " + (u.name || u.email) + " as");
+          roleOptions(pick, u.profile.requestedRoleId); tr.children[4].appendChild(pick);
+          var yes = document.createElement("button"); yes.type = "button"; yes.textContent = "Approve"; yes.style.marginRight = "6px";
+          var no = document.createElement("button"); no.type = "button"; no.className = "secondary"; no.textContent = "Decline";
+          async function decide(decision, btn) {
+            btn.disabled = true;
+            try {
+              var d = await A.call("/api/admin/users/" + u.id + "/access", "POST", { decision: decision, roleId: pick.value });
+              renderAll(d.users || []);
+              A.show($("requestMsg"), "ok", (decision === "approve" ? "Approved " : "Declined ") + (u.name || u.email) + ".");
+            } catch (e) { A.show($("requestMsg"), "error", e.message); btn.disabled = false; }
+          }
+          yes.addEventListener("click", function () { decide("approve", yes); });
+          no.addEventListener("click", function () { decide("decline", no); });
+          tr.lastChild.appendChild(yes); tr.lastChild.appendChild(no);
+        });
+      }
+      function renderAll(users) { renderRequests(users); renderPeople(users); }
       function renderPeople(users) {
         var body = $("peopleTable").querySelector("tbody"); body.innerHTML = "";
         users.forEach(function (u) {
-          var tr = A.row(body, [u.name || "", u.email || "", u.role === "admin" ? "Administrator" : "User", u.hasPassword ? "Active" : "Invited", u.hasPassword && u.lastSignedIn ? new Date(u.lastSignedIn).toLocaleDateString() : "Never", ""]);
+          var active = u.hasPassword || Boolean(u.lastSignedIn);
+          var tr = A.row(body, [u.name || "", u.email || "", workRole(u), u.role === "admin" ? "Administrator" : "User", active ? "Active" : "Invited", u.lastSignedIn ? new Date(u.lastSignedIn).toLocaleDateString() : "Never", ""]);
           var edit = document.createElement("button"); edit.className = "secondary"; edit.type = "button"; edit.textContent = "Edit"; edit.style.marginRight = "6px";
           edit.addEventListener("click", function () { openEdit(u); });
           tr.lastChild.appendChild(edit);
@@ -147,17 +199,28 @@
       }
       function openEdit(u) {
         $("editBox").hidden = false; $("eName").value = u.name || ""; $("eRole").value = u.role === "admin" ? "admin" : "user"; $("editWho").textContent = u.email || "";
-        $("editBox").dataset.id = u.id; A.clear($("editMsg")); $("eName").focus();
+        var current = u.profile && u.profile.status === "approved" ? u.profile.approvedRoleId : "";
+        roleOptions($("eWorkRole"), current, "No work role yet");
+        $("editBox").dataset.id = u.id; $("editBox").dataset.workRole = current || ""; A.clear($("editMsg")); $("eName").focus();
       }
       $("editForm").addEventListener("submit", async function (ev) {
         ev.preventDefault();
         var btn = $("saveEditBtn"); btn.disabled = true;
-        try { var d = await A.call("/api/admin/users/" + $("editBox").dataset.id, "PATCH", { name: $("eName").value, role: $("eRole").value }); renderPeople(d.users || []); A.show($("editMsg"), "ok", "Saved."); }
+        try {
+          var id = $("editBox").dataset.id;
+          var d = await A.call("/api/admin/users/" + id, "PATCH", { name: $("eName").value, role: $("eRole").value });
+          var wanted = $("eWorkRole").value;
+          if (wanted && wanted !== $("editBox").dataset.workRole) {
+            d = await A.call("/api/admin/users/" + id + "/access", "POST", { decision: "approve", roleId: wanted });
+            $("editBox").dataset.workRole = wanted;
+          }
+          renderAll(d.users || []); A.show($("editMsg"), "ok", "Saved.");
+        }
         catch (e) { A.show($("editMsg"), "error", e.message); }
         finally { btn.disabled = false; }
       });
       $("cancelEdit").addEventListener("click", function () { $("editBox").hidden = true; });
-      async function loadPeople() { try { renderPeople((await A.call("/api/admin/users")).users || []); } catch (e) { fail(e); } }
+      async function loadPeople() { try { var d = await A.call("/api/admin/users"); roles = d.roles || []; renderAll(d.users || []); } catch (e) { fail(e); } }
       $("personForm").addEventListener("submit", async function (ev) {
         ev.preventDefault();
         var btn = $("addPersonBtn"); btn.disabled = true; A.clear($("personMsg")); $("inviteBox").hidden = true;
@@ -166,7 +229,7 @@
           $("inviteLink").value = d.inviteLink; $("inviteBox").hidden = false;
           A.show($("personMsg"), "ok", "Added " + d.user.email + ". Send them this one-time link to set their password; it works for 7 days. After that they add their own AI key in My AI keys.");
           $("pName").value = ""; $("pEmail").value = "";
-          renderPeople(d.users || []);
+          renderAll(d.users || []);
         } catch (e) { A.show($("personMsg"), "error", e.message); }
         finally { btn.disabled = false; }
       });

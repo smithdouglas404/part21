@@ -13,6 +13,8 @@ import {
   ResourceState,
 } from "@/components/assurance/Common";
 import { Brand, Launch } from "@/components/assurance/Launch";
+import { Landing } from "@/components/assurance/Landing";
+import { PendingAccess, ProfileSetup, roleName, useMyProfile } from "@/components/assurance/Profile";
 import { Workspace } from "@/components/assurance/Workspace";
 import {
   ApiError,
@@ -38,6 +40,8 @@ function AuthenticatedHome({
 }) {
   const audits = useResource("/api/domain/audits");
   const personas = useConfigurations("persona");
+  const me = useMyProfile();
+  const [editProfile, setEditProfile] = useState(false);
   const prefix = `assurance:${principal.id}`;
   const [auditId, setAuditId] = useState(() => storageGet(`${prefix}:audit`));
   const [lensId, setLensId] = useState(() => storageGet(`${prefix}:lens`));
@@ -93,6 +97,44 @@ function AuthenticatedHome({
     setRefreshState("done");
     return true;
   };
+  const myRoleId = me.data?.profile?.approvedRoleId ?? null;
+  useEffect(() => {
+    // Start in the lens that matches the person's own role, unless they already chose one.
+    if (!myRoleId || lensId || !personas.data.some(row => id(row) === myRoleId)) return;
+    onLens(myRoleId);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [myRoleId, personas.data, lensId]);
+  if (me.loading && !me.data)
+    return (
+      <div className="launch-shell">
+        <main className="launch-content">
+          <Panel title="Loading your profile…">
+            <Empty>Checking your name and role.</Empty>
+          </Panel>
+        </main>
+      </div>
+    );
+  if (me.data && (!me.data.complete || editProfile))
+    return (
+      <ProfileSetup
+        me={me.data}
+        onSaved={() => {
+          setEditProfile(false);
+          void me.refresh().then(() => refreshSession());
+        }}
+        onCancel={me.data.complete ? () => setEditProfile(false) : undefined}
+        onLogout={onLogout}
+      />
+    );
+  if (me.data && !me.data.user.isAdmin && me.data.profile?.status !== "approved")
+    return (
+      <PendingAccess
+        me={me.data}
+        onEdit={() => setEditProfile(true)}
+        onCheck={() => void me.refresh().then(() => refreshSession())}
+        onLogout={onLogout}
+      />
+    );
   if (
     entered &&
     ((audits.loading && audits.data == null) ||
@@ -147,10 +189,15 @@ function AuthenticatedHome({
               {(principal.actor || "?").trim().charAt(0).toUpperCase()}
             </span>
             <span className="profile-name">{principal.actor}</span>
-            <span className="profile-role">{principal.isAdmin ? "Administrator" : "Member"}</span>
+            <span className="profile-role">
+              {roleName(me.data?.roles ?? [], myRoleId) ?? (principal.isAdmin ? "Administrator" : "Member")}
+            </span>
           </summary>
           <div className="profile-menu-panel" role="menu">
             <p className="profile-menu-heading">My profile</p>
+            <button role="menuitem" type="button" onClick={() => setEditProfile(true)}>
+              My name &amp; role
+            </button>
             <a role="menuitem" href="/me/ai-keys.html">My AI keys &amp; usage</a>
             <button
               role="menuitem"
@@ -205,6 +252,9 @@ function AuthenticatedHome({
       )}
       <Launch
         principal={principal}
+        roster={me.data?.roles ?? []}
+        myRoleId={myRoleId}
+        isAdmin={principal.isAdmin}
         audits={audits}
         personas={personas}
         selectedAudit={auditId}
@@ -305,70 +355,15 @@ export default function Home() {
   const unauthorized =
     expired ||
     (session.error instanceof ApiError && session.error.status === 401);
-  const configured = Boolean(window.__APP_CONFIG__?.passwordLogin ?? true);
+  const serviceError =
+    !unauthorized && session.error
+      ? "The sign-in service is not responding. Try again in a minute."
+      : loginError;
   return (
-    <div className="launch-shell">
-      <div className="launch-topbar">
-        <Brand />
-      </div>
-      <main className="launch-content assurance-login">
-        <Panel
-          title={
-            session.loading && !expired
-              ? "Checking authenticated session…"
-              : unauthorized
-                ? "Sign in before opening assurance records."
-                : "Authentication service unavailable"
-          }
-          subtitle="Identity and server-issued audit access are required up front. No anonymous demo, persona-based privilege or static audit fallback is available."
-        >
-          <LockKeyhole size={28} />
-          {!unauthorized && <ErrorNotice error={session.error} />}
-          <ErrorNotice error={loginError} />
-          {session.loading && !expired ? (
-            <Empty>
-              Checking the existing cookie / Preview authorization session.
-            </Empty>
-          ) : (
-            <>
-              <div className="assurance-inline">
-                <button
-                  className="primary-button"
-                  disabled={!configured}
-                  onClick={() => {
-                    try {
-                      setLoginError(null);
-                      startLogin();
-                    } catch (error) {
-                      setLoginError(
-                        error instanceof Error ? error.message : String(error)
-                      );
-                    }
-                  }}
-                >
-                  Sign in
-                </button>
-                <button className="ghost-button" onClick={refresh}>
-                  <RefreshCw size={13} />
-                  Retry session
-                </button>
-              </div>
-              {!configured && (
-                <Empty>
-                  Sign-in is not available on this server.
-                </Empty>
-              )}
-              {unauthorized && (
-                <p>
-                  Anonymous HTTP access is intentionally unavailable. An
-                  administrator must grant audit scope after successful
-                  authentication.
-                </p>
-              )}
-            </>
-          )}
-        </Panel>
-      </main>
-    </div>
+    <Landing
+      checking={session.loading && !expired && !session.error}
+      serviceError={serviceError}
+      onSignedIn={() => void refresh()}
+    />
   );
 }

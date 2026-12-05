@@ -6,7 +6,7 @@ import crypto from "node:crypto";
 import { createPool, type Pool } from "mysql2/promise";
 
 let pool: Pool | null = null;
-function db(): Pool {
+export function db(): Pool {
   if (!pool) pool = createPool({ uri: process.env.DATABASE_URL!, connectionLimit: 4, waitForConnections: true });
   return pool;
 }

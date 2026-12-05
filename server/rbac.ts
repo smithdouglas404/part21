@@ -169,7 +169,7 @@ export function assertPermissionList(permissions: string[]) {
 }
 
 /** Writes a role or person record with the revision check the domain store requires. */
-async function saveAdministrativeRecord(recordType: "rbac_role" | "person", recordId: string, payload: Record<string, unknown>, actor: string) {
+export async function saveAdministrativeRecord(recordType: "rbac_role" | "person", recordId: string, payload: Record<string, unknown>, actor: string) {
   const envelope = await getAdministrativeRecordEnvelope(recordType, recordId);
   await upsertDomainRecord({ recordType, recordId, payload }, envelope ? { expectedRevision: envelope.revision, actor } : undefined);
 }

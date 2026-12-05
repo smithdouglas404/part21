@@ -104,7 +104,7 @@
             headers: { "content-type": "application/json" }, body: JSON.stringify(body)
           });
           var data = await res.json().catch(function () { return {}; });
-          if (res.ok && data.ok) { location.replace(invite ? "/me/ai-keys.html?welcome=1" : next); return; }
+          if (res.ok && data.ok) { location.replace(next); return; }
           showError(data.error || "Sign-in failed.");
         } catch (e) {
           showError("Could not reach the server. Check your connection and try again.");

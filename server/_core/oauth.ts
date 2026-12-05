@@ -6,6 +6,7 @@
 //
 // First-time password setup (and resets) require PART21_SETUP_CODE, an
 // operator secret set on the hosting service. Without it, setup is disabled.
+import { selfSignupEnabled } from "../user-profiles";
 import { COOKIE_NAME, ONE_YEAR_MS } from "@shared/const";
 import { randomBytes, scrypt as scryptCb, timingSafeEqual } from "node:crypto";
 import { promisify } from "node:util";
@@ -150,10 +151,13 @@ export function registerOAuthRoutes(app: Express) {
       let user = await findUserByEmail(email);
       if (!user) {
         const [countRows] = (await conn.execute(sql`SELECT COUNT(*) AS n FROM users`)) as any;
-        if (Number(countRows?.[0]?.n ?? 0) > 0) {
+        const firstUser = Number(countRows?.[0]?.n ?? 0) === 0;
+        // Anyone with a verified email may register; the role they ask for grants nothing
+        // until an administrator approves it. Set PART21_SELF_SIGNUP=off to require invitations.
+        if (!firstUser && !selfSignupEnabled()) {
           return res.status(403).json({ ok: false, error: `${email} has not been added to Part 21. Ask an administrator to add you under People & AI.` });
         }
-        await conn.insert(users).values({ openId: `local_${randomBytes(12).toString("hex")}`, email, name: claims.name || email.split("@")[0], loginMethod: "clerk", role: "admin" });
+        await conn.insert(users).values({ openId: `local_${randomBytes(12).toString("hex")}`, email, name: claims.name || email.split("@")[0], loginMethod: "clerk", role: firstUser ? "admin" : "user" });
         user = await findUserByEmail(email);
       }
       if (!user) return res.status(500).json({ ok: false, error: "Account could not be created." });

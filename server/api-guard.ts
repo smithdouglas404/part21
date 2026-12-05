@@ -1,7 +1,7 @@
 import type { Express, Request, Response, NextFunction, RequestHandler } from "express";
 import { authenticateApiRequest, assertAuditPermission, requireAdministrator, requestPrincipal, AssuranceAccessError, type AssurancePrincipal } from "./access-control";
 
-const publicPaths = new Set(["/api/health", "/api/platform/config.js", "/api/v1/openapi.json", "/api/v1/studio/merge-status"]);
+const publicPaths = new Set(["/api/health", "/api/platform/config.js", "/api/v1/openapi.json", "/api/v1/studio/merge-status", "/api/public/roles"]);
 const publicPrefixes = ["/api/auth/", "/api/trpc", "/api/v1/connect/"];
 const localConnectorPaths = ["/api/v1/part21/", "/api/v1/connect/", "/api/v1/tools/", "/api/v1/field/", "/api/v1/audit/", "/api/v1/agent/"];
 // Configuration review, activation and retirement are not administrator-only. The governance

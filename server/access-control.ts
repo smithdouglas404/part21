@@ -84,7 +84,9 @@ export async function resolveRequestPrincipal(req: Request): Promise<AssurancePr
     try {
       const user = await sdk.authenticateRequest(req);
       if (user.isCron) throw new AssuranceAccessError("Scheduled identities require a scoped scheduled-work authorization contract.");
-      return applyGrants({ id: user.openId, actor: user.name || user.openId, roleIds: [user.role], auditIds: [], access: "make_changes", isAdmin: user.role === "admin", qualified: false });
+      const { approvedRoleFor } = await import("./user-profiles");
+      const approvedRole = await approvedRoleFor(user.openId).catch(() => null);
+      return applyGrants({ id: user.openId, actor: user.name || user.openId, roleIds: approvedRole ? [user.role, approvedRole] : [user.role], auditIds: [], access: "make_changes", isAdmin: user.role === "admin", qualified: false });
     } catch (error) {
       if (!rawBearer) throw new AssuranceAccessError("Sign in with the existing application login.", 401);
     }
