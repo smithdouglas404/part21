@@ -233,7 +233,8 @@ type FlowRow = {
 export async function listCaseFlows(auditIds?: string[]): Promise<FlowRow[]> {
   await refreshConfig();
   const { PART21_CASE_RECORD } = await import("./part21-case");
-  const scopes = auditIds ?? [undefined];
+  const { listAudits } = await import("./domain-store");
+  const scopes: string[] = auditIds ?? (await listAudits() as any[]).map(a => a.auditId ?? a.id ?? a.recordId).filter(Boolean);
   const rows: FlowRow[] = [];
   for (const scope of scopes) {
     const runs = (await listDomainRecords<DifyRun>(RECORD, scope)).filter(r => r.caseId);
