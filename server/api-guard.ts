@@ -2,7 +2,7 @@ import type { Express, Request, Response, NextFunction, RequestHandler } from "e
 import { authenticateApiRequest, assertAuditPermission, requireAdministrator, requestPrincipal, AssuranceAccessError, type AssurancePrincipal } from "./access-control";
 
 const publicPaths = new Set(["/api/health", "/api/platform/config.js", "/api/v1/openapi.json", "/api/v1/studio/merge-status"]);
-const publicPrefixes = ["/api/oauth/", "/api/trpc", "/api/v1/connect/"];
+const publicPrefixes = ["/api/auth/", "/api/trpc", "/api/v1/connect/"];
 const localConnectorPaths = ["/api/v1/part21/", "/api/v1/connect/", "/api/v1/tools/", "/api/v1/field/", "/api/v1/audit/", "/api/v1/agent/"];
 // Configuration review, activation and retirement are not administrator-only. The governance
 // service authorizes a named qualified reviewer and enforces separation of duties; requiring
@@ -103,7 +103,6 @@ function sameHost(value: string, host: string) {
 export function installCsrfBoundary(app: Express) {
   app.use((req: Request, res: Response, next: NextFunction) => {
     if (isReadMethod(req.method)) return next();
-    if (normalized(req.path).startsWith("/api/oauth/")) return next();
     if (String(req.headers.authorization ?? "").trim() || String(req.headers["x-connect-admin-key"] ?? "").trim()) return next();
     const host = requestHost(req);
     const source = String(req.headers.origin ?? req.headers.referer ?? "");
