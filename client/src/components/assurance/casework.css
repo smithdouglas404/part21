@@ -145,3 +145,6 @@
 .cw-late .cw-row { flex-wrap: wrap; }
 .cw-late .cw-row select { min-width: 110px; flex: 0 0 auto; }
 .cw-late .cw-row input { flex: 1 1 180px; min-width: 0; }
+.cw-flow { margin: 8px 0; padding: 8px 12px; border-left: 3px solid #4fb3bf; background: rgba(79, 179, 191, 0.08); border-radius: 4px; }
+.cw-flow.failed { border-left-color: #d9534f; background: rgba(217, 83, 79, 0.08); }
+.cw-flow.finished { border-left-color: #5cb85c; }

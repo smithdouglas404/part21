@@ -37,6 +37,8 @@ async function saveCase(auditId: string, caseId: string, facts: CaseFactsExtende
     { expectedRevision: revision, actor: principal.id },
     { id: `EVT-${crypto.randomUUID()}`, type, actor: principal.actor, auditId, entityId: caseId, payload: { ...payload, roles: part21RolesOf(principal.roleIds), principalId: principal.id } }
   );
+  // The Dify flow for this case moves on when the stage it waits for is finished.
+  void import("./dify-runner").then(m => m.advanceCaseFlow(auditId, caseId)).catch(() => undefined);
   return written;
 }
 
@@ -385,6 +387,7 @@ export async function submitObservation(input: { auditId: string; kind?: unknown
     { expectedRevision: 0, actor: principal.id, createOnly: true },
     { id: `EVT-${crypto.randomUUID()}`, type: "part21.observation_captured", actor: principal.actor, auditId: input.auditId, entityId: id, payload: { kind: observation.kind, documents: docs.length, clockStarted: false } }
   );
+  if (input.auditId) void import("./dify-runner").then(m => m.startCaseFlow(input.auditId, { observationId: (observation as any).id }, "observation captured")).catch(() => undefined);
   return { ok: true, observation };
 }
 
@@ -414,6 +417,7 @@ export async function screenObservation(input: { auditId: string; observationId:
     { expectedRevision: envelope.revision, actor: principal.id },
     { id: `EVT-${crypto.randomUUID()}`, type: "part21.observation_screened", actor: principal.actor, auditId: input.auditId, entityId: observation.id, payload: { caseId: created.caseId, documentedAt: created.facts.discovery?.documentedAt } }
   );
+  void import("./dify-runner").then(m => m.linkObservationRun(input.auditId, observation.id, created.caseId)).catch(() => undefined);
   return { ok: true, caseId: created.caseId, observation };
 }
 

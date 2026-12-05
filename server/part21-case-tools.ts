@@ -7,6 +7,7 @@ import { evaluationCompleteness } from "../shared/part21-completeness";
 import { currentPrincipal } from "./access-control";
 import { listDomainRecords } from "./domain-store";
 import { PART21_CASE_RECORD } from "./part21-case";
+import { stageGroup as stageGroupOf } from "./dify-runner";
 
 export const CASE_TOOLS = [
   { name: "part21_list_cases", group: "Part 21 case work", description: "List the Part 21 cases in an audit with their stage and whose turn it is.", example: "{ auditId: 'AUD-030' }" },
@@ -77,7 +78,7 @@ function summary(view: any, auditId: string) {
   const step = nextStep(view);
   return {
     auditId, caseId: view.caseId, title: view.title, closed: view.closed, revision: view.revision,
-    stage: step.stage, nextStep: { ...step, where: `${appUrl()}/  → audit ${auditId} → Case work & sign-off → ${view.caseId}` },
+    stage: step.stage, group: stageGroupOf(step.stage), nextStep: { ...step, where: `${appUrl()}/  → audit ${auditId} → Case work & sign-off → ${view.caseId}` },
     done: step.role === "none",
     outcome: view.facts?.evaluationDraft?.outcome ?? null,
     clocks: (view.schedule ?? []).filter((s: any) => s.status !== "not_required").map((s: any) => ({ id: s.id, status: s.status, dueAt: s.dueAt, citation: s.citation })),
@@ -103,7 +104,7 @@ export async function callCaseTool(name: string, args: Record<string, unknown>) 
       if (!caseId && args.observationId) {
         const obs = (await listDomainRecords<any>("observation", auditId)).find(o => o.id === str(args.observationId));
         if (!obs) throw new Error("Observation not found in this audit.");
-        if (!obs.caseId) return { auditId, observationId: obs.id, stage: "awaiting_screening", done: false, nextStep: { stage: "awaiting_screening", role: "qa_lead", action: "Screen the observation into a case: record the documented discovery date and basis.", rule: "R-DISC-01", where: `${appUrl()}/  → audit ${auditId} → Case work & sign-off → Observations` } };
+        if (!obs.caseId) return { auditId, observationId: obs.id, stage: "awaiting_screening", group: "screening", done: false, nextStep: { stage: "awaiting_screening", role: "qa_lead", action: "Screen the observation into a case: record the documented discovery date and basis.", rule: "R-DISC-01", where: `${appUrl()}/  → audit ${auditId} → Case work & sign-off → Observations` } };
         caseId = obs.caseId;
       }
       if (!caseId) throw new Error("Give caseId or observationId.");

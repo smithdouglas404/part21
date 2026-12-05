@@ -18,6 +18,7 @@
       <a href="#voice" data-tab="voice">Voice</a>
       <a href="#approvals" data-tab="approvals">Approvals</a>
       <a href="#nasiko" data-tab="nasiko">Nasiko</a>
+      <a href="#dify" data-tab="dify">Dify</a>
       <a href="/">Back to the app</a>
     </nav>
     <div class="msg" id="pageError" role="alert"></div>
@@ -112,6 +113,31 @@
     </div>
 
 
+    <div id="tab-dify" hidden>
+      <section>
+        <h2>Dify flows</h2>
+        <p class="muted">Dify runs the case flows: which stage comes next, which skill or agent runs, and who the case is waiting for. People keep working here; every Part 21 rule and every sign-off stays in this app. Two keys connect the two, and only you handle them.</p>
+        <p id="dfState" class="muted">Checking…</p>
+        <h3>1. The token Dify uses to call this app</h3>
+        <p class="muted">Create it here, then in Dify open <b>Tools → MCP → Add MCP server</b> and enter: server URL <code id="dfMcpUrl"></code>, name <b>Part 21 Assurance OS</b>, server identifier <b>part21</b>, and under <b>Headers</b> add <code>Authorization</code> with the value <code>Bearer</code> followed by a space and the token. The token has an engineering role, no audits of its own, and can never sign or decide.</p>
+        <div class="row"><button id="dfTokenBtn" type="button">Create Dify's token</button></div>
+        <div id="dfTokenBox" hidden>
+          <label for="dfToken">Copy it now; it isn't shown again</label>
+          <input id="dfToken" readonly autocomplete="off" />
+          <div class="row" style="margin-top:8px"><button class="secondary" id="dfCopyBtn" type="button">Copy</button></div>
+        </div>
+        <h3>2. The case flow's API key</h3>
+        <p class="muted">In Dify open the <b>Part 21 case flow</b> app → <b>API Access</b> → <b>API Key</b> → <b>Create new secret key</b>, copy it, and paste it here.</p>
+        <form id="dfForm" novalidate>
+          <label for="dfKey">Case flow API key</label>
+          <input id="dfKey" type="password" autocomplete="off" placeholder="Paste the key from Dify" />
+          <p class="hint">Stored encrypted. Only its last four characters are shown again.</p>
+          <div class="row" style="margin-top:14px"><button id="dfSaveBtn" type="submit">Save key</button><button class="secondary" id="dfCheckBtn" type="button">Check connection</button></div>
+        </form>
+        <div class="msg" id="dfMsg" role="status"></div>
+      </section>
+    </div>
+
     <div id="tab-approvals" hidden>
       <section>
         <h2>Pending approvals</h2>
@@ -193,7 +219,7 @@
         if (["people", "company", "usage", "voice", "approvals", "nasiko"].indexOf(tab) < 0) tab = "people";
         ["people", "company", "usage", "voice", "approvals", "nasiko"].forEach(function (t) { $("tab-" + t).hidden = t !== tab; });
         document.querySelectorAll("nav.tabs a[data-tab]").forEach(function (a) { a.classList.toggle("active", a.dataset.tab === tab); });
-        if (!loaded[tab]) { loaded[tab] = true; ({ people: loadPeople, company: loadCompany, usage: loadUsage, voice: loadVoice, approvals: loadApprovals, nasiko: loadNasiko })[tab](); }
+        if (!loaded[tab]) { loaded[tab] = true; ({ people: loadPeople, company: loadCompany, usage: loadUsage, voice: loadVoice, approvals: loadApprovals, nasiko: loadNasiko, dify: loadDify })[tab](); }
       }
       window.addEventListener("hashchange", selectTab);
 
@@ -369,6 +395,25 @@
         $("vVoice").value = d.voiceId || ""; $("vModel").value = d.ttsModel || "";
         $("removeVoiceBtn").hidden = !d.enabled; $("testVoiceBtn").hidden = !d.enabled;
       }
+      function showDify(d) {
+        $("dfMcpUrl").textContent = d.mcpUrl;
+        var parts = [];
+        parts.push(d.url ? ("Dify " + (d.version || "") + " at " + d.url + (d.reachable ? " — reachable." : " — not reachable right now.")) : "Dify's address isn't set.");
+        parts.push(d.token ? ("Dify's token was created " + new Date(d.token.createdAt).toLocaleString() + " by " + d.token.createdBy + ".") : "Dify's token hasn't been created yet.");
+        parts.push(d.key ? ("Case flow key ending " + d.key.last4 + (d.key.works ? " — Dify accepts it." : " — Dify didn't accept it.")) : "No case flow key yet.");
+        $("dfState").textContent = parts.join(" ");
+      }
+      async function loadDify() { try { showDify(await A.call("/api/admin/dify")); } catch (e) { A.show($("dfMsg"), "error", e.message); } }
+      $("dfTokenBtn").addEventListener("click", async function () {
+        if (!confirm("Create a new token for Dify? Any earlier Dify token stops working.")) return;
+        try { var d = await A.call("/api/admin/dify/token", "POST", {}); $("dfToken").value = d.token; $("dfTokenBox").hidden = false; A.show($("dfMsg"), "ok", "Token created. Paste it into Dify's MCP server headers as: Bearer <token>."); loadDify(); } catch (e) { A.show($("dfMsg"), "error", e.message); }
+      });
+      $("dfCopyBtn").addEventListener("click", function () { navigator.clipboard.writeText($("dfToken").value).then(function () { A.show($("dfMsg"), "ok", "Copied."); }); });
+      $("dfForm").addEventListener("submit", async function (ev) {
+        ev.preventDefault();
+        try { var d = await A.call("/api/admin/dify", "POST", { apiKey: $("dfKey").value }); $("dfKey").value = ""; showDify(d); A.show($("dfMsg"), "ok", "Saved. New observations and cases now run through the Dify flow."); } catch (e) { A.show($("dfMsg"), "error", e.message); }
+      });
+      $("dfCheckBtn").addEventListener("click", loadDify);
       async function loadVoice() { try { showVoice(await A.call("/api/admin/voice")); } catch (e) { fail(e); } }
       $("voiceForm").addEventListener("submit", async function (ev) {
         ev.preventDefault();

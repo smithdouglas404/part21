@@ -584,6 +584,23 @@ async function startServer() {
   app.post("/api/part21/casework/:caseId/notice/sign", hitlRoute(async req => { if (req.headers["x-agent-call"] === "1") throw Object.assign(new Error("An agent can't sign a notice."), { status: 403 }); return (await import("../part21-hitl")).signNotice({ auditId: auditOf(req), caseId: req.params.caseId, noticeId: req.body?.noticeId, note: req.body?.note }, requireWritePrincipal()); }));
   app.post("/api/part21/casework/:caseId/close", hitlRoute(async req => (await import("../part21-hitl")).closeNotReportable({ auditId: auditOf(req), caseId: req.params.caseId, disposition: req.body?.disposition }, requireWritePrincipal())));
   app.post("/api/part21/casework/:caseId/notice/sent", hitlRoute(async req => (await import("../part21-hitl")).recordNoticeSent({ auditId: auditOf(req), caseId: req.params.caseId, noticeId: req.body?.noticeId, method: req.body?.method, sentAt: req.body?.sentAt, recipients: req.body?.recipients, confirmation: req.body?.confirmation, receiptDocumentId: req.body?.receiptDocumentId }, requireWritePrincipal())));
+  app.get("/api/part21/casework/:caseId/flow", hitlRoute(async req => { const auditId = auditOf(req); (await import("../access-control")).assertAuditPermission(currentPrincipal(), auditId, false); const m = await import("../dify-runner"); return { ok: true, configured: await m.difyConfiguredAsync(), flow: await m.caseFlowStatus(auditId, req.params.caseId) }; }));
+  app.get("/api/admin/dify", hitlRoute(async () => { requireAdministrator(currentPrincipal()); return { ok: true, ...(await (await import("../dify-settings")).difyStatus()) }; }));
+  app.post("/api/admin/dify/token", hitlRoute(async () => { const p = requireWritePrincipal(); requireAdministrator(p); return { ok: true, ...(await (await import("../dify-settings")).createDifyToken(p)) }; }));
+  app.post("/api/admin/dify", hitlRoute(async req => { const p = requireWritePrincipal(); requireAdministrator(p); return { ok: true, ...(await (await import("../dify-settings")).saveDifyKey(req.body ?? {}, p)) }; }));
+  app.post("/api/admin/dify/attach", hitlRoute(async req => {
+    const principal = requireWritePrincipal();
+    if (!principal.isAdmin) throw Object.assign(new Error("Administrators only."), { status: 403 });
+    const auditId = auditOf(req);
+    const m = await import("../dify-runner");
+    if (!(await m.difyConfiguredAsync())) throw Object.assign(new Error("Dify isn't connected yet (People & AI → Dify)."), { status: 409 });
+    const { listDomainRecords } = await import("../domain-store");
+    const { PART21_CASE_RECORD } = await import("../part21-case");
+    const cases = (await listDomainRecords<any>(PART21_CASE_RECORD, auditId)).filter(c => !c.closure);
+    const started = [];
+    for (const c of cases) { const run = await m.startCaseFlow(auditId, { caseId: c.caseId }, `attached by ${principal.actor}`); started.push({ caseId: c.caseId, status: run?.status, waitingFor: run?.waitingFor ?? null, error: run?.error ?? null }); }
+    return { ok: true, auditId, started };
+  }));
   app.post("/api/part21/casework/:caseId/nrc-already-notified", hitlRoute(async req => (await import("../part21-hitl")).recordNrcAlreadyNotified({ auditId: auditOf(req), caseId: req.params.caseId, documentId: req.body?.documentId, description: req.body?.description }, requireWritePrincipal())));
   app.get("/api/part21/program", hitlRoute(async req => (await import("../part21-program")).getProgram(auditOf(req), currentPrincipal())));
   app.post("/api/part21/program", hitlRoute(async req => (await import("../part21-program")).updateProgramProfile({ auditId: auditOf(req), organizationRole: req.body?.organizationRole, part21Procedure: req.body?.part21Procedure }, requireWritePrincipal())));

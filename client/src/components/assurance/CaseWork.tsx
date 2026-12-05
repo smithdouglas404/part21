@@ -246,6 +246,22 @@ function CannotEvaluate({ auditId, caseId, v, may, onDone }: { auditId: string; 
   );
 }
 
+const FLOW_LABEL: Record<string, string> = { screening: "QA screening the observation", evaluation: "Engineering evaluation", qa_review: "QA review and closure", officer_routing: "Routing to the Responsible Officer", nrc_initial: "2-day initial NRC notification", nrc_written: "30-day written NRC report", referral: "Referral to purchasers (21.21(b))" };
+/** Where this case is in its Dify flow. The flow runs in Dify; the rules and records stay here. */
+function CaseFlow({ auditId, caseId, revision }: { auditId: string; caseId: string; revision: number }) {
+  const flow = useResource<{ configured: boolean; flow: any }>(scoped(`/api/part21/casework/${encodeURIComponent(caseId)}/flow`, auditId));
+  useEffect(() => { const t = setTimeout(() => void flow.refresh(), 1500); return () => clearTimeout(t); }, [revision]); // eslint-disable-line react-hooks/exhaustive-deps
+  const f = flow.data?.flow;
+  if (!flow.data?.configured || !f) return null;
+  const text = f.status === "waiting" ? `Waiting for: ${FLOW_LABEL[f.waitingFor] ?? f.waitingFor}` : f.status === "finished" ? "Flow finished" : f.status === "failed" ? `Flow stopped: ${f.error ?? "unknown error"}` : "Flow running";
+  return (
+    <p className={`cw-flow ${f.status}`}>
+      <strong>Dify flow</strong> · {text}
+      {f.runId && f.difyUrl && <> · <a href={`${f.difyUrl}/apps`} target="_blank" rel="noreferrer">open in Dify</a></>}
+    </p>
+  );
+}
+
 function CaseDetail({ auditId, caseId, canWrite }: { auditId: string; caseId: string; canWrite: boolean }) {
   const view = useResource<View>(scoped(`/api/part21/casework/${encodeURIComponent(caseId)}`, auditId));
   const [draft, setDraft] = useState<Record<string, any>>({});
@@ -283,6 +299,8 @@ function CaseDetail({ auditId, caseId, canWrite }: { auditId: string; caseId: st
           </div>
         )}
       </div>
+
+      <CaseFlow auditId={auditId} caseId={caseId} revision={v.revision} />
 
       <section className="cw-clocks">
         {v.schedule.filter(s => s.status !== "not_required").map((s, i) => (

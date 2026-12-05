@@ -1,0 +1,188 @@
+// Runs Part 21 case flows in Dify. Dify holds the visual flow (which stage comes next, which skill or
+// agent runs, who is waited for); the app holds the records and enforces every Part 21 rule.
+// People only work in the app: when a case changes, the app tells the waiting Dify run that the stage
+// it was waiting for is done, and the run moves on and checks the case status through MCP.
+//
+// Connection settings (Dify's address, the flow's API key, the token Dify uses) live in dify-settings.ts,
+// set by an administrator under People & AI → Dify.
+import crypto from "node:crypto";
+import { getDomainRecordEnvelopeScoped, writeDomainRecordWithEvent, listDomainRecords } from "./domain-store";
+import type { AssurancePrincipal } from "./access-control";
+
+const USER = "part21-app";
+const SYSTEM: AssurancePrincipal = { id: "system:dify-runner", actor: "Dify flow runner", roleIds: ["admin"], auditIds: [], access: "make_changes", isAdmin: true, qualified: false };
+let cfg = { url: "", key: "", at: 0 };
+async function refreshConfig() {
+  if (Date.now() - cfg.at < 30_000) return cfg;
+  const s = await import("./dify-settings");
+  cfg = { url: await s.difyUrl(), key: await s.difyFlowKey().catch(() => ""), at: Date.now() };
+  return cfg;
+}
+const base = () => cfg.url;
+const key = () => cfg.key;
+export async function difyConfiguredAsync() { await refreshConfig(); return Boolean(cfg.url && cfg.key); }
+export const difyConfigured = () => Boolean(cfg.url && cfg.key);
+
+/** Stage groups the flow waits on, one Human Input node ("wait_<group>") each. */
+export function stageGroup(stage: string): string {
+  if (stage === "awaiting_screening") return "screening";
+  if (stage === "evaluation" || stage === "discovery_check") return "evaluation";
+  if (["engineering_propose", "qa_coapprove", "closure", "late_evaluation", "officer_reversal"].includes(stage)) return "qa_review";
+  if (["engineering_recommend", "qa_route", "officer_sign"].includes(stage)) return "officer_routing";
+  if (stage.startsWith("nrc_initial")) return "nrc_initial";
+  if (stage.startsWith("nrc_written")) return "nrc_written";
+  if (stage.startsWith("referral")) return "referral";
+  return "done";
+}
+
+type DifyRun = { id: string; auditId: string; caseId?: string; observationId?: string; runId?: string; status: "running" | "waiting" | "finished" | "failed"; waitingFor?: string; formToken?: string; nodeId?: string; startedAt: string; updatedAt: string; log: { at: string; event: string; detail?: string }[]; outputs?: unknown; error?: string };
+const RECORD = "dify_case_run";
+
+async function loadRun(auditId: string, id: string) { return getDomainRecordEnvelopeScoped<DifyRun>(RECORD, id, auditId); }
+async function saveRun(run: DifyRun, expected: number, event: string) {
+  run.updatedAt = new Date().toISOString();
+  run.log = [...run.log, { at: run.updatedAt, event, ...(run.waitingFor ? { detail: run.waitingFor } : {}) }].slice(-60);
+  await writeDomainRecordWithEvent(
+    { recordType: RECORD, recordId: run.id, auditId: run.auditId, payload: run as unknown as Record<string, unknown> },
+    { expectedRevision: expected, actor: SYSTEM.id },
+    { id: `EVT-${crypto.randomUUID()}`, type: `dify.${event}`, actor: SYSTEM.actor, auditId: run.auditId, entityId: run.id, payload: { runId: run.runId, waitingFor: run.waitingFor ?? null, status: run.status } }
+  );
+}
+
+/** Reads a Dify event stream until the run pauses for a person or ends. */
+async function readStream(res: Response, run: DifyRun) {
+  if (!res.ok || !res.body) throw new Error(`Dify answered ${res.status}: ${(await res.text().catch(() => "")).slice(0, 300)}`);
+  const reader = res.body.getReader();
+  const decoder = new TextDecoder();
+  let buffer = "";
+  let paused = false;
+  run.formToken = undefined;
+  try {
+    for (;;) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      buffer += decoder.decode(value, { stream: true });
+      let index: number;
+      while ((index = buffer.indexOf("\n")) >= 0) {
+        const line = buffer.slice(0, index).trim();
+        buffer = buffer.slice(index + 1);
+        if (!line.startsWith("data:")) continue;
+        let event: any;
+        try { event = JSON.parse(line.slice(5).trim()); } catch { continue; }
+        if (event.workflow_run_id && !run.runId) run.runId = event.workflow_run_id;
+        if (event.event === "human_input_required") {
+          run.formToken = event.data?.form_token ?? undefined;
+          run.nodeId = event.data?.node_id;
+          run.waitingFor = String(event.data?.node_id ?? "").replace(/^wait_/, "") || event.data?.node_title;
+          run.status = "waiting";
+        }
+        if (event.event === "workflow_paused") paused = true;
+        if (event.event === "workflow_finished") {
+          run.status = event.data?.status === "succeeded" ? "finished" : "failed";
+          run.outputs = event.data?.outputs;
+          run.error = event.data?.error ?? undefined;
+          run.waitingFor = undefined;
+          run.formToken = undefined;
+        }
+        if (event.event === "error") { run.status = "failed"; run.error = String(event.message ?? "Dify error"); }
+      }
+      if (paused || run.status === "finished" || run.status === "failed") break;
+    }
+  } finally { await reader.cancel().catch(() => undefined); }
+  if (run.status === "waiting" && !run.formToken) { run.status = "failed"; run.error = "The flow paused without a form token for the app."; }
+}
+
+/** Grants Dify's integration token the audit, with an engineering role (reads, captures, drafts; never decides). */
+async function ensureDifyGrant(auditId: string) {
+  const principalId = await (await import("./dify-settings")).difyTokenPrincipalId();
+  if (!principalId) throw new Error("Dify's token hasn't been created yet (People & AI → Dify).");
+  const grants = await listDomainRecords<any>("access_grant");
+  if (grants.some(g => g.active && g.principalId === principalId && g.auditId === auditId)) return;
+  const { issueAccessGrant } = await import("./access-control");
+  await issueAccessGrant({ principalId, auditId, roleIds: ["engineering"], access: "make_changes" } as any, SYSTEM);
+}
+
+const queues = new Map<string, Promise<unknown>>();
+function serial<T>(id: string, work: () => Promise<T>): Promise<T> {
+  const next = (queues.get(id) ?? Promise.resolve()).catch(() => undefined).then(work);
+  queues.set(id, next.finally(() => { if (queues.get(id) === next) queues.delete(id); }));
+  return next;
+}
+
+/** Starts the case flow for a new observation (NCR) or an existing case. */
+export async function startCaseFlow(auditId: string, ref: { caseId?: string; observationId?: string }, reason: string) {
+  if (!(await difyConfiguredAsync())) return null;
+  const id = ref.caseId ?? `obs-${ref.observationId}`;
+  return serial(id, async () => {
+    const existing = await loadRun(auditId, id);
+    if (existing && ["running", "waiting"].includes(existing.payload.status)) return existing.payload;
+    await ensureDifyGrant(auditId);
+    const now = new Date().toISOString();
+    const run: DifyRun = { id, auditId, caseId: ref.caseId, observationId: ref.observationId, status: "running", startedAt: now, updatedAt: now, log: [{ at: now, event: "start_requested", detail: reason }] };
+    try {
+      const res = await fetch(`${base()}/v1/workflows/run`, { method: "POST", headers: { authorization: `Bearer ${key()}`, "content-type": "application/json" }, body: JSON.stringify({ inputs: { auditId, caseId: ref.caseId ?? "", observationId: ref.observationId ?? "" }, response_mode: "streaming", user: USER }) });
+      await readStream(res, run);
+    } catch (error) { run.status = "failed"; run.error = (error as Error).message; }
+    await saveRun(run, existing?.revision ?? 0, run.status === "waiting" ? "waiting" : run.status);
+    if (run.status === "waiting" && run.caseId) await advanceUnlocked(auditId, id);
+    return run;
+  });
+}
+
+/** After a case changes: release every wait step whose stage is finished, then follow the flow to its next wait. */
+export async function advanceCaseFlow(auditId: string, caseId: string) {
+  if (!(await difyConfiguredAsync())) return null;
+  return serial(caseId, () => advanceUnlocked(auditId, caseId)).catch(error => { console.warn("[dify] advance failed", caseId, (error as Error).message); return null; });
+}
+
+async function currentGroup(auditId: string, caseId: string) {
+  const { caseWorkView } = await import("./part21-hitl");
+  const { nextStep } = await import("./part21-case-tools");
+  return stageGroup(nextStep(await caseWorkView(auditId, caseId, SYSTEM)).stage);
+}
+
+async function advanceUnlocked(auditId: string, caseId: string) {
+  for (let step = 0; step < 10; step++) {
+    const envelope = await loadRun(auditId, caseId);
+    if (!envelope) return null;
+    const run = { ...envelope.payload };
+    if (run.status !== "waiting" || !run.formToken || !run.runId) return run;
+    const group = await currentGroup(auditId, caseId);
+    if (group === run.waitingFor) return run; // still that stage's turn
+    const submit = await fetch(`${base()}/v1/form/human_input/${encodeURIComponent(run.formToken)}`, { method: "POST", headers: { authorization: `Bearer ${key()}`, "content-type": "application/json" }, body: JSON.stringify({ action: "continue", inputs: {}, user: USER }) });
+    if (!submit.ok) { run.status = "failed"; run.error = `Resuming the flow failed: ${submit.status} ${(await submit.text().catch(() => "")).slice(0, 200)}`; await saveRun(run, envelope.revision, "failed"); return run; }
+    const released = run.waitingFor;
+    run.status = "running";
+    try {
+      const events = await fetch(`${base()}/v1/workflow/${encodeURIComponent(run.runId)}/events?user=${USER}&include_state_snapshot=false`, { headers: { authorization: `Bearer ${key()}` } });
+      await readStream(events, run);
+    } catch (error) { run.status = "failed"; run.error = (error as Error).message; }
+    await saveRun(run, envelope.revision, (run.status as string) === "waiting" ? `released_${released}` : run.status);
+  }
+  return null;
+}
+
+/** When QA screens an observation into a case, the observation's run becomes the case's run. */
+export async function linkObservationRun(auditId: string, observationId: string, caseId: string) {
+  if (!(await difyConfiguredAsync())) return;
+  const obsId = `obs-${observationId}`;
+  await serial(caseId, async () => {
+    const envelope = await loadRun(auditId, obsId);
+    if (!envelope) return;
+    const existing = await loadRun(auditId, caseId);
+    if (existing) return;
+    const run: DifyRun = { ...envelope.payload, id: caseId, caseId };
+    await saveRun(run, 0, "linked_to_case");
+    const closed: DifyRun = { ...envelope.payload, status: "finished", formToken: undefined, waitingFor: undefined };
+    await saveRun(closed, envelope.revision, "moved_to_case");
+    await advanceUnlocked(auditId, caseId);
+  });
+}
+
+export async function caseFlowStatus(auditId: string, caseId: string) {
+  await refreshConfig();
+  const envelope = await loadRun(auditId, caseId);
+  if (!envelope) return null;
+  const { formToken: _hidden, ...rest } = envelope.payload;
+  return { ...rest, difyUrl: base() || null };
+}

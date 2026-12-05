@@ -430,6 +430,7 @@ export async function recordPart21Fact(input: { auditId: string; caseId: string;
   }
   const result = await writeDomainRecord({ recordType: PART21_CASE_RECORD, recordId: caseId, auditId, payload: facts as unknown as Record<string, unknown> }, { expectedRevision: input.expectedRevision ?? envelope.revision, actor: principal.actor });
   await appendAssuranceEvent({ type: `part21_gate_${gate.id}_recorded`, actor: principal.actor, auditId, entityId: caseId, payload: { gate: gate.id, citation: gate.citation, decisionId: (facts as any)[gate.id]?.decisionId ?? null, evidenceIds: computeGateStates(facts).find(row => row.id === gate.id)?.evidenceIds ?? [], clockReset: false, graphWrite: "not_performed" } });
+  void import("./dify-runner").then(m => m.advanceCaseFlow(auditId, caseId)).catch(() => undefined);
   return { ok: true, caseId, gate: gate.id, revision: result.revision, facts, schedule: computePart21Schedule(facts, (await loadCalendarPolicy()).calendar) };
 }
 
