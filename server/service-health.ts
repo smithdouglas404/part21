@@ -99,7 +99,8 @@ export async function getServiceHealth(auditId: string, principal?: AssurancePri
     status: worker.reachable ? "green" : "red", detail: worker.detail, evidence: { health: worker.body ?? null } }));
 
   const cases = await timed(async () => listDomainRecords<Record<string, unknown>>("part21_case", auditId));
-  const caseRows = cases.value ?? [];
+  // Only open cases run a statutory clock; a closed case needs no workflow supervision.
+  const caseRows = (cases.value ?? []).filter(row => !row.closure);
   const supervision = await timed(async () => Promise.all(caseRows.map(async row => {
     const caseId = String(row.caseId ?? row.recordId ?? "");
     try { return { caseId, ...(await supervisionStatus(caseId)) }; }

@@ -22,3 +22,17 @@ describe("late and missed Part 21 steps are never shown as satisfied", () => {
     expect(row(facts, "interim-report").status).toBe("satisfied");
   });
 });
+
+describe("calendar coverage", () => {
+  const cal = { ...defaultCalendar(), validFrom: "2026-01-01", validThrough: "2027-12-31" };
+  it("calendar-day deadlines are computed outside the declared holiday coverage", () => {
+    const facts = { ...base, discovery };
+    const r = computePart21Schedule(facts, cal, "2026-10-15T00:00:00Z").find(x => x.id === "evaluation")!;
+    expect(r.dueAt).toBe("2025-10-03T14:00:00.000Z");
+  });
+  it("working-day deadlines still refuse to compute outside coverage", () => {
+    const facts = { ...base, discovery, evaluation: { completedAt: "2025-09-01T15:00:00.000Z", outcome: "reportable" as const, basis: "b", decisionId: "d", reviewerPersonId: "p", evidence: [] } };
+    const r = computePart21Schedule(facts, cal, "2026-10-15T00:00:00Z").find(x => x.id === "officer-notification")!;
+    expect(r.status).toBe("unknown");
+  });
+});

@@ -897,8 +897,9 @@
   line-height: 1.55;
 }
 .assurance-launch-actions {
-  position: fixed;
-  top: 22px;
+  /* Sits in the launch top bar and scrolls away with it, so it never covers content. */
+  position: absolute;
+  top: 14px;
   right: 24px;
   z-index: 5;
   display: flex;
@@ -3286,3 +3287,5 @@
 .demo-stages li { margin-bottom: 8px; font-size: 13px; }
 .demo-stages li p { margin: 3px 0 0; color: #d6ccb2; }
 .demo-outcome { color: #f5d79a; }
+.industry-option input[type="radio"] { flex: none; width: 15px; height: 15px; margin: 2px 0 0; padding: 0; border: 0; background: none; }
+.profile-role-option input[type="radio"] { flex: none; width: 15px; height: 15px; padding: 0; }

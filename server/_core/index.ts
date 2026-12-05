@@ -1750,7 +1750,10 @@ async function startServer() {
       import("../demo-apex")
         .then(async ({ ensureApexDemo, correctSampleRecords }) => {
           const demo = await ensureApexDemo();
-          if (demo.created) console.log(`[demo] Apex Valve & Pump demo audit created as ${demo.auditId}`);
+          if (demo.created) {
+            console.log(`[demo] Apex Valve & Pump demo audit created as ${demo.auditId}`);
+            await activateRegulatoryGraphForAudit(String(demo.auditId)).catch(error => console.warn("[demo] graph activation:", error instanceof Error ? error.message : error));
+          }
           const fixed = await correctSampleRecords();
           if (fixed.length) console.log(`[corrections] corrected ${fixed.join(", ")}`);
         })

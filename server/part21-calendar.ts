@@ -48,7 +48,10 @@ export function computeDueAt(triggerAt: string, duration: DeclaredDuration, cale
   let day = local.startOf("day");
   let counted = 0;
   const holidays = new Set(calendar.holidays);
+  // Holidays and working weekdays only matter when counting working days. A calendar-day count
+  // needs nothing from the declared calendar but its time zone, so coverage is not required.
   const covered = (value: DateTime) => {
+    if (duration.unit === "calendar-days") return;
     const date = value.toISODate()!;
     if (calendar.validFrom && date < calendar.validFrom) throw new Error(`Declared calendar does not cover ${date}.`);
     if (calendar.validThrough && date > calendar.validThrough) throw new Error(`Declared calendar does not cover ${date}.`);
