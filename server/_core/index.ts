@@ -1857,6 +1857,7 @@ async function startServer() {
             console.log(`[demo] Apex Valve & Pump demo audit created as ${demo.auditId}`);
             await activateRegulatoryGraphForAudit(String(demo.auditId)).catch(error => console.warn("[demo] graph activation:", error instanceof Error ? error.message : error));
           }
+          if (await (await import("../demo-apex")).ensureApexProgramFacts()) console.log("[demo] Apex program facts and postings added");
           const vanguard = await (await import("../demo-vanguard")).ensureVanguardDemo();
           if (vanguard.created) {
             console.log(`[demo] Vanguard Control Systems demo audit created as ${vanguard.auditId}`);

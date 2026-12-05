@@ -186,3 +186,20 @@ export async function listApexStories() {
   return demo ? { auditId: demo.id, title: demo.title, stories: demo.roleStories ?? {} } : null;
 }
 void listDomainRecords;
+
+/** Program facts for the Apex demo (added after it was first seeded): role, current procedure, and the
+ *  postings walk-down that shows finding F-A02 under rule R-POST-01. Written once if missing. */
+export async function ensureApexProgramFacts() {
+  const demo = (await listAudits()).find((audit: any) => audit.demoKey === APEX_DEMO_KEY) as any;
+  if (!demo) return false;
+  const auditId = String(demo.id);
+  const { getDomainRecordEnvelopeScoped } = await import("./domain-store");
+  if (await getDomainRecordEnvelopeScoped("part21_program", `${auditId}-part21-program`, auditId)) return false;
+  const posting = (id: string, location: string, revision: string) => ({ id, location, checkedAt: "2026-10-13T14:00:00.000Z", photoDocumentId: "EV-A01", regulations: true, section206: true, procedures: true, procedureRevisionPosted: revision, by: "demo:alex-rivera", actor: "Alex Rivera", recordedAt: "2026-10-13T14:30:00.000Z" });
+  await writeDomainRecordWithEvent(
+    { recordType: "part21_program", recordId: `${auditId}-part21-program`, auditId, payload: { auditId, demo: true, organizationRole: "basic_component_supplier", part21Procedure: "QP-21 Rev 8", updatedBy: "Alex Rivera", updatedAt: "2026-10-13T14:00:00.000Z", postings: [posting("PST-A01", "Shop A board", "QP-21 Rev 8"), posting("PST-A02", "Shop B board", "QP-21 Rev 6")] } },
+    { expectedRevision: 0, actor: ACTOR, createOnly: true },
+    { id: `demo-${auditId}-part21_program`, type: "demo.part21_program_seeded", actor: ACTOR, auditId, entityId: `${auditId}-part21-program`, payload: { demoKey: APEX_DEMO_KEY } }
+  );
+  return true;
+}
