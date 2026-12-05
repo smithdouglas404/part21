@@ -11,6 +11,7 @@ import { randomBytes, scrypt as scryptCb, timingSafeEqual } from "node:crypto";
 import { promisify } from "node:util";
 import { sql } from "drizzle-orm";
 import express, { type Express, type Request, type Response } from "express";
+import { createRemoteJWKSet, jwtVerify } from "jose";
 import { users } from "../../drizzle/schema";
 import * as db from "../db";
 import { getSessionCookieOptions } from "./cookies";
@@ -93,6 +94,26 @@ function readCredentials(req: Request) {
   return { email, password };
 }
 
+// ── Clerk sign-in (email code, password, Google and other providers) ────────
+// Verified with Clerk's public signing keys; no Clerk secret is needed. The
+// instance adds email, name and email_verified claims to its session tokens.
+function clerkFrontendApi(): string | null {
+  const key = process.env.CLERK_PUBLISHABLE_KEY ?? "";
+  const encoded = key.split("_")[2];
+  if (!encoded) return null;
+  try { return Buffer.from(encoded, "base64").toString("utf8").replace(/\$$/, ""); } catch { return null; }
+}
+let clerkJwks: ReturnType<typeof createRemoteJWKSet> | null = null;
+async function verifyClerkToken(token: string) {
+  const fapi = clerkFrontendApi();
+  if (!fapi) throw new Error("Clerk is not configured.");
+  clerkJwks ??= createRemoteJWKSet(new URL(`https://${fapi}/.well-known/jwks.json`));
+  const { payload } = await jwtVerify(token, clerkJwks, { issuer: `https://${fapi}` });
+  const allowed = (process.env.PART21_PUBLIC_URL ?? "").replace(/\/$/, "");
+  if (payload.azp && allowed && payload.azp !== allowed) throw new Error("Token was issued for a different site.");
+  return payload as { email?: string; name?: string; email_verified?: boolean | string };
+}
+
 export function registerOAuthRoutes(app: Express) {
   const json = express.json({ limit: "16kb" });
 
@@ -112,6 +133,38 @@ export function registerOAuthRoutes(app: Express) {
     } catch (error) {
       console.error("[Auth] login failed", error instanceof Error ? error.message : error);
       return res.status(500).json({ ok: false, error: "Sign-in failed." });
+    }
+  });
+
+
+  app.post("/api/auth/clerk", json, async (req, res) => {
+    try {
+      if (throttled(req)) return res.status(429).json({ ok: false, error: "Too many attempts. Try again in 15 minutes." });
+      const token = typeof req.body?.token === "string" ? req.body.token : "";
+      if (!token) return res.status(400).json({ ok: false, error: "Missing sign-in token." });
+      const claims = await verifyClerkToken(token).catch(error => { throw Object.assign(new Error(`Sign-in could not be verified: ${error instanceof Error ? error.message : error}`), { status: 401 }); });
+      const email = String(claims.email ?? "").trim().toLowerCase();
+      if (!email || String(claims.email_verified) !== "true") return res.status(403).json({ ok: false, error: "Your email address must be verified before you can sign in." });
+      await ensureCredentialTable();
+      const conn = await db.getDb();
+      let user = await findUserByEmail(email);
+      if (!user) {
+        const [countRows] = (await conn.execute(sql`SELECT COUNT(*) AS n FROM users`)) as any;
+        if (Number(countRows?.[0]?.n ?? 0) > 0) {
+          return res.status(403).json({ ok: false, error: `${email} has not been added to Part 21. Ask an administrator to add you under People & AI.` });
+        }
+        await conn.insert(users).values({ openId: `local_${randomBytes(12).toString("hex")}`, email, name: claims.name || email.split("@")[0], loginMethod: "clerk", role: "admin" });
+        user = await findUserByEmail(email);
+      }
+      if (!user) return res.status(500).json({ ok: false, error: "Account could not be created." });
+      await db.upsertUser({ openId: user.openId, loginMethod: "clerk", lastSignedIn: new Date() });
+      const session = await sdk.createSessionToken(user.openId, { name: user.name ?? "", expiresInMs: ONE_YEAR_MS });
+      res.cookie(COOKIE_NAME, session, { ...getSessionCookieOptions(req), maxAge: ONE_YEAR_MS });
+      return res.json({ ok: true });
+    } catch (error) {
+      const status = (error as any)?.status ?? 500;
+      console.error("[Auth] Clerk sign-in failed", error instanceof Error ? error.message : error);
+      return res.status(status).json({ ok: false, error: status === 500 ? "Sign-in failed." : (error as Error).message });
     }
   });
 

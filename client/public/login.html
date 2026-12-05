@@ -27,6 +27,18 @@
 <body>
   <main>
     <p class="brand">Part 21 Assurance OS</p>
+    <div id="clerkArea" hidden>
+      <h1 id="clerkTitle">Sign in</h1>
+      <div id="clerkContinue" hidden>
+        <p class="hint">Signed in as <strong id="clerkEmail"></strong></p>
+        <button type="button" id="clerkGo">Continue to Part 21</button>
+        <p class="switch"><a id="clerkOther">Use a different account</a></p>
+      </div>
+      <div id="clerkSignIn"></div>
+      <div class="error" id="clerkError" role="alert"></div>
+      <p class="switch"><a id="showPassword">Sign in with a Part 21 password instead</a></p>
+    </div>
+    <div id="passwordArea">
     <h1 id="title">Sign in</h1>
     <form id="form" novalidate>
       <p class="hint" id="setupHint" hidden>First time, or resetting? Enter the setup code from your administrator, then choose a password of at least 12 characters.</p>
@@ -44,7 +56,9 @@
       <div class="error" id="error" role="alert"></div>
     </form>
     <p class="switch" id="switchWrap"><a id="switch">Set or reset your password</a></p>
+    </div>
   </main>
+  <script src="/api/platform/config.js"></script>
   <script>
     (function () {
       var setup = false;

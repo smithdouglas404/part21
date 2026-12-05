@@ -10,7 +10,7 @@ import { aiAnswerCacheKey, consumeAiQuota, readAiAnswerCache, writeAiAnswerCache
 // Preserve the existing live managed invokeLLM route; no Ollama or provider/key simulation.
 export function getAiStatus() {
   const available = nasikoConfigured();
-  return { mode: available ? "managed-live" : "provider-unconfigured", provider: available ? "nasiko" : null, keyStored: false, liveDemoAvailable: available, liveDemoModel: process.env.PART21_LLM_MODEL || "claude-haiku-4-5", sandboxEnvironmentProvider: null, keyStorage: "Nasiko encrypted secrets (entered by an administrator)", configuredAt: null, note: "Model calls go through Nasiko, which holds the provider keys and records cost per call. This application stores no provider key." };
+  return { mode: available ? "managed-live" : "provider-unconfigured", provider: available ? "nasiko" : null, keyStored: false, liveDemoAvailable: available, liveDemoModel: process.env.PART21_LLM_MODEL || "chosen per person in My AI keys", sandboxEnvironmentProvider: null, keyStorage: "Nasiko encrypted secrets (entered by an administrator)", configuredAt: null, note: "Model calls go through Nasiko, which holds the provider keys and records cost per call. This application stores no provider key." };
 }
 export function configureAiProvider(_provider: "openai" | "anthropic", _key: string) {
   return { ok: false, status: getAiStatus(), error: "Provider configuration is managed by the authorized server configuration/secret boundary; no key was stored or provider changed." };
@@ -55,10 +55,10 @@ async function invokeGrounded(run: Awaited<ReturnType<typeof previewAuditSkill>>
     ...(precedentTraversal ? { precedentTraversal } : {}),
   };
   if (!run.graph) return { ...run, answer: "Audit portfolio questions only. No audit-scoped graph traversal is available; provider not invoked and no recommendation issued.", provider: "provider not invoked", model: null, llmInvoked: false, groundedContextPacket: packet };
-  const requestedModel = process.env.PART21_LLM_MODEL || "claude-haiku-4-5";
+  const requestedModel = process.env.PART21_LLM_MODEL || undefined;
   const call = { id: services.id(), sequence: run.toolCalls.length + 1, tool: "llm.invokeLLM", arguments: { requestedModel, auditId: run.auditId, findingId: run.findingId, packet }, status: "completed" as "completed" | "unknown", result: {} as AgentRecord, sourceIds: run.sourceIds, startedAt: services.now(), completedAt: "" };
   try {
-    const response = await services.invoke({ model: requestedModel, maxTokens: 1200, messages: [
+    const response = await services.invoke({ model: requestedModel, maxTokens: 1200, feature: "grounded-question", messages: [
       { role: "system", content: "You are a nuclear assurance recommendation assistant, not a regulatory decision maker. Use only the supplied audited database/tool packet. Preserve the applied skill ID, revision and draft/active status. Ask the unanswered required questions individually. Label missing evidence unknown. Never invent facts, legal clocks, approvals, supplier substitutions, affected record counts, or compliance conclusions. Candidate draft guidance has no regulatory approval. When the packet contains part21Clocks, report the next open gate with its citation, due date and days remaining exactly as computed, and ask the one question needed to close that gate. Never compute, extend or restart a statutory clock yourself. When the packet contains regulatoryExcerpts, you may quote that text verbatim and must attribute it to the cited provision and snapshot date; quoted regulation is not a finding, an interpretation or a decision. WRITING FORM: every insight and recommendation must be narrative prose of at least three paragraphs and roughly 220 to 400 words. Never answer with one sentence, a bullet list, or a stack of labelled fragments. Paragraph one states what the records show and names the record IDs, severities, owners and dates. Paragraph two states what precedentTraversal shows about earlier audits, citing the audit and finding IDs it returns; if it reports no comparable finding, say so plainly and treat that absence as unknown rather than as evidence that the control held. Paragraph three states the recommendation, the citation that supports it, the evidence still missing and the human decision required. End paragraph three with two specific questions the auditor should answer next; each question must name a record, evidence item, citation or decision from the packet. Use complete sentences and connect the reasoning between paragraphs. A terse answer is a defect even when every fact in it is correct." },
       { role: "user", content: `${question}\n\nAudit-scoped grounding packet:\n${JSON.stringify(packet)}` },
     ] });
@@ -70,7 +70,7 @@ async function invokeGrounded(run: Awaited<ReturnType<typeof previewAuditSkill>>
     // needs cosmetic reshaping. The system prompt already requires three paragraphs;
     // the repair pass is reserved for genuinely short answers.
     if (narrativeShape(content).words < 120) {
-      const expansion = await services.invoke({ model: requestedModel, maxTokens: 1200, messages: [
+      const expansion = await services.invoke({ model: requestedModel, maxTokens: 1200, feature: "grounded-question", messages: [
         { role: "system", content: "You rewrite a terse nuclear assurance answer as narrative prose. Preserve every fact, record ID, citation and uncertainty exactly; add no new facts, clocks or conclusions. Produce at least three paragraphs and roughly 220 to 400 words in complete sentences with no bullet lists: first what the records show, second what prior audits show or that no precedent exists, third the recommendation, the supporting citation, the missing evidence and the human decision required, ending with two specific questions tied to packet records." },
         { role: "user", content: `Question: ${question}\n\nGrounded packet:\n${JSON.stringify(packet)}\n\nTerse answer to rewrite:\n${content}` },
       ] }).catch(() => null);

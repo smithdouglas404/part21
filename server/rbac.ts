@@ -11,7 +11,7 @@ import { AssuranceAccessError, type AssurancePrincipal } from "./access-control"
  * may this principal perform this action in this area, for this audit?
  */
 
-export type RbacAction = "read" | "write" | "approve" | "execute" | "export" | "verify" | "decide" | "ingest" | "evaluate" | "control" | "configure" | "assign" | "administer";
+export type RbacAction = "read" | "create" | "write" | "approve" | "execute" | "export" | "verify" | "decide" | "ingest" | "evaluate" | "control" | "configure" | "assign" | "administer";
 
 export type RbacArea = {
   id: string;
@@ -22,7 +22,7 @@ export type RbacArea = {
 
 export const RBAC_AREAS: RbacArea[] = [
   { id: "command_center", label: "Command center", description: "Portfolio health, readiness and alert summaries.", actions: ["read"] },
-  { id: "audit", label: "Audit workbench", description: "Audit execution, findings and narratives.", actions: ["read", "write"] },
+  { id: "audit", label: "Audit workbench", description: "Create audits (create); run audits and record findings and narratives (write).", actions: ["read", "create", "write"] },
   { id: "skills", label: "Audit skills", description: "Governed skill library and guided execution.", actions: ["read", "execute"] },
   { id: "governance", label: "Human governance", description: "Human gates, decisions and routed approvals.", actions: ["read", "decide"] },
   { id: "clocks", label: "Case clocks", description: "Part 21 evaluation and notification clocks.", actions: ["read", "write"] },
@@ -31,7 +31,7 @@ export const RBAC_AREAS: RbacArea[] = [
   { id: "kanban", label: "Field Kanban", description: "Field observations, attachments and stage moves.", actions: ["read", "write"] },
   { id: "evidence", label: "Evidence register", description: "Evidence intake, custody and verification.", actions: ["read", "write", "verify"] },
   { id: "documents", label: "Document control", description: "Controlled documents, revisions and retention.", actions: ["read", "write"] },
-  { id: "reports", label: "Audit reports", description: "Report drafting, finalization and approval.", actions: ["read", "write", "approve"] },
+  { id: "reports", label: "Audit reports", description: "Draft reports (write); approve and issue audit reports (approve).", actions: ["read", "write", "approve"] },
   { id: "policy", label: "Policy as code", description: "Executable policy rules and evaluation.", actions: ["read", "evaluate"] },
   { id: "regulatory", label: "Regulatory sources", description: "eCFR ingestion, baselines and traceability.", actions: ["read", "ingest"] },
   { id: "agents", label: "Agent operations", description: "Agent runs, observability and control.", actions: ["read", "control"] },
@@ -67,7 +67,7 @@ const DEFAULT_ROLES: RbacRole[] = [
     id: "manager",
     name: "Assurance manager",
     description: "Owns the audit portfolio, approves final reports and decides escalated human gates.",
-    permissions: [...readAll, "audit.write", "skills.execute", "governance.decide", "clocks.write", "graph.export", "kanban.write", "evidence.write", "documents.write", "reports.write", "reports.approve", "policy.evaluate", "agents.control"],
+    permissions: [...readAll, "audit.create", "audit.write", "skills.execute", "governance.decide", "clocks.write", "graph.export", "kanban.write", "evidence.write", "documents.write", "reports.write", "reports.approve", "policy.evaluate", "agents.control"],
     active: true,
     system: true,
   },
@@ -99,7 +99,7 @@ const DEFAULT_ROLES: RbacRole[] = [
     id: "auditor",
     name: "Lead auditor",
     description: "Executes audits, records findings, preserves evidence and drafts reports for approval.",
-    permissions: [...readAll, "audit.write", "skills.execute", "clocks.write", "graph.export", "kanban.write", "evidence.write", "documents.write", "reports.write"],
+    permissions: [...readAll, "audit.create", "audit.write", "skills.execute", "clocks.write", "graph.export", "kanban.write", "evidence.write", "documents.write", "reports.write"],
     active: true,
     system: true,
   },
@@ -168,10 +168,30 @@ export function assertPermissionList(permissions: string[]) {
   return [...new Set(permissions)];
 }
 
+/** Added when an area gains an action: roles that held the old capability get the new one once. */
+const PERMISSION_MIGRATIONS = [
+  { id: "2026-12-audit-create", whenRoleHas: "audit.write", grant: "audit.create" },
+];
+
 async function seedDefaultRoles() {
   const existing = await listDomainRecords<RbacRole>("rbac_role");
   const byId = new Map(existing.map(role => [role.id, role]));
   const seeded: RbacRole[] = [...existing];
+  // One-time permission migrations for roles already stored in the database.
+  for (const role of existing) {
+    const applied = new Set((role as RbacRole & { migrationsApplied?: string[] }).migrationsApplied ?? []);
+    let changed = false;
+    for (const migration of PERMISSION_MIGRATIONS) {
+      if (applied.has(migration.id)) continue;
+      applied.add(migration.id); changed = true;
+      if (!role.permissions.includes("*") && role.permissions.includes(migration.whenRoleHas) && !role.permissions.includes(migration.grant)) role.permissions = [...role.permissions, migration.grant];
+    }
+    if (changed) {
+      const record = { ...role, migrationsApplied: [...applied], updatedBy: "system:permission-migration", updatedAt: new Date().toISOString() };
+      await upsertDomainRecord({ recordType: "rbac_role", recordId: role.id, payload: record });
+      Object.assign(role, record);
+    }
+  }
   for (const role of DEFAULT_ROLES) {
     if (byId.has(role.id)) continue;
     const record = { ...role, updatedBy: "system:bootstrap", updatedAt: new Date().toISOString() };

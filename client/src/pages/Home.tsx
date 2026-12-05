@@ -139,35 +139,41 @@ function AuthenticatedHome({
   return (
     <>
       <div className="assurance-launch-actions">
-        <button
-          className="ghost-button"
-          onClick={() => void refreshScope()}
-          disabled={refreshState === "refreshing"}
-        >
-          <RefreshCw
-            size={13}
-            className={refreshState === "refreshing" ? "spin" : undefined}
-          />
-          {refreshState === "refreshing"
-            ? "Refreshing session / scope…"
-            : "Refresh session / scope"}
-        </button>
-        {principal.isAdmin && (
-          <button className="ghost-button" onClick={() => setAdmin(true)}>
-            Access & configuration administration
-          </button>
-        )}
-        <a className="ghost-button" href="/me/ai-keys.html">
-          My AI keys
-        </a>
-        {principal.isAdmin && (
-          <a className="ghost-button" href="/admin/ai.html">
-            People &amp; AI
-          </a>
-        )}
-        <button className="ghost-button" onClick={onLogout}>
-          Sign out
-        </button>
+        <details className="profile-menu">
+          <summary className="ghost-button" aria-label="Profile menu">
+            <span className="profile-avatar" aria-hidden="true">
+              {(principal.actor || "?").trim().charAt(0).toUpperCase()}
+            </span>
+            <span className="profile-name">{principal.actor}</span>
+            <span className="profile-role">{principal.isAdmin ? "Administrator" : "Member"}</span>
+          </summary>
+          <div className="profile-menu-panel" role="menu">
+            <p className="profile-menu-heading">My profile</p>
+            <a role="menuitem" href="/me/ai-keys.html">My AI keys &amp; usage</a>
+            <button
+              role="menuitem"
+              type="button"
+              onClick={() => void refreshScope()}
+              disabled={refreshState === "refreshing"}
+            >
+              <RefreshCw size={13} className={refreshState === "refreshing" ? "spin" : undefined} />
+              {refreshState === "refreshing" ? "Refreshing access…" : "Refresh my access"}
+            </button>
+            {principal.isAdmin && (
+              <>
+                <p className="profile-menu-heading">Administration</p>
+                <a role="menuitem" href="/admin/ai.html#people">People</a>
+                <button role="menuitem" type="button" onClick={() => setAdmin(true)}>
+                  Roles, permissions &amp; audit access
+                </button>
+                <a role="menuitem" href="/admin/ai.html#company">Company AI key</a>
+                <a role="menuitem" href="/admin/ai.html#usage">AI usage &amp; chargeback</a>
+              </>
+            )}
+            <hr />
+            <button role="menuitem" type="button" onClick={onLogout}>Sign out</button>
+          </div>
+        </details>
         {refreshState !== "idle" && (
           <span
             role="status"

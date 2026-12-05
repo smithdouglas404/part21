@@ -39,6 +39,17 @@
         <h2>People</h2>
         <div class="table-wrap"><table id="peopleTable"><thead><tr><th>Name</th><th>Email</th><th>Role</th><th>Status</th><th>Last sign-in</th><th></th></tr></thead><tbody></tbody></table></div>
         <div class="msg" id="peopleMsg" role="status"></div>
+        <div id="editBox" hidden style="margin-top:16px;border-top:1px solid #1f2f42;padding-top:14px">
+          <h2>Edit <span id="editWho" class="muted"></span></h2>
+          <form id="editForm" novalidate>
+            <div class="grid2">
+              <div><label for="eName">Name</label><input id="eName" autocomplete="off" /></div>
+              <div><label for="eRole">Application role</label><select id="eRole"><option value="user">User</option><option value="admin">Administrator</option></select></div>
+            </div>
+            <div class="row" style="margin-top:14px"><button id="saveEditBtn" type="submit">Save</button><button class="secondary" id="cancelEdit" type="button">Close</button></div>
+            <div class="msg" id="editMsg" role="status"></div>
+          </form>
+        </div>
         <div class="copy" id="reinviteBox" hidden><input id="reinviteLink" readonly /><button class="secondary" id="recopyBtn" type="button">Copy</button></div>
       </section>
     </div>
@@ -119,6 +130,9 @@
         var body = $("peopleTable").querySelector("tbody"); body.innerHTML = "";
         users.forEach(function (u) {
           var tr = A.row(body, [u.name || "", u.email || "", u.role === "admin" ? "Administrator" : "User", u.hasPassword ? "Active" : "Invited", u.hasPassword && u.lastSignedIn ? new Date(u.lastSignedIn).toLocaleDateString() : "Never", ""]);
+          var edit = document.createElement("button"); edit.className = "secondary"; edit.type = "button"; edit.textContent = "Edit"; edit.style.marginRight = "6px";
+          edit.addEventListener("click", function () { openEdit(u); });
+          tr.lastChild.appendChild(edit);
           if (u.email) {
             var btn = document.createElement("button"); btn.className = "secondary"; btn.type = "button"; btn.textContent = u.hasPassword ? "Reset link" : "New invite link";
             btn.addEventListener("click", async function () {
@@ -131,6 +145,18 @@
           }
         });
       }
+      function openEdit(u) {
+        $("editBox").hidden = false; $("eName").value = u.name || ""; $("eRole").value = u.role === "admin" ? "admin" : "user"; $("editWho").textContent = u.email || "";
+        $("editBox").dataset.id = u.id; A.clear($("editMsg")); $("eName").focus();
+      }
+      $("editForm").addEventListener("submit", async function (ev) {
+        ev.preventDefault();
+        var btn = $("saveEditBtn"); btn.disabled = true;
+        try { var d = await A.call("/api/admin/users/" + $("editBox").dataset.id, "PATCH", { name: $("eName").value, role: $("eRole").value }); renderPeople(d.users || []); A.show($("editMsg"), "ok", "Saved."); }
+        catch (e) { A.show($("editMsg"), "error", e.message); }
+        finally { btn.disabled = false; }
+      });
+      $("cancelEdit").addEventListener("click", function () { $("editBox").hidden = true; });
       async function loadPeople() { try { renderPeople((await A.call("/api/admin/users")).users || []); } catch (e) { fail(e); } }
       $("personForm").addEventListener("submit", async function (ev) {
         ev.preventDefault();

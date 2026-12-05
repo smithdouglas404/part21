@@ -129,6 +129,26 @@ export async function createAppUser(input: { email: string; name: string; role: 
   return user;
 }
 
+export async function updateAppUser(id: number, input: { name?: string; role?: "user" | "admin" }) {
+  const sets: string[] = []; const values: unknown[] = [];
+  if (typeof input.name === "string") {
+    const name = input.name.trim();
+    if (!name || name.length > 120) throw Object.assign(new Error("Enter a name of 1 to 120 characters."), { status: 400 });
+    sets.push("name = ?"); values.push(name);
+  }
+  if (input.role === "user" || input.role === "admin") {
+    if (input.role === "user") {
+      const [admins] = await db().query<any[]>("SELECT COUNT(*) AS n FROM users WHERE role = 'admin' AND id <> ?", [id]);
+      if (Number(admins[0]?.n ?? 0) === 0) throw Object.assign(new Error("At least one administrator must remain."), { status: 400 });
+    }
+    sets.push("role = ?"); values.push(input.role);
+  }
+  if (!sets.length) throw Object.assign(new Error("Nothing to change."), { status: 400 });
+  values.push(id);
+  const [result] = await db().query<any>(`UPDATE users SET ${sets.join(", ")} WHERE id = ?`, values);
+  if (!result?.affectedRows) throw Object.assign(new Error("That person was not found."), { status: 404 });
+}
+
 // ── invitations ─────────────────────────────────────────────────────────────
 const hashToken = (token: string) => crypto.createHash("sha256").update(token).digest("hex");
 

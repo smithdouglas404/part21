@@ -1,7 +1,6 @@
 // Shared helpers for the AI key and usage pages. Plain script, no build step.
 (function () {
   var labels = { anthropic: "Anthropic", openai: "OpenAI", gemini: "Google Gemini" };
-  var preferred = { anthropic: ["claude-sonnet-4-6", "claude-sonnet-4-5", "claude-haiku-4-5"], openai: ["gpt-5.4", "gpt-4.1", "gpt-4o"], gemini: ["gemini-2.5-pro", "gemini-2.5-flash"] };
   var $ = function (id) { return document.getElementById(id); };
 
   function show(el, cls, text) { el.className = "msg " + cls; el.textContent = text; }
@@ -19,7 +18,7 @@
     tbody.appendChild(tr); return tr;
   }
   async function call(url, method, body) {
-    var res = await fetch(url, { method: method || "GET", credentials: "include", headers: { "content-type": "application/json" }, body: body ? JSON.stringify(body) : undefined });
+    var res = await fetch(url, { method: method || "GET", cache: "no-store", credentials: "include", headers: { "content-type": "application/json" }, body: body ? JSON.stringify(body) : undefined });
     var data = await res.json().catch(function () { return {}; });
     if (res.status === 401) throw new Error("Your session has ended. Sign in again.");
     if (!res.ok || !data.ok) throw new Error(data.error || "Request failed.");
@@ -32,10 +31,11 @@
     function renderModels() {
       var provider = $("provider").value, list = state.models[provider] || [], sel = $("model");
       sel.innerHTML = "";
-      if (!list.length) { var o = document.createElement("option"); o.value = ""; o.textContent = "No models listed yet"; sel.appendChild(o); }
+      var placeholder = document.createElement("option"); placeholder.value = ""; placeholder.textContent = list.length ? "Choose a model" : "No models listed yet"; sel.appendChild(placeholder);
       list.forEach(function (m) { var o = document.createElement("option"); o.value = m.model; o.textContent = m.model; sel.appendChild(o); });
-      var pick = (preferred[provider] || []).find(function (name) { return list.some(function (m) { return m.model === name; }); });
-      if (pick) sel.value = pick;
+      // Pre-select the model this account already uses for the provider, if any.
+      var current = state.configs.find(function (c) { return c.provider === provider && c.model; });
+      if (current && list.some(function (m) { return m.model === current.model; })) sel.value = current.model;
       renderPrice();
     }
     function renderPrice() {

@@ -9,7 +9,7 @@ import { createExpressMiddleware } from "@trpc/server/adapters/express";
 import { registerOAuthRoutes } from "./oauth";
 import { invokeLLM } from "./llm";
 import { registerNasikoRoutes, myKeys, saveMyKey, makeMyDefault, companyKeys, saveCompanyKey, makeCompanyDefault } from "./nasiko";
-import { createAppUser, createInvite, getUserByOpenId, listAppUsers, setCompanyFallback, usageReport } from "../ai-accounts";
+import { createAppUser, createInvite, getUserByOpenId, listAppUsers, setCompanyFallback, updateAppUser, usageReport } from "../ai-accounts";
 import { publicPlatformScript } from "./publicConfig";
 import { appRouter } from "../routers";
 import { callMcpTool, getMcpManifest } from "../mcp";
@@ -246,7 +246,7 @@ async function startServer() {
       // Creating an audit is an ordinary auditor activity, not an administrative one. A
       // look-only principal may read the register but must not open a new engagement.
       if (principal.access !== "make_changes") throw new AssuranceAccessError("You do not have permission to create an audit at this time. Ask an administrator to review your role assignment.", 403);
-      await requireAreaPermission(principal, "audit", "write");
+      await requireAreaPermission(principal, "audit", "create");
       const raw = req.body ?? {};
       for (const field of ["title", "scope", "due", "profileId"] as const) {
         if (raw[field] !== undefined && typeof raw[field] !== "string") return res.status(400).json({ error: `${field} must be a string.` });
@@ -500,6 +500,13 @@ async function startServer() {
       const user = await createAppUser({ email, name: String(req.body?.name ?? ""), role: req.body?.role === "admin" ? "admin" : "user" });
       const token = await createInvite({ id: user.id, email }, principal.actor);
       res.json({ ok: true, user, inviteLink: inviteLink(req, token, email), users: await listAppUsers() });
+    } catch (error) { aiError(res, error); }
+  });
+  app.patch("/api/admin/users/:id", async (req, res) => {
+    try {
+      requireAdministrator(requireWritePrincipal());
+      await updateAppUser(Number(req.params.id), { name: typeof req.body?.name === "string" ? req.body.name : undefined, role: req.body?.role });
+      res.json({ ok: true, users: await listAppUsers() });
     } catch (error) { aiError(res, error); }
   });
   app.post("/api/admin/users/:id/invite", async (req, res) => {
