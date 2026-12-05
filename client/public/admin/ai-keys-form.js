@@ -6,7 +6,7 @@
 
   function show(el, cls, text) { el.className = "msg " + cls; el.textContent = text; }
   function clear(el) { el.className = "msg"; el.textContent = ""; }
-  function money(v) { return v == null ? "n/a" : "$" + Number(v).toFixed(Number(v) < 1 ? 4 : 2); }
+  function money(v) { if (v == null) return "n/a"; var n = Number(v); return "$" + n.toFixed(n > 0 && n < 1 ? 4 : 2); }
   function stat(label, value) {
     var d = document.createElement("div"); d.className = "stat";
     var l = document.createElement("div"); l.className = "label"; l.textContent = label;

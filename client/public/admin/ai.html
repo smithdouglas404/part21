@@ -118,7 +118,7 @@
       function renderPeople(users) {
         var body = $("peopleTable").querySelector("tbody"); body.innerHTML = "";
         users.forEach(function (u) {
-          var tr = A.row(body, [u.name || "", u.email || "", u.role === "admin" ? "Administrator" : "User", u.hasPassword ? "Active" : "Invited", u.lastSignedIn ? new Date(u.lastSignedIn).toLocaleDateString() : "Never", ""]);
+          var tr = A.row(body, [u.name || "", u.email || "", u.role === "admin" ? "Administrator" : "User", u.hasPassword ? "Active" : "Invited", u.hasPassword && u.lastSignedIn ? new Date(u.lastSignedIn).toLocaleDateString() : "Never", ""]);
           if (u.email) {
             var btn = document.createElement("button"); btn.className = "secondary"; btn.type = "button"; btn.textContent = u.hasPassword ? "Reset link" : "New invite link";
             btn.addEventListener("click", async function () {
@@ -177,7 +177,7 @@
           (d.byPerson || []).forEach(function (p) { A.row(b1, [p.actor || p.principalId, p.email || "", p.paidBy === "company" ? "Company" : "Own key", p.calls, (p.promptTokens + p.completionTokens).toLocaleString(), A.money(p.costUsd), p.lastUsed ? new Date(p.lastUsed).toLocaleString() : ""], [3, 4, 5]); });
           if (!(d.byPerson || []).length) A.row(b1, ["No AI use in this month.", "", "", "", "", "", ""]);
           var b2 = $("notUsed").querySelector("tbody"); b2.innerHTML = "";
-          (d.notUsed || []).forEach(function (u) { A.row(b2, [u.name || "", u.email || "", u.lastSignedIn ? new Date(u.lastSignedIn).toLocaleDateString() : "Never"]); });
+          (d.notUsed || []).forEach(function (u) { A.row(b2, [u.name || "", u.email || "", u.hasPassword && u.lastSignedIn ? new Date(u.lastSignedIn).toLocaleDateString() : "Not signed up yet"]); });
           if (!(d.notUsed || []).length) A.row(b2, ["Everyone used AI this month.", "", ""]);
           var b3 = $("byModel").querySelector("tbody"); b3.innerHTML = "";
           (d.byModel || []).forEach(function (m) { A.row(b3, [A.labels[m.provider] || m.provider || "", m.model || "", m.calls, (m.promptTokens + m.completionTokens).toLocaleString(), A.money(m.costUsd)], [2, 3, 4]); });

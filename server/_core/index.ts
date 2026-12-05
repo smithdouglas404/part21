@@ -518,7 +518,7 @@ async function startServer() {
       const range = monthRange(req);
       const [report, users] = await Promise.all([usageReport(range), listAppUsers()]);
       const used = new Set(report.byPerson.filter(p => p.calls > 0).map(p => p.principalId));
-      res.json({ ok: true, from: range.from, to: range.to, ...report, notUsed: users.filter(u => !used.has(u.openId)).map(u => ({ name: u.name, email: u.email, lastSignedIn: u.lastSignedIn })) });
+      res.json({ ok: true, from: range.from, to: range.to, ...report, notUsed: users.filter(u => !used.has(u.openId)).map(u => ({ name: u.name, email: u.email, lastSignedIn: u.lastSignedIn, hasPassword: u.hasPassword })) });
     } catch (error) { aiError(res, error); }
   });
   app.get("/api/admin/ai-usage.csv", async (req, res) => {
