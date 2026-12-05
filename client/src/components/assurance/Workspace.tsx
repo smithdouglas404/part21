@@ -27,6 +27,7 @@ import {
 import { PrepChecklist } from "./PrepChecklist";
 import { DocumentsBySection } from "./DocumentsBySection";
 import { CaseWork } from "./CaseWork";
+import { CaseFlows } from "./CaseFlows";
 import { AiVerification } from "./AiVerification";
 import { motion } from "framer-motion";
 import { Card } from "@/components/ui/card";
@@ -191,6 +192,12 @@ const navigation = [
     group: "Audit execution",
   },
   {
+    id: "flows",
+    label: "Case flows",
+    icon: Workflow,
+    group: "Audit execution",
+  },
+  {
     id: "skills",
     label: "Audit skills",
     icon: Workflow,
@@ -309,6 +316,7 @@ const NAV_AREA: Record<string, string> = {
   overview: "command_center",
   prep: "audit",
   casework: "audit",
+  flows: "audit",
   aiverify: "governance",
   sectiondocs: "documents",
   audit: "audit",
@@ -840,6 +848,8 @@ export function Workspace({
     page = <PrepChecklist auditId={auditId} canWrite={canWrite} />;
   else if (view === "casework")
     page = <CaseWork auditId={auditId} canWrite={canWrite} />;
+  else if (view === "flows")
+    page = <CaseFlows auditId={auditId} />;
   else if (view === "aiverify")
     page = <AiVerification auditId={auditId} canWrite={canWrite} />;
   else if (view === "sectiondocs")

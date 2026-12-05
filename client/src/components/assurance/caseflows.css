@@ -1,0 +1,34 @@
+/* Case flows (read-only). Matches the case work styles. */
+.caseflows { display: flex; flex-direction: column; gap: 14px; color: #d6e5ec; }
+.cf-top { display: flex; justify-content: space-between; gap: 16px; align-items: flex-start; flex-wrap: wrap; }
+.cf-top h3 { margin: 0 0 5px; color: #eef6fa; font-size: 19px; }
+.cf-top > div { max-width: 72ch; }
+.cf-live { margin: 0; display: flex; align-items: center; gap: 8px; color: #8fb3c2; font-size: 13px; }
+.cf-dot { width: 8px; height: 8px; border-radius: 50%; background: #3ddc84; }
+.cf-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 12px; }
+.cf-card { border: 1px solid #1b3044; border-radius: 8px; background: #0c1825; padding: 14px 16px; }
+.cf-card.attention { border-color: #7a3242; }
+.cf-head { display: flex; justify-content: space-between; gap: 12px; align-items: flex-start; flex-wrap: wrap; }
+.cf-head h4 { margin: 2px 0 0; color: #eef6fa; font-size: 15px; }
+.cf-id { margin: 0; color: #7f9aaa; font-size: 12px; font-variant-numeric: tabular-nums; }
+.cf-state { margin: 0; padding: 3px 10px; border-radius: 999px; font-size: 13px; }
+.cf-state.ok { background: #12321f; color: #b9f3cc; }
+.cf-state.busy { background: #13283d; color: #9cc9ff; }
+.cf-state.bad { background: #3a1620; color: #ffc2cc; }
+.cf-path { display: flex; gap: 10px; flex-wrap: wrap; align-items: flex-start; margin: 14px 0 8px; }
+.cf-lane { list-style: none; margin: 0; padding: 0; display: flex; gap: 6px; flex-wrap: wrap; align-items: center; }
+.cf-branches { flex: 1 1 380px; display: grid; gap: 6px; border-left: 2px solid #1b3044; padding-left: 10px; }
+.cf-branch { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
+.cf-branch p { margin: 0; min-width: 120px; color: #7f9aaa; font-size: 12px; }
+.cf-branch.taken p { color: #eef6fa; font-weight: 600; }
+.cf-branch.untaken { opacity: .45; }
+.cf-step { display: inline-flex; align-items: center; gap: 6px; padding: 4px 10px 4px 8px; border: 1px solid #284157; border-radius: 999px; color: #a9bfcc; background: #0f1c2a; font-size: 13px; }
+.cf-mark { width: 10px; height: 10px; border-radius: 50%; border: 2px solid #3b5269; flex: none; }
+.cf-step.done { color: #cfe9d8; border-color: #24553a; }
+.cf-step.done .cf-mark { background: #3ddc84; border-color: #3ddc84; }
+.cf-step.current { color: #071218; background: #55d5e3; border-color: #55d5e3; font-weight: 600; }
+.cf-step.current .cf-mark { background: #071218; border-color: #071218; }
+.cf-step.skipped { border-style: dashed; color: #5f7488; }
+.cf-sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+.cf-foot { margin: 0; color: #7f9aaa; font-size: 13px; }
+.cf-foot a { color: #63d7e5; }

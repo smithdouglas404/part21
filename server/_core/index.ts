@@ -585,6 +585,17 @@ async function startServer() {
   app.post("/api/part21/casework/:caseId/close", hitlRoute(async req => (await import("../part21-hitl")).closeNotReportable({ auditId: auditOf(req), caseId: req.params.caseId, disposition: req.body?.disposition }, requireWritePrincipal())));
   app.post("/api/part21/casework/:caseId/notice/sent", hitlRoute(async req => (await import("../part21-hitl")).recordNoticeSent({ auditId: auditOf(req), caseId: req.params.caseId, noticeId: req.body?.noticeId, method: req.body?.method, sentAt: req.body?.sentAt, recipients: req.body?.recipients, confirmation: req.body?.confirmation, receiptDocumentId: req.body?.receiptDocumentId }, requireWritePrincipal())));
   app.get("/api/part21/casework/:caseId/flow", hitlRoute(async req => { const auditId = auditOf(req); (await import("../access-control")).assertAuditPermission(currentPrincipal(), auditId, false); const m = await import("../dify-runner"); return { ok: true, configured: await m.difyConfiguredAsync(), flow: await m.caseFlowStatus(auditId, req.params.caseId) }; }));
+  app.get("/api/part21/flows", hitlRoute(async req => {
+    const auditId = auditOf(req);
+    (await import("../access-control")).assertAuditPermission(currentPrincipal(), auditId, false);
+    const m = await import("../dify-runner");
+    return { ok: true, configured: await m.difyConfiguredAsync(), map: m.FLOW_MAP, links: m.difyLinks(), at: new Date().toISOString(), flows: await m.listCaseFlows([auditId]) };
+  }));
+  app.get("/api/admin/flows", hitlRoute(async () => {
+    requireAdministrator(currentPrincipal());
+    const m = await import("../dify-runner");
+    return { ok: true, configured: await m.difyConfiguredAsync(), map: m.FLOW_MAP, links: m.difyLinks(), at: new Date().toISOString(), flows: await m.listCaseFlows() };
+  }));
   app.get("/api/admin/dify", hitlRoute(async () => { requireAdministrator(currentPrincipal()); return { ok: true, ...(await (await import("../dify-settings")).difyStatus()) }; }));
   app.post("/api/admin/dify/token", hitlRoute(async () => { const p = requireWritePrincipal(); requireAdministrator(p); return { ok: true, ...(await (await import("../dify-settings")).createDifyToken(p)) }; }));
   app.post("/api/admin/dify", hitlRoute(async req => { const p = requireWritePrincipal(); requireAdministrator(p); return { ok: true, ...(await (await import("../dify-settings")).saveDifyKey(req.body ?? {}, p)) }; }));

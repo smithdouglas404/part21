@@ -1,0 +1,113 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Case flows · Part 21 Assurance OS</title>
+  <link rel="stylesheet" href="/admin/ai-pages.css" />
+  <link rel="stylesheet" href="/admin/flows.css" />
+</head>
+<body>
+  <main class="wide">
+    <p class="brand">Part 21 Assurance OS · Administration</p>
+    <h1>Case flows</h1>
+    <p class="lead">Every case flow Dify is running, across all audits. Each row shows where the case stands in the app and where its flow is waiting. They should match. This page updates by itself.</p>
+    <nav class="tabs" aria-label="Pages">
+      <a href="/admin/ai.html">People &amp; AI</a>
+      <a href="/admin/flows.html" class="active" aria-current="page">Case flows</a>
+      <a id="lnLogs" target="_blank" rel="noopener" hidden>Run log in Dify</a>
+      <a id="lnEditor" target="_blank" rel="noopener" hidden>Flow in Dify</a>
+      <a href="/">Back to the app</a>
+    </nav>
+    <div class="msg" id="pageError" role="alert"></div>
+
+    <section>
+      <div class="live-row">
+        <h2>Right now</h2>
+        <p class="live" id="live" aria-live="polite"><span class="dot"></span><span id="liveText">Loading…</span></p>
+      </div>
+      <div class="stats" id="stats"></div>
+      <div class="filters">
+        <div><label for="fAudit">Audit</label><select id="fAudit"><option value="">All audits</option></select></div>
+        <div><label for="fState">Show</label><select id="fState">
+          <option value="">Every flow</option>
+          <option value="attention">Needs attention</option>
+          <option value="waiting">Waiting</option>
+          <option value="finished">Finished</option>
+        </select></div>
+        <div><label for="fText">Find a case</label><input id="fText" type="search" placeholder="Case ID or title" autocomplete="off" /></div>
+      </div>
+    </section>
+
+    <section>
+      <h2 id="listTitle">Flows</h2>
+      <p class="muted" id="empty" hidden></p>
+      <ol class="flows" id="flows"></ol>
+    </section>
+  </main>
+  <script src="/admin/ai-keys-form.js"></script>
+  <script src="/admin/flow-path.js"></script>
+  <script>
+    (function () {
+      var A = window.AiPages, P = window.FlowPath, $ = function (id) { return document.getElementById(id); };
+      var data = null, lastOk = 0, timer = null, busy = false;
+
+      function render() {
+        if (!data) return;
+        var flows = data.flows, audit = $("fAudit").value, state = $("fState").value, text = $("fText").value.trim().toLowerCase();
+        // Audit filter options
+        var audits = Array.from(new Set(flows.map(function (f) { return f.auditId; }))).sort();
+        var sel = $("fAudit"), keep = sel.value;
+        if (sel.options.length - 1 !== audits.length) {
+          sel.innerHTML = '<option value="">All audits</option>';
+          audits.forEach(function (a) { var o = document.createElement("option"); o.value = a; o.textContent = a; sel.appendChild(o); });
+          sel.value = keep;
+        }
+        var stats = $("stats"); stats.innerHTML = "";
+        var attention = flows.filter(P.needsAttention);
+        [["Flows", flows.length], ["Waiting", flows.filter(function (f) { return f.status === "waiting"; }).length], ["Finished", flows.filter(function (f) { return f.status === "finished"; }).length], ["Need attention", attention.length]]
+          .forEach(function (s, i) { var el = A.stat(s[0], String(s[1])); if (i === 3 && s[1] > 0) el.classList.add("warn"); stats.appendChild(el); });
+
+        var shown = flows.filter(function (f) {
+          if (audit && f.auditId !== audit) return false;
+          if (state === "attention" && !P.needsAttention(f)) return false;
+          if (state && state !== "attention" && f.status !== state) return false;
+          if (text && (f.caseId + " " + (f.title || "")).toLowerCase().indexOf(text) < 0) return false;
+          return true;
+        });
+        $("listTitle").textContent = shown.length === flows.length ? "Flows" : "Flows (" + shown.length + " of " + flows.length + ")";
+        var list = $("flows"); list.innerHTML = "";
+        $("empty").hidden = shown.length > 0;
+        $("empty").textContent = !data.configured ? "Dify isn't connected yet. Connect it under People & AI → Dify." : flows.length ? "No flows match these filters." : "No case flows yet. A flow starts when someone reports an observation or a case is opened.";
+        shown.forEach(function (f) { list.appendChild(P.card(f, { showAudit: true, links: data.links })); });
+      }
+
+      async function load() {
+        if (busy) return; busy = true;
+        try {
+          data = await A.call("/api/admin/flows");
+          lastOk = Date.now(); A.clear($("pageError"));
+          if (data.links && data.links.logs) { $("lnLogs").href = data.links.logs; $("lnLogs").hidden = false; }
+          if (data.links && data.links.editor) { $("lnEditor").href = data.links.editor; $("lnEditor").hidden = false; }
+          render();
+        } catch (e) { A.show($("pageError"), "error", e.message); }
+        finally { busy = false; tick(); }
+      }
+      function tick() {
+        var live = $("live");
+        if (!lastOk) return;
+        var s = Math.round((Date.now() - lastOk) / 1000);
+        var stale = s > 15;
+        live.classList.toggle("stale", stale);
+        $("liveText").textContent = document.hidden ? "Paused while this tab is hidden" : stale ? "Not updating: last update " + s + " seconds ago" : "Live · updated " + (s < 2 ? "just now" : s + " seconds ago");
+      }
+      function schedule() { clearInterval(timer); timer = setInterval(function () { if (!document.hidden) load(); else tick(); }, 3000); }
+      ["fAudit", "fState"].forEach(function (id) { $(id).addEventListener("change", render); });
+      $("fText").addEventListener("input", render);
+      document.addEventListener("visibilitychange", function () { if (!document.hidden) load(); tick(); });
+      setInterval(tick, 1000);
+      load(); schedule();
+    })();
+  </script>
+</body>
+</html>

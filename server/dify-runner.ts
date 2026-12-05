@@ -212,3 +212,52 @@ export async function caseFlowStatus(auditId: string, caseId: string) {
   const caseGroup = await currentGroup(auditId, caseId).catch(() => null);
   return { ...rest, caseGroup, inStep: rest.status === "finished" ? caseGroup === "done" : rest.status === "waiting" ? rest.waitingFor === caseGroup : false, difyUrl: (process.env.DIFY_PUBLIC_URL ?? "").replace(/\/$/, "") || null, difyLogsUrl: process.env.DIFY_PUBLIC_URL && process.env.DIFY_FLOW_APP_ID ? `${process.env.DIFY_PUBLIC_URL.replace(/\/$/, "")}/app/${process.env.DIFY_FLOW_APP_ID}/logs` : null };
 }
+
+/** The stages a case flow can pass through, in order, with the three branches after evaluation. */
+export const FLOW_MAP = {
+  common: ["screening", "evaluation"],
+  branches: [
+    { id: "closed", label: "Not reportable", steps: ["qa_review"] },
+    { id: "reportable", label: "Reportable", steps: ["officer_routing", "nrc_initial", "nrc_written"] },
+    { id: "referral", label: "21.21(b) referral", steps: ["referral"] },
+  ],
+} as const;
+
+type FlowRow = {
+  auditId: string; caseId: string; title: string | null; status: string; waitingFor: string | null; caseGroup: string | null; inStep: boolean;
+  visited: string[]; branch: string | null; runId: string | null; startedAt: string; updatedAt: string; error: string | null; restarts: number;
+  recent: { at: string; event: string; detail?: string }[];
+};
+
+/** Every case flow for the given audits (all audits when none are given), newest change first. */
+export async function listCaseFlows(auditIds?: string[]): Promise<FlowRow[]> {
+  await refreshConfig();
+  const { PART21_CASE_RECORD } = await import("./part21-case");
+  const scopes = auditIds ?? [undefined];
+  const rows: FlowRow[] = [];
+  for (const scope of scopes) {
+    const runs = (await listDomainRecords<DifyRun>(RECORD, scope)).filter(r => r.caseId);
+    if (!runs.length) continue;
+    const titles = new Map<string, string>();
+    const audits = [...new Set(runs.map(r => r.auditId))];
+    for (const a of audits) for (const c of await listDomainRecords<any>(PART21_CASE_RECORD, a)) titles.set(`${a}/${c.caseId}`, c.title ?? null);
+    for (const r of runs) {
+      const caseGroup = await currentGroup(r.auditId, r.caseId!).catch(() => null);
+      const visited = [...new Set([...(r.log ?? []).map(l => l.detail).filter((d): d is string => Boolean(d)), ...(r.waitingFor ? [r.waitingFor] : [])])];
+      const branch = FLOW_MAP.branches.find(b => b.steps.some(s => visited.includes(s) || s === caseGroup))?.id ?? null;
+      rows.push({
+        auditId: r.auditId, caseId: r.caseId!, title: titles.get(`${r.auditId}/${r.caseId}`) ?? null, status: r.status,
+        waitingFor: r.status === "waiting" ? r.waitingFor ?? null : null, caseGroup,
+        inStep: r.status === "finished" ? caseGroup === "done" : r.status === "waiting" ? r.waitingFor === caseGroup : false,
+        visited, branch, runId: r.runId ?? null, startedAt: r.startedAt, updatedAt: r.updatedAt, error: r.error ?? null, restarts: r.restarts ?? 0,
+        recent: (r.log ?? []).slice(-6).reverse(),
+      });
+    }
+  }
+  return rows.sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
+}
+
+export function difyLinks() {
+  const pub = (process.env.DIFY_PUBLIC_URL ?? "").replace(/\/$/, "");
+  return { dify: pub || null, logs: pub && process.env.DIFY_FLOW_APP_ID ? `${pub}/app/${process.env.DIFY_FLOW_APP_ID}/logs` : null, editor: pub && process.env.DIFY_FLOW_APP_ID ? `${pub}/app/${process.env.DIFY_FLOW_APP_ID}/workflow` : null };
+}
