@@ -237,7 +237,23 @@ export async function listCaseFlows(auditIds?: string[]): Promise<FlowRow[]> {
   const scopes: string[] = auditIds ?? (await listAudits() as any[]).map(a => a.auditId ?? a.id ?? a.recordId).filter(Boolean);
   const rows: FlowRow[] = [];
   for (const scope of scopes) {
-    const runs = (await listDomainRecords<DifyRun>(RECORD, scope)).filter(r => r.caseId);
+    const all = await listDomainRecords<DifyRun>(RECORD, scope);
+    // Observations not yet screened have a flow too: it waits for QA screening, then moves to the case.
+    const waitingObs = all.filter(r => !r.caseId && r.observationId && (r.status === "waiting" || r.status === "running"));
+    if (waitingObs.length) {
+      const obs = new Map((await listDomainRecords<any>("observation", scope)).map(o => [o.id, o]));
+      for (const r of waitingObs) {
+        const o = obs.get(r.observationId!);
+        if (o?.status === "screened") continue;
+        rows.push({
+          auditId: r.auditId, caseId: `Observation ${r.observationId}`, title: o ? `Reported: ${String(o.text ?? "").slice(0, 140)}` : null, status: r.status,
+          waitingFor: r.status === "waiting" ? r.waitingFor ?? null : null, caseGroup: "screening", inStep: r.status === "running" || r.waitingFor === "screening",
+          visited: r.waitingFor ? [r.waitingFor] : [], branch: null, runId: r.runId ?? null, startedAt: r.startedAt, updatedAt: r.updatedAt, error: r.error ?? null, restarts: r.restarts ?? 0,
+          recent: (r.log ?? []).slice(-6).reverse(),
+        });
+      }
+    }
+    const runs = all.filter(r => r.caseId);
     if (!runs.length) continue;
     const titles = new Map<string, string>();
     const audits = [...new Set(runs.map(r => r.auditId))];
