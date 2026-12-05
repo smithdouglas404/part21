@@ -14,6 +14,7 @@ import {
 } from "@/components/assurance/Common";
 import { Brand, Launch } from "@/components/assurance/Launch";
 import { Landing } from "@/components/assurance/Landing";
+import { Advisor } from "@/components/assurance/Advisor";
 import { PendingAccess, ProfileSetup, roleName, useMyProfile } from "@/components/assurance/Profile";
 import { Workspace } from "@/components/assurance/Workspace";
 import {
@@ -166,6 +167,8 @@ function AuthenticatedHome({
     );
   if (entered && validAudit && validLens)
     return (
+      <>
+      <Advisor auditId={auditId} lensId={lensId} screen="audit workspace" />
       <Workspace
         key={auditId}
         principal={principal}
@@ -179,9 +182,11 @@ function AuthenticatedHome({
         onLogout={onLogout}
         refreshSession={refreshScope}
       />
+      </>
     );
   return (
     <>
+      <Advisor auditId={validAudit ? auditId : undefined} lensId={lensId} screen="audit selection" />
       <div className="assurance-launch-actions">
         <details className="profile-menu">
           <summary className="ghost-button" aria-label="Profile menu">
@@ -220,6 +225,7 @@ function AuthenticatedHome({
                 </button>
                 <a role="menuitem" href="/admin/ai.html#company">Company AI key</a>
                 <a role="menuitem" href="/admin/ai.html#usage">AI usage &amp; chargeback</a>
+                <a role="menuitem" href="/admin/ai.html#voice">Advisor voice</a>
               </>
             )}
             <hr />

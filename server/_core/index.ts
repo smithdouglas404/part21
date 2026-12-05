@@ -516,6 +516,50 @@ async function startServer() {
   app.get("/api/public/roles", async (_req, res) => {
     try { res.json({ ok: true, roles: await roleRoster() }); } catch (error) { aiError(res, error); }
   });
+  // Part 21 Advisor (text and voice). Uses the person's own AI key through Nasiko.
+  app.post("/api/advisor/chat", express.json({ limit: "200kb" }), async (req, res) => {
+    try {
+      const principal = requireWritePrincipal();
+      const { advisorReply } = await import("../advisor");
+      const body = req.body ?? {};
+      // Accepts AI SDK UI messages ({ role, parts: [{ type: "text", text }] }) or { role, content }.
+      const messages = (Array.isArray(body.messages) ? body.messages : []).map((m: any) => ({
+        role: m?.role === "assistant" ? "assistant" : "user",
+        content: typeof m?.content === "string" ? m.content : Array.isArray(m?.parts) ? m.parts.filter((p: any) => p?.type === "text").map((p: any) => p.text).join("") : "",
+      }));
+      const reply = await advisorReply({ messages, auditId: typeof body.auditId === "string" ? body.auditId : undefined, lensId: typeof body.lensId === "string" ? body.lensId : undefined, screen: typeof body.screen === "string" ? body.screen : undefined }, principal);
+      res.setHeader("content-type", "text/plain; charset=utf-8");
+      res.setHeader("cache-control", "no-store");
+      res.end(reply.text);
+    } catch (error) { aiError(res, error); }
+  });
+  app.get("/api/advisor/voice", async (_req, res) => {
+    try { currentPrincipal(); const { voiceStatus } = await import("../advisor"); const s = await voiceStatus(); res.json({ ok: true, enabled: s.enabled, voiceId: s.voiceId }); } catch (error) { aiError(res, error); }
+  });
+  app.post("/api/advisor/speak", express.json({ limit: "64kb" }), async (req, res) => {
+    try {
+      const principal = requireWritePrincipal();
+      const { speak } = await import("../advisor");
+      const audio = await speak(String(req.body?.text ?? ""), principal);
+      res.setHeader("content-type", "audio/mpeg");
+      res.setHeader("cache-control", "no-store");
+      res.end(audio);
+    } catch (error) { aiError(res, error); }
+  });
+  app.post("/api/advisor/transcribe", express.raw({ type: ["audio/*", "video/webm", "application/octet-stream"], limit: "15mb" }), async (req, res) => {
+    try {
+      const principal = requireWritePrincipal();
+      const { transcribe } = await import("../advisor");
+      const text = await transcribe(Buffer.isBuffer(req.body) ? req.body : Buffer.alloc(0), String(req.headers["content-type"] ?? "audio/webm"), principal);
+      res.json({ ok: true, text });
+    } catch (error) { aiError(res, error); }
+  });
+  app.get("/api/admin/voice", async (_req, res) => {
+    try { requireAdministrator(currentPrincipal()); const { voiceStatus } = await import("../advisor"); res.json({ ok: true, ...(await voiceStatus()) }); } catch (error) { aiError(res, error); }
+  });
+  app.post("/api/admin/voice", express.json({ limit: "16kb" }), async (req, res) => {
+    try { const principal = requireWritePrincipal(); requireAdministrator(principal); const { saveVoiceSetting } = await import("../advisor"); res.json({ ok: true, ...(await saveVoiceSetting(req.body ?? {}, principal.actor)) }); } catch (error) { aiError(res, error); }
+  });
   app.get("/api/demo/stories", async (_req, res) => {
     try { const { listApexStories } = await import("../demo-apex"); res.json({ ok: true, demo: await listApexStories() }); } catch (error) { aiError(res, error); }
   });

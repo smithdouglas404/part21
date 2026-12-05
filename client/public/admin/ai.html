@@ -15,6 +15,7 @@
       <a href="#people" data-tab="people">People</a>
       <a href="#company" data-tab="company">Company key</a>
       <a href="#usage" data-tab="usage">Usage &amp; chargeback</a>
+      <a href="#voice" data-tab="voice">Voice</a>
       <a href="/">Back to the app</a>
     </nav>
     <div class="msg" id="pageError" role="alert"></div>
@@ -88,6 +89,26 @@
       </section>
     </div>
 
+    <div id="tab-voice" hidden>
+      <section>
+        <h2>Advisor voice (ElevenLabs)</h2>
+        <p class="muted">The Part 21 Advisor reads answers aloud and listens in hands-free conversations with ElevenLabs. This key is the company's: everyone's voice use is recorded against their name under Usage &amp; chargeback. Without a key, the Advisor falls back to the browser's built-in voice.</p>
+        <p id="voiceState" class="muted">Checking…</p>
+        <form id="voiceForm" novalidate>
+          <label for="vKey">ElevenLabs API key</label>
+          <input id="vKey" type="password" autocomplete="off" placeholder="Paste a new key to add or replace it" />
+          <p class="hint">Stored encrypted. It is never shown again; only its last four characters are.</p>
+          <div class="grid2">
+            <div><label for="vVoice">Voice ID</label><input id="vVoice" autocomplete="off" /></div>
+            <div><label for="vModel">Speech model</label><input id="vModel" autocomplete="off" /></div>
+          </div>
+          <p class="hint">Default voice: Adam (odA8FD1qaXhU4I3RXnQF).</p>
+          <div class="row" style="margin-top:14px"><button id="saveVoiceBtn" type="submit">Save voice settings</button><button class="secondary" id="testVoiceBtn" type="button">Play a test sentence</button><button class="secondary" id="removeVoiceBtn" type="button">Remove key</button></div>
+          <div class="msg" id="voiceMsg" role="status"></div>
+        </form>
+      </section>
+    </div>
+
     <div id="tab-usage" hidden>
       <section>
         <div class="row" style="justify-content:space-between">
@@ -123,10 +144,10 @@
 
       function selectTab() {
         var tab = (location.hash || "#people").slice(1);
-        if (["people", "company", "usage"].indexOf(tab) < 0) tab = "people";
-        ["people", "company", "usage"].forEach(function (t) { $("tab-" + t).hidden = t !== tab; });
+        if (["people", "company", "usage", "voice"].indexOf(tab) < 0) tab = "people";
+        ["people", "company", "usage", "voice"].forEach(function (t) { $("tab-" + t).hidden = t !== tab; });
         document.querySelectorAll("nav.tabs a[data-tab]").forEach(function (a) { a.classList.toggle("active", a.dataset.tab === tab); });
-        if (!loaded[tab]) { loaded[tab] = true; ({ people: loadPeople, company: loadCompany, usage: loadUsage })[tab](); }
+        if (!loaded[tab]) { loaded[tab] = true; ({ people: loadPeople, company: loadCompany, usage: loadUsage, voice: loadVoice })[tab](); }
       }
       window.addEventListener("hashchange", selectTab);
 
@@ -231,6 +252,35 @@
           $("pName").value = ""; $("pEmail").value = "";
           renderAll(d.users || []);
         } catch (e) { A.show($("personMsg"), "error", e.message); }
+        finally { btn.disabled = false; }
+      });
+
+      // Voice
+      function showVoice(d) {
+        $("voiceState").textContent = d.enabled ? "On. Key ending " + (d.keyLast4 || "????") + ", voice " + d.voiceId + "." : "Off. Add an ElevenLabs key to turn on the Advisor voice.";
+        $("vVoice").value = d.voiceId || ""; $("vModel").value = d.ttsModel || "";
+        $("removeVoiceBtn").hidden = !d.enabled; $("testVoiceBtn").hidden = !d.enabled;
+      }
+      async function loadVoice() { try { showVoice(await A.call("/api/admin/voice")); } catch (e) { fail(e); } }
+      $("voiceForm").addEventListener("submit", async function (ev) {
+        ev.preventDefault();
+        var btn = $("saveVoiceBtn"); btn.disabled = true; A.clear($("voiceMsg"));
+        try { var d = await A.call("/api/admin/voice", "POST", { apiKey: $("vKey").value, voiceId: $("vVoice").value, ttsModel: $("vModel").value }); $("vKey").value = ""; showVoice(d); A.show($("voiceMsg"), "ok", "Saved."); }
+        catch (e) { A.show($("voiceMsg"), "error", e.message); }
+        finally { btn.disabled = false; }
+      });
+      $("removeVoiceBtn").addEventListener("click", async function () {
+        try { showVoice(await A.call("/api/admin/voice", "POST", { removeKey: true })); A.show($("voiceMsg"), "ok", "Key removed. The Advisor now uses the browser voice."); }
+        catch (e) { A.show($("voiceMsg"), "error", e.message); }
+      });
+      $("testVoiceBtn").addEventListener("click", async function () {
+        var btn = $("testVoiceBtn"); btn.disabled = true; A.clear($("voiceMsg"));
+        try {
+          var res = await fetch("/api/advisor/speak", { method: "POST", credentials: "include", headers: { "content-type": "application/json" }, body: JSON.stringify({ text: "This is the Part 21 Advisor. Evaluations are due within sixty days of discovery, under ten C F R twenty one point twenty one, a, one." }) });
+          if (!res.ok) throw new Error((await res.json().catch(function () { return {}; })).error || "Voice failed.");
+          var url = URL.createObjectURL(await res.blob()); var player = new Audio(url); await player.play();
+          A.show($("voiceMsg"), "ok", "Playing.");
+        } catch (e) { A.show($("voiceMsg"), "error", e.message); }
         finally { btn.disabled = false; }
       });
 
