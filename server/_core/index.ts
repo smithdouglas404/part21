@@ -700,7 +700,14 @@ async function startServer() {
   app.get("/api/documents", async (req, res) => res.json({ documents: await listControlledDocuments({ auditId: typeof req.query.auditId === "string" ? req.query.auditId : undefined }) }));
   app.post("/api/documents", async (req, res) => {
     const principal = requireWritePrincipal();
-    await requireArea("documents", "write");
+    // Adding a document is allowed to anyone who may change documents or evidence, and to anyone
+    // who may report a Part 21 observation (shop floor photos). New documents start as
+    // pending review; approving or reviewing them still needs document-control rights.
+    try { await requireArea("documents", "write"); } catch (error) {
+      const { can } = await import("../../shared/part21-roles");
+      const evidenceWriter = await requireArea("evidence", "write").then(() => true, () => false);
+      if (!evidenceWriter && !can(principal.roleIds, "observation.submit")) throw error;
+    }
     res.json(await registerControlledDocument({ ...(req.body ?? {}), actor: principal.id }));
   });
   app.post("/api/documents/:documentId/cybersecurity-review", async (req, res) => {

@@ -2,7 +2,7 @@ import { AsyncLocalStorage } from "node:async_hooks";
 import crypto from "node:crypto";
 import type { Request, Response, NextFunction } from "express";
 import { sdk } from "./_core/sdk";
-import { getDomainRecord, listDomainRecords, upsertDomainRecord } from "./domain-store";
+import { getDomainRecord, getRetainedRecord, listDomainRecords, upsertDomainRecord } from "./domain-store";
 import { appendAssuranceEvent } from "./event-store";
 
 export type AssurancePrincipal = {
@@ -127,8 +127,9 @@ export async function issueAccessGrant(input: Omit<AuditAccessGrant, "id" | "iss
   }
   if (input.qualificationEvidenceId) {
     if (!input.personId || !input.qualifiedUntil || !Number.isFinite(Date.parse(input.qualifiedUntil)) || Date.parse(input.qualifiedUntil) <= Date.now()) throw new AssuranceAccessError("Qualification requires a named actual person and a future expiry.", 400);
-    const evidence = await getDomainRecord<any>("evidence", input.qualificationEvidenceId);
-    const asset = evidence ? null : await getDomainRecord<any>("attachment", input.qualificationEvidenceId);
+    // Evidence belongs to an audit, so look it up by its unique ID (the audit is not known yet).
+    const evidence = await getRetainedRecord<any>("evidence", input.qualificationEvidenceId);
+    const asset = evidence ? null : await getRetainedRecord<any>("attachment", input.qualificationEvidenceId);
     if (!evidence && !asset) throw new AssuranceAccessError("Qualification evidence must reference an existing retained record.", 404);
   }
   const grant: AuditAccessGrant = { ...input, id: `GRANT-${crypto.randomUUID()}`, active: true, issuedBy: principal.id, issuedAt: new Date().toISOString() };

@@ -62,10 +62,15 @@ export async function caseWorkView(auditId: string, caseId: string, principal: A
   const facts = envelope.payload;
   const { calendar } = await loadCalendarPolicy();
   const revisions = await listDomainRecordRevisions<CaseFactsExtended>(PART21_CASE_RECORD, caseId, auditId);
+  const names = new Map<string, string>();
+  for (const r of revisions as any[]) for (const s of r.payload?.signoffs ?? []) if (s.by && s.actor) names.set(s.by, s.actor);
+  if (envelope.payload.evaluationDraft?.updatedBy) names.set(String((envelope.payload as any).evaluationDraftUpdatedById ?? ""), envelope.payload.evaluationDraft.updatedBy);
+  names.set(principal.id, principal.actor);
   const history = revisions.map((r: any) => ({
     revision: r.revision,
     at: r.recordedAt,
-    by: r.recordedBy,
+    by: names.get(r.recordedBy) ?? r.recordedBy,
+    byId: r.recordedBy,
     evaluationRevision: r.payload.evaluationDraft?.revision ?? null,
     basis: r.payload.evaluationDraft?.basis ?? null,
     outcome: r.payload.evaluationDraft?.outcome ?? r.payload.evaluation?.outcome ?? null,
@@ -252,7 +257,7 @@ export async function screenObservation(input: { auditId: string; observationId:
   if (!envelope) throw new AssuranceAccessError("Observation not found in this audit.", 404);
   if (envelope.payload.status !== "draft") throw new AssuranceAccessError(`This observation was already screened into case ${envelope.payload.caseId}.`, 409);
   const { createPart21CaseRecord } = await import("./part21-case");
-  const evidence = Array.isArray(input.evidence) && input.evidence.length ? input.evidence as any[] : envelope.payload.documentIds.map(id => ({ id, kind: "document" }));
+  const evidence = Array.isArray(input.evidence) && input.evidence.length ? input.evidence as any[] : [{ id: envelope.payload.id, kind: "observation" }, ...envelope.payload.documentIds.map(id => ({ id, kind: "document" }))];
   const created = await createPart21CaseRecord({ auditId: input.auditId, title: text(input.title, 300), documentedAt: String(input.documentedAt ?? ""), basis: text(input.basis, 4000), reviewerPersonId: String(input.reviewerPersonId ?? ""), evidence }, principal);
   const observation = { ...envelope.payload, status: "screened" as const, caseId: created.caseId };
   await writeDomainRecordWithEvent(

@@ -12,7 +12,7 @@ export const PART21_CASE_RECORD = "part21_case";
 const DECISION_GATES: Part21GateId[] = ["applicability", "discovery", "evaluation", "interim", "reportability", "closure"];
 const STRONG_GATES: Part21GateId[] = ["reportability", "closure"];
 
-export type EvidenceRef = { id: string; kind: "evidence" | "attachment" | "document"; note?: string };
+export type EvidenceRef = { id: string; kind: "evidence" | "attachment" | "document" | "observation"; note?: string };
 export type Part21CaseFacts = {
   caseId: string; auditId: string; title: string; findingId?: string; productId?: string;
   applicability?: { outcome: "in_scope" | "out_of_scope" | "unknown"; basis: string; decidedAt: string; decisionId: string; reviewerPersonId: string; evidence: EvidenceRef[] };
@@ -49,7 +49,8 @@ async function requireEvidence(auditId: string, refs: unknown): Promise<Evidence
     const ref = raw as EvidenceRef;
     const id = required(ref?.id, "evidence.id");
     const kind = ref.kind ?? "evidence";
-    if (!["evidence", "attachment", "document"].includes(kind)) throw new Error(`Unsupported evidence kind ${String(kind)}.`);
+    // A documented observation from the floor is itself evidence of what was seen and when.
+    if (!["evidence", "attachment", "document", "observation"].includes(kind)) throw new Error(`Unsupported evidence kind ${String(kind)}.`);
     const recordType = kind === "attachment" ? "kanban_attachment" : kind;
     const record = await getDomainRecordScoped<Record<string, unknown>>(recordType, id, auditId);
     if (!record) throw new Error(`Evidence ${id} does not exist in audit ${auditId}.`);
@@ -311,7 +312,7 @@ export async function createPart21CaseRecord(input: { auditId: string; caseId?: 
     discovery: { documentedAt: isoInstant(input.documentedAt, "documentedAt"), basis: required(input.basis, "basis"), decisionId: `P21D-${crypto.randomUUID()}`, reviewerPersonId: String(reviewer.id ?? input.reviewerPersonId), evidence },
     transmissions: [], holds: [], createdBy: principal.actor, createdAt: now, updatedAt: now,
   };
-  await upsertDomainRecord({ recordType: PART21_CASE_RECORD, recordId: caseId, auditId, payload: facts as unknown as Record<string, unknown> });
+  await upsertDomainRecord({ recordType: PART21_CASE_RECORD, recordId: caseId, auditId, payload: facts as unknown as Record<string, unknown> }, { expectedRevision: 0, actor: principal.id, createOnly: true });
   await appendAssuranceEvent({ type: "part21_case_opened", actor: principal.actor, auditId, entityId: caseId, payload: { documentedAt: facts.discovery!.documentedAt, reviewerPersonId: facts.discovery!.reviewerPersonId, evidenceIds: evidence.map(ref => ref.id), clockBasis: "discovery fact recorded; audit start does not start the clock" } });
   return { ok: true, caseId, facts };
 }
