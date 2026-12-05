@@ -257,7 +257,7 @@ function CaseFlow({ auditId, caseId, revision }: { auditId: string; caseId: stri
   return (
     <p className={`cw-flow ${f.status}`}>
       <strong>Dify flow</strong> · {text}
-      {f.runId && f.difyUrl && <> · <a href={`${f.difyUrl}/apps`} target="_blank" rel="noreferrer">open in Dify</a></>}
+      {f.runId && f.difyLogsUrl && <> · <a href={f.difyLogsUrl} target="_blank" rel="noreferrer">see the run in Dify</a></>}
     </p>
   );
 }

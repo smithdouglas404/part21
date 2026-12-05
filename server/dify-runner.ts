@@ -210,5 +210,5 @@ export async function caseFlowStatus(auditId: string, caseId: string) {
   if (!envelope) return null;
   const { formToken: _hidden, ...rest } = envelope.payload;
   const caseGroup = await currentGroup(auditId, caseId).catch(() => null);
-  return { ...rest, caseGroup, inStep: rest.status === "finished" ? caseGroup === "done" : rest.status === "waiting" ? rest.waitingFor === caseGroup : false, difyUrl: (process.env.DIFY_PUBLIC_URL ?? "").replace(/\/$/, "") || null };
+  return { ...rest, caseGroup, inStep: rest.status === "finished" ? caseGroup === "done" : rest.status === "waiting" ? rest.waitingFor === caseGroup : false, difyUrl: (process.env.DIFY_PUBLIC_URL ?? "").replace(/\/$/, "") || null, difyLogsUrl: process.env.DIFY_PUBLIC_URL && process.env.DIFY_FLOW_APP_ID ? `${process.env.DIFY_PUBLIC_URL.replace(/\/$/, "")}/app/${process.env.DIFY_FLOW_APP_ID}/logs` : null };
 }
