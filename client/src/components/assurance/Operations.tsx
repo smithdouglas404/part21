@@ -255,7 +255,7 @@ function OperationForm({
                 {type === "checklist" && field.key === "lines" && (
                   <button
                     type="button"
-                    className="ghost-button"
+                    className="ghost-button checklist-template-button"
                     onClick={() => setValues(previous => ({
                       ...previous,
                       title: previous.title || "Part 21 supplier audit checklist",

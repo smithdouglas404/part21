@@ -3289,3 +3289,4 @@
 .demo-outcome { color: #f5d79a; }
 .industry-option input[type="radio"] { flex: none; width: 15px; height: 15px; margin: 2px 0 0; padding: 0; border: 0; background: none; }
 .profile-role-option input[type="radio"] { flex: none; width: 15px; height: 15px; padding: 0; }
+.checklist-template-button { display: inline-flex; width: auto; max-width: 100%; margin-top: 8px; white-space: normal; text-align: left; line-height: 1.35; }

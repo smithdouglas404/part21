@@ -131,6 +131,11 @@ export function computePart21Schedule(facts: Part21CaseFacts, calendar: Declared
       : branch.id === "supplier-notification" ? facts.supplier?.determinedAt ?? null
       : facts.officerReceipt?.receivedAt ?? null;
     const base = { id: branch.id, label: branch.label, citation: branch.citation, citationTitle: branch.citationTitle, triggerFact: branch.triggerFact, gateId: branch.gateId };
+    // An evaluation that found nothing reportable ends the notification path.
+    if (!triggerAt && facts.evaluation?.outcome === "not_reportable" && ["officer-notification", "nrc-initial", "nrc-written"].includes(branch.id)) {
+      rows.push({ ...base, triggerAt: null, dueAt: null, localDue: null, status: "not_required", explanation: "The evaluation found no reportable defect or failure to comply, so no officer notice or NRC notification is required.", daysRemaining: null });
+      continue;
+    }
     if (!triggerAt) {
       const conditional = branch.conditional || branch.id === "officer-notification";
       rows.push({ ...base, triggerAt: null, dueAt: null, localDue: null, status: conditional ? "not_required" : "waiting_on_trigger", explanation: conditional ? "No recorded fact makes this branch applicable yet." : `Waiting for: ${branch.triggerFact}.`, daysRemaining: null });
@@ -168,7 +173,8 @@ export function computePart21Schedule(facts: Part21CaseFacts, calendar: Declared
     const status: ScheduleRow["status"] = satisfiedAt
       ? (Date.parse(satisfiedAt) > dueMs ? "satisfied_late" : "satisfied")
       : now > dueMs ? "overdue" : daysRemaining <= 5 ? "due_soon" : "open";
-    const lateBy = satisfiedAt && status === "satisfied_late" ? Math.ceil((Date.parse(satisfiedAt) - dueMs) / 86400000) : null;
+    // Days late in calendar dates, so 3 October to 11 October reads as 8 days.
+    const lateBy = satisfiedAt && status === "satisfied_late" ? Math.max(1, Math.round((Date.parse(satisfiedAt.slice(0, 10)) - Date.parse(due.dueAt.slice(0, 10))) / 86400000)) : null;
     rows.push({ ...base, triggerAt, dueAt: due.dueAt, localDue: due.localDue, status, explanation: lateBy ? `Completed ${lateBy} day${lateBy === 1 ? "" : "s"} after the deadline. ${due.explanation ?? ""}`.trim() : due.explanation, daysRemaining });
   }
   return rows;

@@ -74,7 +74,7 @@
 @media (max-width: 640px) {
   .advisor-launcher { right: 12px; bottom: 12px; padding: 12px 14px; }
   .advisor-launcher span { display: none; }
-  .advisor-panel, .advisor-panel.expanded { right: 0; bottom: 0; width: 100vw; height: 100dvh; border-radius: 0; border: 0; }
+  .advisor-panel, .advisor-panel.expanded { left: 0; right: 0; top: 0; bottom: 0; width: auto; height: auto; border-radius: 0; border: 0; }
   .advisor-expand { display: none !important; }
 }
 @media (prefers-reduced-motion: reduce) { .advisor-level { transition: none; } }

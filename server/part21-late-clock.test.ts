@@ -9,7 +9,9 @@ describe("late and missed Part 21 steps are never shown as satisfied", () => {
   it("an evaluation finished on day 68 is satisfied late, and the missing interim report is missed", () => {
     const facts = { ...base, discovery, evaluation: { completedAt: "2025-10-11T15:00:00.000Z", outcome: "not_reportable" as const, basis: "b", decisionId: "d", reviewerPersonId: "p", evidence: [] } };
     expect(row(facts, "evaluation").status).toBe("satisfied_late");
-    expect(row(facts, "evaluation").explanation).toMatch(/after the deadline/);
+    expect(row(facts, "evaluation").explanation).toMatch(/^Completed 8 days after the deadline/);
+    expect(row(facts, "nrc-initial").status).toBe("not_required");
+    expect(row(facts, "nrc-written").status).toBe("not_required");
     expect(row(facts, "interim-report").status).toBe("missed");
   });
   it("an evaluation finished within 60 days makes the interim report not required", () => {
