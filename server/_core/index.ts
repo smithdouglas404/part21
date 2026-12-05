@@ -456,6 +456,10 @@ async function startServer() {
   app.post("/api/admin/ai-providers/test", async (_req, res) => {
     try {
       requireAdministrator(requireWritePrincipal());
+      const providers = await listAiProviders();
+      if (!providers.configs.some(config => config.isDefault && config.keySaved)) {
+        return res.status(400).json({ ok: false, error: "No provider key is in use yet. Add a key below first." });
+      }
       const started = Date.now();
       const result: any = await invokeLLM({ messages: [{ role: "user", content: "Reply with exactly: Part 21 AI connection OK" }], maxTokens: 20 } as any);
       res.json({ ok: true, reply: result?.choices?.[0]?.message?.content ?? null, model: result?.model ?? null, usage: result?.usage ?? null, ms: Date.now() - started });
