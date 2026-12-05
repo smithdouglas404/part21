@@ -1,4 +1,6 @@
-import { nasikoConfigured, nasikoRouterBase, nasikoRouterToken } from "./nasiko";
+import { completeViaNasiko, nasikoConfigured, type Person } from "./nasiko";
+import { currentPrincipal } from "../access-control";
+import { getUserByOpenId } from "../ai-accounts";
 
 export type Role = "system" | "user" | "assistant" | "tool" | "function";
 
@@ -68,6 +70,8 @@ export type InvokeParams = {
   response_format?: ResponseFormat;
   model?: string;
   thinking?: Record<string, unknown>;
+  /** Label recorded in the AI usage ledger (e.g. "grounded-question"). */
+  feature?: string;
   reasoning?: Record<string, unknown>;
 };
 
@@ -212,8 +216,6 @@ const normalizeToolChoice = (
   return toolChoice;
 };
 
-const platformApiBase = () => nasikoRouterBase();
-const resolveApiUrl = () => `${platformApiBase()}/chat/completions`;
 
 const assertApiKey = () => {
   if (!nasikoConfigured()) {
@@ -399,52 +401,15 @@ export async function invokeLLM(params: InvokeParams): Promise<InvokeResult> {
     payload.response_format = normalizedResponseFormat;
   }
 
-  const response = await fetchWithBackoff(resolveApiUrl(), {
-    method: "POST",
-    headers: {
-      "content-type": "application/json",
-      authorization: `Bearer ${await nasikoRouterToken()}`,
-    },
-    body: JSON.stringify(payload),
-  });
-
-  if (!response.ok) {
-    const errorText = await response.text();
-    throw new Error(
-      `LLM invoke failed: ${response.status} ${response.statusText} – ${errorText}`
-    );
-  }
-
-  return (await response.json()) as InvokeResult;
+  return (await completeViaNasiko(payload, await currentPerson(), params.feature ?? "ai")) as InvokeResult;
 }
 
-export type ModelInfo = {
-  id: string;
-  object: string;
-  created: number;
-  owned_by: string;
-};
-
-export type ModelsResponse = {
-  object: string;
-  data: ModelInfo[];
-};
-
-export async function listLLMModels(): Promise<ModelsResponse> {
-  assertApiKey();
-
-  const url = `${platformApiBase()}/models`;
-
-  const response = await fetchWithBackoff(url, {
-    headers: { authorization: `Bearer ${await nasikoRouterToken()}` },
-  });
-
-  if (!response.ok) {
-    const errorText = await response.text();
-    throw new Error(
-      `List LLM models failed: ${response.status} ${response.statusText} – ${errorText}`
-    );
-  }
-
-  return (await response.json()) as ModelsResponse;
+/** The signed-in person making this call, or null for background work. */
+async function currentPerson(): Promise<Person | null> {
+  let principal;
+  try { principal = currentPrincipal(); } catch { return null; }
+  if (!principal?.id || principal.id === "read-only-visitor") return null;
+  const user = await getUserByOpenId(principal.id).catch(() => null);
+  return { principalId: principal.id, actor: user?.name || principal.actor, email: user?.email ?? null };
 }
+

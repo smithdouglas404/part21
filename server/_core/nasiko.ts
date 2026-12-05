@@ -1,86 +1,96 @@
-// Nasiko connection: every model call in Part 21 goes through the self-hosted
-// Nasiko LLM router. Provider keys (Anthropic, OpenAI, Gemini, ...) are entered
-// by an administrator in Nasiko and stored encrypted there; this application
-// never holds a provider key. Nasiko attributes tokens and cost to this agent.
+// Nasiko integration.
 //
-// Service settings (Railway references to the nasiko service, not provider keys):
-//   NASIKO_URL               internal base URL of the Nasiko server
-//   NASIKO_AGENT_JWT_SECRET  Nasiko's AGENT_JWT_SECRET, used to sign router tokens
-//   NASIKO_ADMIN_USERNAME / NASIKO_ADMIN_PASSWORD  service login used once to
-//                            register this app as an external agent
-//   PART21_PUBLIC_URL        this app's public URL (where Nasiko reads the agent card)
+// Every model call in Part 21 goes through Nasiko the way Nasiko expects an
+// agent's work to arrive:
+//   1. Part 21 sends the request to Nasiko's orchestrator *as the signed-in
+//      person* (each person has their own Nasiko account), naming the Part 21
+//      agent. Nasiko records a flow for that person.
+//   2. Nasiko dispatches the request to Part 21's A2A endpoint (/a2a) with the
+//      flow's W3C `traceparent`.
+//   3. Part 21's agent calls Nasiko's LLM router with that `traceparent`, so the
+//      call runs on that person's own provider key and is billed to them.
+// When a person has no key of their own and the administrator has switched on
+// the company key, step 1 is sent as the company service account instead.
+// Part 21 also writes each call to its own ledger for chargeback.
+//
+// Service settings (Railway references to the nasiko service, never provider keys):
+//   NASIKO_URL, NASIKO_AGENT_JWT_SECRET, NASIKO_ADMIN_USERNAME, NASIKO_ADMIN_PASSWORD,
+//   NASIKO_A2A_CREDENTIAL (what Nasiko must present on /a2a), PART21_PUBLIC_URL.
+import crypto from "node:crypto";
 import type { Express } from "express";
 import { SignJWT } from "jose";
-
-type Identity = { agentId: string; ownerId: string };
-let identity: Identity | null = null;
-let pending: Promise<Identity> | null = null;
+import { getAiAccount, getCompanyFallback, markAgentGranted, recordUsage, saveAiAccount } from "../ai-accounts";
 
 const baseUrl = () => (process.env.NASIKO_URL ?? "").replace(/\/$/, "");
 const publicUrl = () => (process.env.PART21_PUBLIC_URL ?? "").replace(/\/$/, "");
+const a2aCredential = () => process.env.NASIKO_A2A_CREDENTIAL ?? "";
 
 export function nasikoConfigured() {
-  return Boolean(baseUrl() && process.env.NASIKO_AGENT_JWT_SECRET && process.env.NASIKO_ADMIN_USERNAME && process.env.NASIKO_ADMIN_PASSWORD && publicUrl());
+  return Boolean(baseUrl() && process.env.NASIKO_AGENT_JWT_SECRET && process.env.NASIKO_ADMIN_USERNAME && process.env.NASIKO_ADMIN_PASSWORD && a2aCredential() && publicUrl());
 }
 
-export function nasikoRouterBase() {
-  return `${baseUrl()}/v1`;
-}
+const httpError = (message: string, status: number) => Object.assign(new Error(message), { status });
 
 async function readJson(response: Response) {
   const text = await response.text();
   try { return JSON.parse(text); } catch { return { raw: text.slice(0, 500) }; }
 }
 
-async function register(): Promise<Identity> {
-  const login = await fetch(`${baseUrl()}/api/auth/login`, {
-    method: "POST",
-    headers: { "content-type": "application/json" },
-    body: JSON.stringify({ username: process.env.NASIKO_ADMIN_USERNAME, password: process.env.NASIKO_ADMIN_PASSWORD }),
-  });
-  const session = await readJson(login);
-  if (!login.ok || !session?.token || !session?.user_id) {
-    throw new Error(`Nasiko login failed (${login.status})`);
-  }
-  const added = await fetch(`${baseUrl()}/api/agents/external`, {
-    method: "POST",
+// ── Nasiko sessions ─────────────────────────────────────────────────────────
+type Session = { token: string; userId: string; expiresAt: number };
+const sessions = new Map<string, Session>();
+
+async function login(cacheKey: string, body: Record<string, string>): Promise<Session> {
+  const cached = sessions.get(cacheKey);
+  if (cached && cached.expiresAt > Date.now() + 60_000) return cached;
+  const response = await fetch(`${baseUrl()}/api/auth/login`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
+  const data = await readJson(response);
+  if (!response.ok || !data?.token) throw httpError(`Nasiko sign-in failed (${response.status}).`, 502);
+  const session = { token: String(data.token), userId: String(data.user_id), expiresAt: Date.now() + Number(data.expires_in ?? 3600) * 1000 };
+  sessions.set(cacheKey, session);
+  return session;
+}
+
+const serviceSession = () => login("__service__", { username: process.env.NASIKO_ADMIN_USERNAME!, password: process.env.NASIKO_ADMIN_PASSWORD! });
+
+async function api(session: Session, path: string, init: { method?: string; body?: unknown } = {}) {
+  const response = await fetch(`${baseUrl()}${path}`, {
+    method: init.method ?? "GET",
     headers: { "content-type": "application/json", authorization: `Bearer ${session.token}` },
-    body: JSON.stringify({ url: `${publicUrl()}/.well-known/agent-card.json` }),
+    body: init.body === undefined ? undefined : JSON.stringify(init.body),
   });
-  const body = await readJson(added);
-  const agentId = body?.data?.agent_id;
-  if (!added.ok || !agentId) {
-    throw new Error(`Nasiko agent registration failed (${added.status}): ${JSON.stringify(body).slice(0, 300)}`);
+  const body = await readJson(response);
+  if (!response.ok) {
+    const message = typeof body?.message === "string" ? body.message : typeof body?.error === "string" ? body.error : typeof body?.detail === "string" ? body.detail : `Nasiko request failed (${response.status})`;
+    throw httpError(message, response.status >= 500 ? 502 : response.status === 409 ? 409 : 400);
   }
-  console.log(`[Nasiko] registered as agent ${agentId} (${body?.data?.created ? "new" : "existing"})`);
-  return { agentId: String(agentId), ownerId: String(session.user_id) };
+  return body;
+}
+
+// ── the Part 21 agent's identity in Nasiko ──────────────────────────────────
+type Identity = { agentId: string; ownerId: string };
+let identity: Identity | null = null;
+let pendingIdentity: Promise<Identity> | null = null;
+
+async function register(): Promise<Identity> {
+  const session = await serviceSession();
+  const added = await api(session, "/api/agents/external", { method: "POST", body: { url: `${publicUrl()}/.well-known/agent-card.json` } });
+  const agentId = String(added?.data?.agent_id ?? "");
+  if (!agentId) throw new Error("Nasiko did not return an agent id.");
+  // Nasiko presents this credential on every call it makes to /a2a.
+  await api(session, `/api/agents/${agentId}/credential`, { method: "PUT", body: { value: a2aCredential() } });
+  console.log(`[Nasiko] Part 21 agent ${agentId} registered (${added?.data?.created ? "new" : "existing"}), status ${added?.data?.status}`);
+  return { agentId, ownerId: session.userId };
 }
 
 async function ensureIdentity(): Promise<Identity> {
   if (identity) return identity;
-  if (!pending) {
-    pending = register()
-      .then(value => (identity = value))
-      .finally(() => { pending = null; });
+  if (!pendingIdentity) {
+    pendingIdentity = register().then(value => (identity = value)).finally(() => { pendingIdentity = null; });
   }
-  return pending;
+  return pendingIdentity;
 }
 
-/** A short-lived router token naming this app as the calling agent. */
-export async function nasikoRouterToken(): Promise<string> {
-  if (!nasikoConfigured()) {
-    throw new Error("AI is not connected: the Nasiko service settings are missing on this server.");
-  }
-  const { agentId, ownerId } = await ensureIdentity();
-  const secret = new TextEncoder().encode(process.env.NASIKO_AGENT_JWT_SECRET!);
-  return new SignJWT({ agent_id: agentId, owner_id: ownerId })
-    .setProtectedHeader({ alg: "HS256", typ: "JWT" })
-    .setIssuedAt()
-    .setExpirationTime("15m")
-    .sign(secret);
-}
-
-/** Registers with Nasiko soon after boot (retrying), so the link is live before the first AI call. */
 function connectInBackground(attempt = 1) {
   if (!nasikoConfigured()) {
     console.warn("[Nasiko] not configured; AI features stay off until the Nasiko service settings are present");
@@ -98,9 +108,248 @@ export function nasikoStatus() {
   return { configured: nasikoConfigured(), connected: Boolean(identity), agentId: identity?.agentId ?? null };
 }
 
-/** The A2A agent card Nasiko reads when registering this application. */
+async function routerToken(): Promise<string> {
+  const { agentId, ownerId } = await ensureIdentity();
+  return new SignJWT({ agent_id: agentId, owner_id: ownerId })
+    .setProtectedHeader({ alg: "HS256", typ: "JWT" })
+    .setIssuedAt()
+    .setExpirationTime("15m")
+    .sign(new TextEncoder().encode(process.env.NASIKO_AGENT_JWT_SECRET!));
+}
+
+// ── per-person Nasiko accounts ──────────────────────────────────────────────
+export type Person = { principalId: string; actor: string; email: string | null };
+
+const usernameFor = (person: Person) => {
+  const base = (person.email ?? person.actor ?? "user").split("@")[0].toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "").slice(0, 24) || "user";
+  return `p21-${base}-${crypto.createHash("sha256").update(person.principalId).digest("hex").slice(0, 6)}`;
+};
+
+/** The person's own Nasiko account, created (and given access to the Part 21 agent) on first use. */
+export async function ensurePersonAccount(person: Person) {
+  let account = await getAiAccount(person.principalId);
+  if (!account) {
+    const service = await serviceSession();
+    const email = person.email ?? `${usernameFor(person)}@part21.invalid`;
+    const created = await api(service, "/api/users", { method: "POST", body: { username: usernameFor(person), email, display_name: person.actor, role: "member" } });
+    const data = created?.data ?? created;
+    if (!data?.access_key || !data?.access_secret || !data?.id) throw new Error("Nasiko did not return the new account's credentials.");
+    await saveAiAccount({ principalId: person.principalId, email: person.email, nasikoUserId: String(data.id), accessKey: String(data.access_key), accessSecret: String(data.access_secret) });
+    account = await getAiAccount(person.principalId);
+    if (!account) throw new Error("The AI account could not be saved.");
+  }
+  if (!account.agentGranted) {
+    const { agentId } = await ensureIdentity();
+    const service = await serviceSession();
+    try {
+      await api(service, `/api/agents/${agentId}/grants/users`, { method: "POST", body: { user_id: account.nasikoUserId } });
+    } catch (error) {
+      if ((error as any)?.status !== 409) throw error;
+    }
+    await markAgentGranted(person.principalId);
+  }
+  return account;
+}
+
+const personSession = async (person: Person) => {
+  const account = await ensurePersonAccount(person);
+  return login(`person:${person.principalId}`, { access_key: account.accessKey, access_secret: account.accessSecret });
+};
+
+// ── provider keys and model configs ─────────────────────────────────────────
+export const SUPPORTED_PROVIDERS = ["anthropic", "openai", "gemini"] as const;
+type ConfigRow = { id: string; name: string; provider: string; model: string | null; api_key_secret_name: string | null; is_default: boolean; updated_at?: string };
+type Catalog = Record<string, { model: string; inputPer1M: number | null; outputPer1M: number | null }[]>;
+
+const toConfigs = (body: any): ConfigRow[] => (Array.isArray(body?.data) ? body.data : Array.isArray(body?.data?.items) ? body.data.items : []);
+
+let catalogCache: { at: number; models: Catalog } | null = null;
+export async function modelCatalog(): Promise<Catalog> {
+  if (catalogCache && Date.now() - catalogCache.at < 6 * 3600_000) return catalogCache.models;
+  const catalog = await api(await serviceSession(), "/api/llm-router/providers");
+  const groups: any[] = Array.isArray(catalog?.data) ? catalog.data : [];
+  const models: Catalog = {};
+  for (const provider of SUPPORTED_PROVIDERS) {
+    const group = groups.find(g => g.provider === provider || (provider === "gemini" && g.provider === "google"));
+    models[provider] = (group?.models ?? [])
+      .filter((m: any) => typeof m.model === "string")
+      .map((m: any) => ({ model: m.model, inputPer1M: m.input_price_per_1m ?? null, outputPer1M: m.output_price_per_1m ?? null }))
+      .sort((a: any, b: any) => a.model.localeCompare(b.model));
+  }
+  catalogCache = { at: Date.now(), models };
+  return models;
+}
+
+function priceFor(models: Catalog, model: string | null) {
+  if (!model) return null;
+  for (const [provider, list] of Object.entries(models)) {
+    const hit = list.find(m => m.model === model) ?? list.find(m => model.startsWith(m.model) || m.model.startsWith(model));
+    if (hit) return { provider, ...hit };
+  }
+  return null;
+}
+
+async function keysFor(session: Session) {
+  const configs = toConfigs(await api(session, "/api/llm-configs"));
+  return configs.map(row => ({ id: row.id, name: row.name, provider: row.provider, model: row.model, keySaved: Boolean(row.api_key_secret_name), isDefault: row.is_default, updatedAt: row.updated_at ?? null }));
+}
+
+async function saveKey(session: Session, prefix: string, input: { provider: string; apiKey: string; model: string; makeDefault: boolean }) {
+  const provider = input.provider as (typeof SUPPORTED_PROVIDERS)[number];
+  if (!SUPPORTED_PROVIDERS.includes(provider)) throw httpError("Choose Anthropic, OpenAI or Gemini.", 400);
+  const apiKey = input.apiKey.trim();
+  if (apiKey.length < 20 || /\s/.test(apiKey)) throw httpError("That does not look like a complete API key.", 400);
+  const model = input.model.trim();
+  if (!model) throw httpError("Choose a model.", 400);
+  const name = `${prefix}-${provider}`;
+  const secretName = `PART21_${provider.toUpperCase()}_KEY_${Date.now()}`;
+  const existing = (await keysFor(session)).find(c => c.name === name);
+  let id = existing?.id ?? "";
+  if (existing) {
+    await api(session, `/api/llm-configs/${existing.id}`, { method: "PATCH", body: { provider, model, api_key_secret_name: secretName, secret_value: apiKey } });
+  } else {
+    const created = await api(session, "/api/llm-configs", { method: "POST", body: { name, provider, model, api_key_secret_name: secretName, secret_value: apiKey, is_default: input.makeDefault } });
+    id = String(created?.data?.id ?? "");
+  }
+  if (input.makeDefault && id) await api(session, `/api/llm-configs/${id}/default`, { method: "POST" });
+}
+
+const hasUsableKey = (configs: { keySaved: boolean; isDefault: boolean }[]) => configs.some(c => c.isDefault && c.keySaved);
+
+export async function myKeys(person: Person) {
+  const [configs, models, fallback] = await Promise.all([keysFor(await personSession(person)), modelCatalog(), getCompanyFallback()]);
+  const company = fallback ? hasUsableKey(await keysFor(await serviceSession())) : false;
+  return { configs, models, companyKeyAvailable: company };
+}
+export async function saveMyKey(person: Person, input: { provider: string; apiKey: string; model: string; makeDefault: boolean }) {
+  await saveKey(await personSession(person), "mine", input);
+  return myKeys(person);
+}
+export async function makeMyDefault(person: Person, id: string) {
+  await api(await personSession(person), `/api/llm-configs/${encodeURIComponent(id)}/default`, { method: "POST" });
+  return myKeys(person);
+}
+
+export async function companyKeys() {
+  const [configs, models, fallback] = await Promise.all([keysFor(await serviceSession()), modelCatalog(), getCompanyFallback()]);
+  return { configs, models, fallbackEnabled: fallback };
+}
+export async function saveCompanyKey(input: { provider: string; apiKey: string; model: string; makeDefault: boolean }) {
+  await saveKey(await serviceSession(), "company", input);
+  return companyKeys();
+}
+export async function makeCompanyDefault(id: string) {
+  await api(await serviceSession(), `/api/llm-configs/${encodeURIComponent(id)}/default`, { method: "POST" });
+  return companyKeys();
+}
+
+// ── the round trip: orchestrator → /a2a → router ────────────────────────────
+type Pending = { payload: Record<string, unknown>; result?: any; error?: string; resolve?: () => void; createdAt: number };
+const pending = new Map<string, Pending>();
+setInterval(() => {
+  const cutoff = Date.now() - 10 * 60_000;
+  for (const [id, item] of pending) if (item.createdAt < cutoff) pending.delete(id);
+}, 60_000).unref();
+
+export class AiUnavailableError extends Error {
+  status = 409;
+  constructor(message: string) { super(message); this.name = "AiUnavailableError"; }
+}
+
+/** Runs one chat-completions request through Nasiko on behalf of `person`. */
+export async function completeViaNasiko(payload: Record<string, unknown>, person: Person | null, feature: string): Promise<any> {
+  if (!nasikoConfigured()) throw new AiUnavailableError("AI is not connected on this server.");
+  const { agentId } = await ensureIdentity();
+
+  // Whose account starts the flow decides whose key pays.
+  let session: Session;
+  let paidBy: "personal" | "company";
+  const personal = person ? await personSession(person) : null;
+  if (personal && hasUsableKey(await keysFor(personal))) {
+    session = personal; paidBy = "personal";
+  } else if ((await getCompanyFallback()) && hasUsableKey(await keysFor(await serviceSession()))) {
+    session = await serviceSession(); paidBy = "company";
+  } else {
+    throw new AiUnavailableError("Add your AI key under My AI keys to use AI features.");
+  }
+
+  const requestId = crypto.randomUUID();
+  const item: Pending = { payload, createdAt: Date.now() };
+  const settled = new Promise<void>(resolve => { item.resolve = resolve; });
+  pending.set(requestId, item);
+
+  const principalId = person?.principalId ?? "system";
+  try {
+    const response = await fetch(`${baseUrl()}/api/orchestrator/a2a`, {
+      method: "POST",
+      headers: { "content-type": "application/json", authorization: `Bearer ${session.token}`, accept: "text/event-stream" },
+      body: JSON.stringify({
+        jsonrpc: "2.0",
+        id: requestId,
+        method: "message/send",
+        params: {
+          message: { kind: "message", messageId: crypto.randomUUID(), role: "user", contextId: crypto.randomUUID(), parts: [{ kind: "text", text: `part21-llm-request ${requestId}` }] },
+          metadata: { agent_id: agentId },
+        },
+      }),
+    });
+    const transcript = await response.text();
+    if (!response.ok) throw httpError(`Nasiko refused the request (${response.status}): ${transcript.slice(0, 300)}`, 502);
+    await Promise.race([settled, new Promise(resolve => setTimeout(resolve, 2_000))]);
+    if (item.error) throw httpError(item.error, 502);
+    if (!item.result) throw httpError(`Nasiko did not deliver the request to the Part 21 agent: ${transcript.slice(0, 300)}`, 502);
+
+    const result = item.result;
+    const models = await modelCatalog().catch(() => ({}) as Catalog);
+    const price = priceFor(models, result?.model ?? null);
+    const promptTokens = Number(result?.usage?.prompt_tokens ?? result?.usage?.input_tokens ?? 0);
+    const completionTokens = Number(result?.usage?.completion_tokens ?? result?.usage?.output_tokens ?? 0);
+    const cost = price && price.inputPer1M != null && price.outputPer1M != null ? (promptTokens * price.inputPer1M + completionTokens * price.outputPer1M) / 1_000_000 : null;
+    await recordUsage({ principalId, actor: person?.actor ?? "system", email: person?.email ?? null, feature, provider: price?.provider ?? null, model: result?.model ?? null, promptTokens, completionTokens, costUsd: cost, paidBy, succeeded: true });
+    return result;
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error);
+    await recordUsage({ principalId, actor: person?.actor ?? "system", email: person?.email ?? null, feature, provider: null, model: null, promptTokens: 0, completionTokens: 0, costUsd: null, paidBy, succeeded: false, error: message });
+    throw error;
+  } finally {
+    pending.delete(requestId);
+  }
+}
+
+// ── A2A endpoint Nasiko calls, and the agent card ───────────────────────────
+function messageText(params: any): string {
+  const parts: any[] = params?.message?.parts ?? [];
+  return parts.map(p => (typeof p?.text === "string" ? p.text : "")).join(" ");
+}
+
+async function runRouterCall(requestId: string, traceparent: string | undefined) {
+  const item = pending.get(requestId);
+  if (!item) return "unknown request";
+  try {
+    if (!traceparent) throw new Error("Nasiko did not forward a traceparent.");
+    const response = await fetch(`${baseUrl()}/v1/chat/completions`, {
+      method: "POST",
+      headers: { "content-type": "application/json", authorization: `Bearer ${await routerToken()}`, traceparent },
+      body: JSON.stringify(item.payload),
+    });
+    const body = await readJson(response);
+    if (!response.ok) {
+      const detail = typeof body?.detail === "string" ? body.detail : typeof body?.error?.message === "string" ? body.error.message : typeof body?.error === "string" ? body.error : JSON.stringify(body).slice(0, 300);
+      throw new Error(`Model call failed (${response.status}): ${detail}`);
+    }
+    item.result = body;
+    return "completed";
+  } catch (error) {
+    item.error = error instanceof Error ? error.message : String(error);
+    return "failed";
+  } finally {
+    item.resolve?.();
+  }
+}
+
 export function registerNasikoRoutes(app: Express) {
   connectInBackground();
+
   const card = (_req: unknown, res: any) => {
     const url = publicUrl();
     res.setHeader("cache-control", "no-store");
@@ -108,10 +357,12 @@ export function registerNasikoRoutes(app: Express) {
       name: "part21-assurance-os",
       description: "Part 21 Assurance OS: 10 CFR Part 21 deviation, evaluation and notification workflows with grounded AI assistance.",
       url: `${url}/a2a`,
-      version: "1.0.0",
+      version: "1.1.0",
       protocolVersion: "0.3.0",
       provider: { organization: "Part 21 Assurance OS", url },
-      capabilities: { streaming: false, pushNotifications: false },
+      capabilities: { streaming: true, pushNotifications: false },
+      securitySchemes: { bearer: { type: "http", scheme: "bearer" } },
+      security: [{ bearer: [] }],
       defaultInputModes: ["text/plain"],
       defaultOutputModes: ["text/plain"],
       skills: [
@@ -121,91 +372,27 @@ export function registerNasikoRoutes(app: Express) {
   };
   app.get("/.well-known/agent-card.json", card);
   app.get("/.well-known/agent.json", card);
-}
 
-// ── Administrator "AI providers" support ────────────────────────────────────
-// Keys are passed straight through to Nasiko's encrypted secret store and are
-// never written to this application's database, logs or responses.
+  app.get("/a2a", (_req, res) => res.json({ ok: true, agent: "part21-assurance-os" }));
+  app.post("/a2a", async (req: any, res: any) => {
+    const supplied = String(req.headers.authorization ?? "").replace(/^Bearer\s+/i, "");
+    const expected = a2aCredential();
+    const authorized = Boolean(expected) && supplied.length === expected.length && crypto.timingSafeEqual(Buffer.from(supplied), Buffer.from(expected));
+    const rpcId = req.body?.id ?? null;
+    if (!authorized) return res.status(401).json({ jsonrpc: "2.0", id: rpcId, error: { code: -32001, message: "Unauthorized" } });
 
-export const SUPPORTED_PROVIDERS = ["anthropic", "openai", "gemini"] as const;
-export type SupportedProvider = (typeof SUPPORTED_PROVIDERS)[number];
+    const method = String(req.body?.method ?? "");
+    const text = messageText(req.body?.params);
+    const match = /part21-llm-request ([0-9a-f-]{36})/.exec(text);
+    const outcome = match ? await runRouterCall(match[1], req.headers.traceparent as string | undefined) : "Part 21 answers AI requests from inside the application.";
+    const message = { kind: "message", role: "agent", messageId: crypto.randomUUID(), contextId: req.body?.params?.message?.contextId, parts: [{ kind: "text", text: outcome }] };
 
-let adminToken: { token: string; expiresAt: number } | null = null;
-
-async function adminSessionToken(): Promise<string> {
-  if (adminToken && adminToken.expiresAt > Date.now() + 60_000) return adminToken.token;
-  const login = await fetch(`${baseUrl()}/api/auth/login`, {
-    method: "POST",
-    headers: { "content-type": "application/json" },
-    body: JSON.stringify({ username: process.env.NASIKO_ADMIN_USERNAME, password: process.env.NASIKO_ADMIN_PASSWORD }),
+    if (/stream/i.test(method)) {
+      res.setHeader("content-type", "text/event-stream");
+      res.setHeader("cache-control", "no-cache");
+      res.write(`data: ${JSON.stringify({ jsonrpc: "2.0", id: rpcId, result: message })}\n\n`);
+      return res.end();
+    }
+    return res.json({ jsonrpc: "2.0", id: rpcId, result: message });
   });
-  const session = await readJson(login);
-  if (!login.ok || !session?.token) throw new Error(`Nasiko login failed (${login.status})`);
-  adminToken = { token: session.token, expiresAt: Date.now() + Number(session.expires_in ?? 3600) * 1000 };
-  return session.token;
-}
-
-async function nasikoApi(path: string, init: { method?: string; body?: unknown } = {}) {
-  if (!nasikoConfigured()) throw Object.assign(new Error("Nasiko is not connected on this server."), { status: 503 });
-  const token = await adminSessionToken();
-  const response = await fetch(`${baseUrl()}${path}`, {
-    method: init.method ?? "GET",
-    headers: { "content-type": "application/json", authorization: `Bearer ${token}` },
-    body: init.body === undefined ? undefined : JSON.stringify(init.body),
-  });
-  const body = await readJson(response);
-  if (!response.ok) {
-    const message = typeof body?.message === "string" ? body.message : typeof body?.error === "string" ? body.error : `Nasiko request failed (${response.status})`;
-    throw Object.assign(new Error(message), { status: response.status >= 500 ? 502 : 400 });
-  }
-  return body;
-}
-
-type ConfigRow = { id: string; name: string; provider: string; model: string | null; api_key_secret_name: string | null; is_default: boolean; updated_at?: string };
-
-export async function listAiProviders() {
-  const [configs, catalog] = await Promise.all([nasikoApi("/api/llm-configs"), nasikoApi("/api/llm-router/providers")]);
-  const rows: ConfigRow[] = Array.isArray(configs?.data) ? configs.data : Array.isArray(configs?.data?.items) ? configs.data.items : [];
-  const groups: any[] = Array.isArray(catalog?.data) ? catalog.data : [];
-  const models: Record<string, { model: string; inputPer1M: number | null; outputPer1M: number | null }[]> = {};
-  for (const provider of SUPPORTED_PROVIDERS) {
-    const group = groups.find(g => g.provider === provider || (provider === "gemini" && g.provider === "google"));
-    models[provider] = (group?.models ?? [])
-      .filter((m: any) => typeof m.model === "string")
-      .map((m: any) => ({ model: m.model, inputPer1M: m.input_price_per_1m ?? null, outputPer1M: m.output_price_per_1m ?? null }))
-      .sort((a: any, b: any) => a.model.localeCompare(b.model));
-  }
-  return {
-    connected: nasikoStatus().connected,
-    configs: rows.map(row => ({ id: row.id, name: row.name, provider: row.provider, model: row.model, keySaved: Boolean(row.api_key_secret_name), isDefault: row.is_default, updatedAt: row.updated_at ?? null })),
-    models,
-  };
-}
-
-export async function saveAiProviderKey(input: { provider: string; apiKey: string; model: string; makeDefault: boolean }) {
-  const provider = input.provider as SupportedProvider;
-  if (!SUPPORTED_PROVIDERS.includes(provider)) throw Object.assign(new Error("Choose Anthropic, OpenAI or Gemini."), { status: 400 });
-  const apiKey = input.apiKey.trim();
-  if (apiKey.length < 20 || /\s/.test(apiKey)) throw Object.assign(new Error("That does not look like a complete API key."), { status: 400 });
-  const model = input.model.trim();
-  if (!model) throw Object.assign(new Error("Choose a model."), { status: 400 });
-  const name = `part21-${provider}`;
-  // A fresh secret name on every save replaces the key without relying on in-place secret updates.
-  const secretName = `PART21_${provider.toUpperCase()}_KEY_${Date.now()}`;
-  const existing = (await listAiProviders()).configs.find(c => c.name === name);
-  let id: string;
-  if (existing) {
-    await nasikoApi(`/api/llm-configs/${existing.id}`, { method: "PATCH", body: { provider, model, api_key_secret_name: secretName, secret_value: apiKey } });
-    id = existing.id;
-  } else {
-    const created = await nasikoApi("/api/llm-configs", { method: "POST", body: { name, provider, model, api_key_secret_name: secretName, secret_value: apiKey, is_default: input.makeDefault } });
-    id = String(created?.data?.id ?? "");
-  }
-  if (input.makeDefault && id) await nasikoApi(`/api/llm-configs/${id}/default`, { method: "POST" });
-  return listAiProviders();
-}
-
-export async function makeAiProviderDefault(id: string) {
-  await nasikoApi(`/api/llm-configs/${encodeURIComponent(id)}/default`, { method: "POST" });
-  return listAiProviders();
 }

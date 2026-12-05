@@ -1,0 +1,193 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>People &amp; AI · Part 21 Assurance OS</title>
+  <link rel="stylesheet" href="/admin/ai-pages.css" />
+</head>
+<body>
+  <main>
+    <p class="brand">Part 21 Assurance OS · Administration</p>
+    <h1>People &amp; AI</h1>
+    <p class="lead">Add the people who use Part 21, choose whether a company key covers anyone without their own, and see who uses AI and what it costs.</p>
+    <nav class="tabs" aria-label="Sections">
+      <a href="#people" data-tab="people">People</a>
+      <a href="#company" data-tab="company">Company key</a>
+      <a href="#usage" data-tab="usage">Usage &amp; chargeback</a>
+      <a href="/">Back to the app</a>
+    </nav>
+    <div class="msg" id="pageError" role="alert"></div>
+
+    <div id="tab-people" hidden>
+      <section>
+        <h2>Add a person</h2>
+        <form id="personForm" novalidate>
+          <div class="grid2">
+            <div><label for="pName">Name</label><input id="pName" autocomplete="off" /></div>
+            <div><label for="pEmail">Email</label><input id="pEmail" type="email" autocomplete="off" /></div>
+          </div>
+          <label for="pRole">Application role</label>
+          <select id="pRole"><option value="user">User</option><option value="admin">Administrator</option></select>
+          <p class="hint">Audit access is granted separately under Access &amp; configuration administration.</p>
+          <div class="row" style="margin-top:16px"><button id="addPersonBtn" type="submit">Add and create invite link</button></div>
+          <div class="msg" id="personMsg" role="status"></div>
+          <div class="copy" id="inviteBox" hidden><input id="inviteLink" readonly /><button class="secondary" id="copyBtn" type="button">Copy</button></div>
+        </form>
+      </section>
+      <section>
+        <h2>People</h2>
+        <div class="table-wrap"><table id="peopleTable"><thead><tr><th>Name</th><th>Email</th><th>Role</th><th>Status</th><th>Last sign-in</th><th></th></tr></thead><tbody></tbody></table></div>
+        <div class="msg" id="peopleMsg" role="status"></div>
+        <div class="copy" id="reinviteBox" hidden><input id="reinviteLink" readonly /><button class="secondary" id="recopyBtn" type="button">Copy</button></div>
+      </section>
+    </div>
+
+    <div id="tab-company" hidden>
+      <section>
+        <h2>Company key</h2>
+        <p class="muted">Used only for people who have not added their own key, and only while the switch below is on. Every call is still recorded against the person who made it, marked company-paid.</p>
+        <label class="check"><input id="fallback" type="checkbox" /> Let people without their own key use the company key</label>
+        <div class="msg" id="fallbackMsg" role="status"></div>
+        <div id="configs" style="margin-top:14px"></div>
+      </section>
+      <section>
+        <h2>Add or replace the company key</h2>
+        <form id="form" novalidate>
+          <label for="provider">Provider</label>
+          <select id="provider"><option value="anthropic">Anthropic (Claude)</option><option value="openai">OpenAI</option><option value="gemini">Google Gemini</option></select>
+          <label for="apiKey">API key</label>
+          <input id="apiKey" type="password" autocomplete="off" spellcheck="false" placeholder="Paste the company key" />
+          <label for="model">Model</label>
+          <select id="model"></select>
+          <p class="hint" id="price"></p>
+          <label class="check"><input id="makeDefault" type="checkbox" checked /> Use this as the company key</label>
+          <div class="row" style="margin-top:18px"><button id="saveBtn" type="submit">Save company key</button></div>
+          <div class="msg" id="formMsg" role="status"></div>
+        </form>
+      </section>
+    </div>
+
+    <div id="tab-usage" hidden>
+      <section>
+        <div class="row" style="justify-content:space-between">
+          <h2 style="margin:0">Usage &amp; chargeback</h2>
+          <div class="row">
+            <label for="month" style="margin:0">Month</label>
+            <input id="month" type="month" style="width:auto" />
+            <a class="button secondary" id="csvLink" href="#">Download CSV</a>
+          </div>
+        </div>
+        <div class="stats" id="usageStats" style="margin-top:14px"></div>
+      </section>
+      <section>
+        <h2>By person</h2>
+        <div class="table-wrap"><table id="byPerson"><thead><tr><th>Person</th><th>Email</th><th>Paid by</th><th class="num">Calls</th><th class="num">Tokens</th><th class="num">Cost</th><th>Last used</th></tr></thead><tbody></tbody></table></div>
+      </section>
+      <section>
+        <h2>Not using AI this month</h2>
+        <div class="table-wrap"><table id="notUsed"><thead><tr><th>Person</th><th>Email</th><th>Last sign-in</th></tr></thead><tbody></tbody></table></div>
+      </section>
+      <section>
+        <h2>By model</h2>
+        <div class="table-wrap"><table id="byModel"><thead><tr><th>Provider</th><th>Model</th><th class="num">Calls</th><th class="num">Tokens</th><th class="num">Cost</th></tr></thead><tbody></tbody></table></div>
+      </section>
+    </div>
+  </main>
+  <script src="/admin/ai-keys-form.js"></script>
+  <script>
+    (function () {
+      var $ = function (id) { return document.getElementById(id); };
+      var A = window.AiPages;
+      var loaded = {};
+
+      function selectTab() {
+        var tab = (location.hash || "#people").slice(1);
+        if (["people", "company", "usage"].indexOf(tab) < 0) tab = "people";
+        ["people", "company", "usage"].forEach(function (t) { $("tab-" + t).hidden = t !== tab; });
+        document.querySelectorAll("nav.tabs a[data-tab]").forEach(function (a) { a.classList.toggle("active", a.dataset.tab === tab); });
+        if (!loaded[tab]) { loaded[tab] = true; ({ people: loadPeople, company: loadCompany, usage: loadUsage })[tab](); }
+      }
+      window.addEventListener("hashchange", selectTab);
+
+      function fail(e) { A.show($("pageError"), "error", e.message); }
+      function copyFrom(input, button) { button.addEventListener("click", function () { input.select(); navigator.clipboard && navigator.clipboard.writeText(input.value); button.textContent = "Copied"; setTimeout(function () { button.textContent = "Copy"; }, 1500); }); }
+      copyFrom($("inviteLink"), $("copyBtn")); copyFrom($("reinviteLink"), $("recopyBtn"));
+
+      // People
+      function renderPeople(users) {
+        var body = $("peopleTable").querySelector("tbody"); body.innerHTML = "";
+        users.forEach(function (u) {
+          var tr = A.row(body, [u.name || "", u.email || "", u.role === "admin" ? "Administrator" : "User", u.hasPassword ? "Active" : "Invited", u.lastSignedIn ? new Date(u.lastSignedIn).toLocaleDateString() : "Never", ""]);
+          if (u.email) {
+            var btn = document.createElement("button"); btn.className = "secondary"; btn.type = "button"; btn.textContent = u.hasPassword ? "Reset link" : "New invite link";
+            btn.addEventListener("click", async function () {
+              btn.disabled = true;
+              try { var d = await A.call("/api/admin/users/" + u.id + "/invite", "POST", {}); $("reinviteLink").value = d.inviteLink; $("reinviteBox").hidden = false; A.show($("peopleMsg"), "ok", "Send this one-time link to " + u.email + ". It works for 7 days."); }
+              catch (e) { A.show($("peopleMsg"), "error", e.message); }
+              finally { btn.disabled = false; }
+            });
+            tr.lastChild.appendChild(btn);
+          }
+        });
+      }
+      async function loadPeople() { try { renderPeople((await A.call("/api/admin/users")).users || []); } catch (e) { fail(e); } }
+      $("personForm").addEventListener("submit", async function (ev) {
+        ev.preventDefault();
+        var btn = $("addPersonBtn"); btn.disabled = true; A.clear($("personMsg")); $("inviteBox").hidden = true;
+        try {
+          var d = await A.call("/api/admin/users", "POST", { name: $("pName").value, email: $("pEmail").value, role: $("pRole").value });
+          $("inviteLink").value = d.inviteLink; $("inviteBox").hidden = false;
+          A.show($("personMsg"), "ok", "Added " + d.user.email + ". Send them this one-time link to set their password; it works for 7 days. After that they add their own AI key in My AI keys.");
+          $("pName").value = ""; $("pEmail").value = "";
+          renderPeople(d.users || []);
+        } catch (e) { A.show($("personMsg"), "error", e.message); }
+        finally { btn.disabled = false; }
+      });
+
+      // Company key
+      var companyForm = null;
+      function loadCompany() {
+        companyForm = A.keyForm({ base: "/api/admin/ai-company-key", emptyText: "No company key yet.", onData: function (data) { $("fallback").checked = Boolean(data.fallbackEnabled); } });
+        companyForm.load();
+      }
+      $("fallback").addEventListener("change", async function () {
+        var box = $("fallback"); box.disabled = true;
+        try { var d = await A.call("/api/admin/ai-company-key-fallback", "POST", { enabled: box.checked }); companyForm && companyForm.apply(d); A.show($("fallbackMsg"), "ok", box.checked ? "On. People without their own key use the company key." : "Off. Only people with their own key can use AI."); }
+        catch (e) { box.checked = !box.checked; A.show($("fallbackMsg"), "error", e.message); }
+        finally { box.disabled = false; }
+      });
+
+      // Usage
+      var now = new Date();
+      $("month").value = now.getFullYear() + "-" + String(now.getMonth() + 1).padStart(2, "0");
+      function range() {
+        var parts = $("month").value.split("-"); var y = Number(parts[0]), m = Number(parts[1]);
+        var from = new Date(Date.UTC(y, m - 1, 1)), to = new Date(Date.UTC(y, m, 1));
+        return "from=" + encodeURIComponent(from.toISOString()) + "&to=" + encodeURIComponent(to.toISOString());
+      }
+      async function loadUsage() {
+        $("csvLink").href = "/api/admin/ai-usage.csv?" + range();
+        try {
+          var d = await A.call("/api/admin/ai-usage?" + range());
+          var t = (d.byPerson || []).reduce(function (s, p) { s.calls += p.calls; s.cost += p.costUsd; s.tokens += p.promptTokens + p.completionTokens; s.people[p.principalId] = 1; if (p.paidBy === "company") s.company += p.costUsd; return s; }, { calls: 0, cost: 0, tokens: 0, company: 0, people: {} });
+          $("usageStats").innerHTML = "";
+          [["AI calls", String(t.calls)], ["People using AI", String(Object.keys(t.people).length)], ["Total cost", A.money(t.cost)], ["Company-paid", A.money(t.company)]].forEach(function (s) { $("usageStats").appendChild(A.stat(s[0], s[1])); });
+          var b1 = $("byPerson").querySelector("tbody"); b1.innerHTML = "";
+          (d.byPerson || []).forEach(function (p) { A.row(b1, [p.actor || p.principalId, p.email || "", p.paidBy === "company" ? "Company" : "Own key", p.calls, (p.promptTokens + p.completionTokens).toLocaleString(), A.money(p.costUsd), p.lastUsed ? new Date(p.lastUsed).toLocaleString() : ""], [3, 4, 5]); });
+          if (!(d.byPerson || []).length) A.row(b1, ["No AI use in this month.", "", "", "", "", "", ""]);
+          var b2 = $("notUsed").querySelector("tbody"); b2.innerHTML = "";
+          (d.notUsed || []).forEach(function (u) { A.row(b2, [u.name || "", u.email || "", u.lastSignedIn ? new Date(u.lastSignedIn).toLocaleDateString() : "Never"]); });
+          if (!(d.notUsed || []).length) A.row(b2, ["Everyone used AI this month.", "", ""]);
+          var b3 = $("byModel").querySelector("tbody"); b3.innerHTML = "";
+          (d.byModel || []).forEach(function (m) { A.row(b3, [A.labels[m.provider] || m.provider || "", m.model || "", m.calls, (m.promptTokens + m.completionTokens).toLocaleString(), A.money(m.costUsd)], [2, 3, 4]); });
+          if (!(d.byModel || []).length) A.row(b3, ["No AI use in this month.", "", "", "", ""]);
+        } catch (e) { fail(e); }
+      }
+      $("month").addEventListener("change", loadUsage);
+
+      selectTab();
+    })();
+  </script>
+</body>
+</html>

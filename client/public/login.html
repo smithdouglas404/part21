@@ -37,8 +37,8 @@
       <div id="setupFields" hidden>
         <label for="confirm">Confirm password</label>
         <input id="confirm" type="password" autocomplete="new-password" />
-        <label for="setupCode">Setup code</label>
-        <input id="setupCode" type="password" autocomplete="off" />
+        <div id="codeWrap"><label for="setupCode">Setup code</label>
+        <input id="setupCode" type="password" autocomplete="off" /></div>
       </div>
       <button id="submit" type="submit">Sign in</button>
       <div class="error" id="error" role="alert"></div>
@@ -50,14 +50,17 @@
       var setup = false;
       var $ = function (id) { return document.getElementById(id); };
       var params = new URLSearchParams(location.search);
+      var invite = params.get("invite") || "";
       var next = params.get("next") || "/";
       if (!next.startsWith("/") || next.startsWith("//")) next = "/";
 
       function render() {
-        $("title").textContent = setup ? "Set your password" : "Sign in";
+        $("title").textContent = invite ? "Welcome to Part 21 Assurance OS" : setup ? "Set your password" : "Sign in";
         $("submit").textContent = setup ? "Save password and sign in" : "Sign in";
         $("setupFields").hidden = !setup;
         $("setupHint").hidden = !setup;
+        $("codeWrap").hidden = Boolean(invite);
+        if (invite) { $("setupHint").textContent = "Welcome. Choose a password of at least 12 characters to finish setting up your account."; $("switchWrap").hidden = true; $("email").readOnly = true; }
         $("password").autocomplete = setup ? "new-password" : "current-password";
         $("switch").textContent = setup ? "Back to sign in" : "Set or reset your password";
         showError("");
@@ -74,8 +77,11 @@
         if (setup) {
           if (password.length < 12) return showError("Password must be at least 12 characters.");
           if (password !== $("confirm").value) return showError("The passwords do not match.");
-          body.setupCode = $("setupCode").value.trim();
-          if (!body.setupCode) return showError("Enter the setup code.");
+          if (invite) { body.inviteToken = invite; }
+          else {
+            body.setupCode = $("setupCode").value.trim();
+            if (!body.setupCode) return showError("Enter the setup code.");
+          }
         }
         $("submit").disabled = true;
         try {
@@ -84,13 +90,13 @@
             headers: { "content-type": "application/json" }, body: JSON.stringify(body)
           });
           var data = await res.json().catch(function () { return {}; });
-          if (res.ok && data.ok) { location.replace(next); return; }
+          if (res.ok && data.ok) { location.replace(invite ? "/me/ai-keys.html?welcome=1" : next); return; }
           showError(data.error || "Sign-in failed.");
         } catch (e) {
           showError("Could not reach the server. Check your connection and try again.");
         } finally { $("submit").disabled = false; }
       });
-      if (params.get("setup") === "1") setup = true;
+      if (params.get("setup") === "1" || invite) setup = true;
       if (params.get("email")) $("email").value = params.get("email");
       render();
     })();

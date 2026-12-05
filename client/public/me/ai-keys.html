@@ -1,0 +1,82 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>My AI keys · Part 21 Assurance OS</title>
+  <link rel="stylesheet" href="/admin/ai-pages.css" />
+</head>
+<body>
+  <main>
+    <p class="brand">Part 21 Assurance OS · My profile</p>
+    <h1>My AI keys</h1>
+    <p class="lead">AI features run on your own provider key, and their cost is recorded against you. Your key is stored encrypted in this installation's Nasiko gateway, in an account that belongs only to you. It is never shown again after you save it.</p>
+
+    <div class="msg" id="welcome" role="status"></div>
+    <div class="msg" id="pageError" role="alert"></div>
+
+    <section id="current" hidden>
+      <h2>Your provider keys</h2>
+      <div id="configs"></div>
+      <p class="muted" id="companyNote" hidden>Until you add your own key, AI features use the company key and the cost is recorded against you as company-paid.</p>
+      <div class="row" style="margin-top:14px">
+        <button class="secondary" id="testBtn" type="button">Test my AI connection</button>
+        <a href="/">Back to the app</a>
+      </div>
+      <div class="msg" id="testMsg" role="status"></div>
+    </section>
+
+    <section id="addSection" hidden>
+      <h2>Add or replace a key</h2>
+      <form id="form" novalidate>
+        <label for="provider">Provider</label>
+        <select id="provider">
+          <option value="anthropic">Anthropic (Claude)</option>
+          <option value="openai">OpenAI</option>
+          <option value="gemini">Google Gemini</option>
+        </select>
+        <label for="apiKey">API key</label>
+        <input id="apiKey" type="password" autocomplete="off" spellcheck="false" placeholder="Paste your key" />
+        <label for="model">Model</label>
+        <select id="model"></select>
+        <p class="hint" id="price"></p>
+        <label class="check"><input id="makeDefault" type="checkbox" checked /> Use this key for my AI requests</label>
+        <div class="row" style="margin-top:18px"><button id="saveBtn" type="submit">Save key</button></div>
+        <div class="msg" id="formMsg" role="status"></div>
+      </form>
+    </section>
+
+    <section id="usageSection" hidden>
+      <h2>My AI usage this month</h2>
+      <div class="stats" id="usageStats"></div>
+      <div class="table-wrap"><table id="usageTable"><thead><tr><th>When</th><th>Feature</th><th>Model</th><th class="num">Tokens</th><th class="num">Cost</th><th>Paid by</th></tr></thead><tbody></tbody></table></div>
+    </section>
+  </main>
+  <script src="/admin/ai-keys-form.js"></script>
+  <script>
+    (function () {
+      var $ = function (id) { return document.getElementById(id); };
+      if (new URLSearchParams(location.search).get("welcome") === "1") AiPages.show($("welcome"), "ok", "Your password is set. Add your AI key below to turn on AI features.");
+      var form = AiPages.keyForm({ base: "/api/me/ai-keys", onData: function (data) {
+        $("current").hidden = false; $("addSection").hidden = false;
+        var mine = (data.configs || []).some(function (c) { return c.isDefault && c.keySaved; });
+        $("companyNote").hidden = mine || !data.companyKeyAvailable;
+      }});
+      AiPages.testButton($("testBtn"), $("testMsg"), "/api/me/ai-keys/test");
+      form.load();
+      fetch("/api/me/ai-usage", { credentials: "include" }).then(function (r) { return r.json(); }).then(function (data) {
+        if (!data.ok) return;
+        $("usageSection").hidden = false;
+        var totals = (data.byPerson || []).reduce(function (t, p) { t.calls += p.calls; t.cost += p.costUsd; t.tokens += p.promptTokens + p.completionTokens; return t; }, { calls: 0, cost: 0, tokens: 0 });
+        $("usageStats").innerHTML = "";
+        [["AI calls", String(totals.calls)], ["Tokens", totals.tokens.toLocaleString()], ["Cost", AiPages.money(totals.cost)]].forEach(function (s) { $("usageStats").appendChild(AiPages.stat(s[0], s[1])); });
+        var body = $("usageTable").querySelector("tbody"); body.innerHTML = "";
+        (data.recent || []).slice(0, 50).forEach(function (r) {
+          AiPages.row(body, [new Date(r.at).toLocaleString(), r.feature, r.model || (r.succeeded ? "" : "failed"), (r.promptTokens + r.completionTokens).toLocaleString(), r.costUsd == null ? "n/a" : AiPages.money(r.costUsd), r.paidBy], [3, 4]);
+        });
+        if (!(data.recent || []).length) AiPages.row(body, ["No AI use yet this month.", "", "", "", "", ""]);
+      }).catch(function () {});
+    })();
+  </script>
+</body>
+</html>

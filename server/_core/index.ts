@@ -8,7 +8,8 @@ import { createServer } from "http";
 import { createExpressMiddleware } from "@trpc/server/adapters/express";
 import { registerOAuthRoutes } from "./oauth";
 import { invokeLLM } from "./llm";
-import { registerNasikoRoutes, listAiProviders, saveAiProviderKey, makeAiProviderDefault } from "./nasiko";
+import { registerNasikoRoutes, myKeys, saveMyKey, makeMyDefault, companyKeys, saveCompanyKey, makeCompanyDefault } from "./nasiko";
+import { createAppUser, createInvite, getUserByOpenId, listAppUsers, setCompanyFallback, usageReport } from "../ai-accounts";
 import { publicPlatformScript } from "./publicConfig";
 import { appRouter } from "../routers";
 import { callMcpTool, getMcpManifest } from "../mcp";
@@ -434,36 +435,104 @@ async function startServer() {
     requireAdministrator(principal);
     res.json(await runWeeklySourceSync(principal.actor));
   });
-  // Administrator: AI provider keys (stored in Nasiko, never in this app).
-  const aiProviderError = (res: any, error: unknown) => {
-    const status = (error as any)?.status ?? (error instanceof AssuranceAccessError ? (error as any).status ?? 403 : 500);
+  // ── AI keys, people and chargeback (keys live in Nasiko, never in this app) ──
+  const aiError = (res: any, error: unknown) => {
+    const status = (error as any)?.status;
     res.status(typeof status === "number" ? status : 500).json({ ok: false, error: error instanceof Error ? error.message : "Request failed." });
   };
-  app.get("/api/admin/ai-providers", async (_req, res) => {
-    try { requireAdministrator(currentPrincipal()); res.json({ ok: true, ...(await listAiProviders()) }); }
-    catch (error) { aiProviderError(res, error); }
+  const signedInPerson = async () => {
+    const principal = requireWritePrincipal();
+    const user = await getUserByOpenId(principal.id);
+    return { principal, person: { principalId: principal.id, actor: user?.name || principal.actor, email: user?.email ?? null } };
+  };
+  const monthRange = (req: any) => {
+    const now = new Date();
+    const from = req.query?.from ? new Date(String(req.query.from)) : new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), 1));
+    const to = req.query?.to ? new Date(String(req.query.to)) : new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth() + 1, 1));
+    if (Number.isNaN(from.getTime()) || Number.isNaN(to.getTime()) || to <= from) throw Object.assign(new Error("Choose a valid date range."), { status: 400 });
+    return { from, to };
+  };
+  const keyInput = (req: any) => ({ provider: String(req.body?.provider ?? ""), apiKey: String(req.body?.apiKey ?? ""), model: String(req.body?.model ?? ""), makeDefault: req.body?.makeDefault !== false });
+
+  app.get("/api/me/ai-keys", async (_req, res) => {
+    try { const { person } = await signedInPerson(); res.json({ ok: true, ...(await myKeys(person)) }); } catch (error) { aiError(res, error); }
   });
-  app.post("/api/admin/ai-providers", async (req, res) => {
+  app.post("/api/me/ai-keys", async (req, res) => {
+    try { const { person } = await signedInPerson(); res.json({ ok: true, ...(await saveMyKey(person, keyInput(req))) }); } catch (error) { aiError(res, error); }
+  });
+  app.post("/api/me/ai-keys/:id/default", async (req, res) => {
+    try { const { person } = await signedInPerson(); res.json({ ok: true, ...(await makeMyDefault(person, req.params.id)) }); } catch (error) { aiError(res, error); }
+  });
+  app.post("/api/me/ai-keys/test", async (_req, res) => {
     try {
-      requireAdministrator(requireWritePrincipal());
-      res.json({ ok: true, ...(await saveAiProviderKey({ provider: String(req.body?.provider ?? ""), apiKey: String(req.body?.apiKey ?? ""), model: String(req.body?.model ?? ""), makeDefault: req.body?.makeDefault !== false })) });
-    } catch (error) { aiProviderError(res, error); }
-  });
-  app.post("/api/admin/ai-providers/:id/default", async (req, res) => {
-    try { requireAdministrator(requireWritePrincipal()); res.json({ ok: true, ...(await makeAiProviderDefault(req.params.id)) }); }
-    catch (error) { aiProviderError(res, error); }
-  });
-  app.post("/api/admin/ai-providers/test", async (_req, res) => {
-    try {
-      requireAdministrator(requireWritePrincipal());
-      const providers = await listAiProviders();
-      if (!providers.configs.some(config => config.isDefault && config.keySaved)) {
-        return res.status(400).json({ ok: false, error: "No provider key is in use yet. Add a key below first." });
-      }
+      await signedInPerson();
       const started = Date.now();
-      const result: any = await invokeLLM({ messages: [{ role: "user", content: "Reply with exactly: Part 21 AI connection OK" }], maxTokens: 20 } as any);
+      const result: any = await invokeLLM({ messages: [{ role: "user", content: "Reply with exactly: Part 21 AI connection OK" }], maxTokens: 20, feature: "connection-test" });
       res.json({ ok: true, reply: result?.choices?.[0]?.message?.content ?? null, model: result?.model ?? null, usage: result?.usage ?? null, ms: Date.now() - started });
-    } catch (error) { aiProviderError(res, error); }
+    } catch (error) { aiError(res, error); }
+  });
+  app.get("/api/me/ai-usage", async (req, res) => {
+    try { const { principal } = await signedInPerson(); const range = monthRange(req); res.json({ ok: true, ...range, ...(await usageReport({ ...range, principalId: principal.id })) }); } catch (error) { aiError(res, error); }
+  });
+
+  app.get("/api/admin/ai-company-key", async (_req, res) => {
+    try { requireAdministrator(currentPrincipal()); res.json({ ok: true, ...(await companyKeys()) }); } catch (error) { aiError(res, error); }
+  });
+  app.post("/api/admin/ai-company-key", async (req, res) => {
+    try { requireAdministrator(requireWritePrincipal()); res.json({ ok: true, ...(await saveCompanyKey(keyInput(req))) }); } catch (error) { aiError(res, error); }
+  });
+  app.post("/api/admin/ai-company-key/:id/default", async (req, res) => {
+    try { requireAdministrator(requireWritePrincipal()); res.json({ ok: true, ...(await makeCompanyDefault(req.params.id)) }); } catch (error) { aiError(res, error); }
+  });
+  app.post("/api/admin/ai-company-key-fallback", async (req, res) => {
+    try { const principal = requireWritePrincipal(); requireAdministrator(principal); await setCompanyFallback(req.body?.enabled === true, principal.actor); res.json({ ok: true, ...(await companyKeys()) }); } catch (error) { aiError(res, error); }
+  });
+
+  app.get("/api/admin/users", async (_req, res) => {
+    try { requireAdministrator(currentPrincipal()); res.json({ ok: true, users: await listAppUsers() }); } catch (error) { aiError(res, error); }
+  });
+  const inviteLink = (req: any, token: string, email: string) => `${(process.env.PART21_PUBLIC_URL || `${req.protocol}://${req.get("host")}`).replace(/\/$/, "")}/login.html?invite=${encodeURIComponent(token)}&email=${encodeURIComponent(email)}`;
+  app.post("/api/admin/users", async (req, res) => {
+    try {
+      const principal = requireWritePrincipal(); requireAdministrator(principal);
+      const email = String(req.body?.email ?? "").trim().toLowerCase();
+      if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) return res.status(400).json({ ok: false, error: "Enter a valid email address." });
+      const user = await createAppUser({ email, name: String(req.body?.name ?? ""), role: req.body?.role === "admin" ? "admin" : "user" });
+      const token = await createInvite({ id: user.id, email }, principal.actor);
+      res.json({ ok: true, user, inviteLink: inviteLink(req, token, email), users: await listAppUsers() });
+    } catch (error) { aiError(res, error); }
+  });
+  app.post("/api/admin/users/:id/invite", async (req, res) => {
+    try {
+      const principal = requireWritePrincipal(); requireAdministrator(principal);
+      const user = (await listAppUsers()).find(u => String(u.id) === req.params.id);
+      if (!user?.email) return res.status(404).json({ ok: false, error: "That person has no email address on file." });
+      const token = await createInvite({ id: user.id, email: user.email }, principal.actor);
+      res.json({ ok: true, inviteLink: inviteLink(req, token, user.email) });
+    } catch (error) { aiError(res, error); }
+  });
+
+  app.get("/api/admin/ai-usage", async (req, res) => {
+    try {
+      requireAdministrator(currentPrincipal());
+      const range = monthRange(req);
+      const [report, users] = await Promise.all([usageReport(range), listAppUsers()]);
+      const used = new Set(report.byPerson.filter(p => p.calls > 0).map(p => p.principalId));
+      res.json({ ok: true, from: range.from, to: range.to, ...report, notUsed: users.filter(u => !used.has(u.openId)).map(u => ({ name: u.name, email: u.email, lastSignedIn: u.lastSignedIn })) });
+    } catch (error) { aiError(res, error); }
+  });
+  app.get("/api/admin/ai-usage.csv", async (req, res) => {
+    try {
+      requireAdministrator(currentPrincipal());
+      const range = monthRange(req);
+      const report = await usageReport(range);
+      const esc = (v: unknown) => `"${String(v ?? "").replace(/"/g, '""')}"`;
+      const lines = [["Person", "Email", "Paid by", "AI calls", "Failed calls", "Input tokens", "Output tokens", "Cost (USD)", "Last used"].map(esc).join(",")];
+      for (const p of report.byPerson) lines.push([p.actor, p.email, p.paidBy, p.calls, p.failed, p.promptTokens, p.completionTokens, p.costUsd.toFixed(4), p.lastUsed].map(esc).join(","));
+      res.setHeader("content-type", "text/csv; charset=utf-8");
+      res.setHeader("content-disposition", `attachment; filename="part21-ai-chargeback-${range.from.toISOString().slice(0, 7)}.csv"`);
+      res.send(lines.join("\n"));
+    } catch (error) { aiError(res, error); }
   });
   app.get("/api/connectors", async (_req, res) => res.json(await connectorStatus()));
   app.post("/api/connectors/:connectorId/check", async (req, res) => {

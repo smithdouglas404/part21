@@ -157,9 +157,12 @@ function AuthenticatedHome({
             Access & configuration administration
           </button>
         )}
+        <a className="ghost-button" href="/me/ai-keys.html">
+          My AI keys
+        </a>
         {principal.isAdmin && (
-          <a className="ghost-button" href="/admin/ai-providers.html">
-            AI providers
+          <a className="ghost-button" href="/admin/ai.html">
+            People &amp; AI
           </a>
         )}
         <button className="ghost-button" onClick={onLogout}>

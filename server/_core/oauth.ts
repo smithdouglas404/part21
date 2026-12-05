@@ -14,6 +14,7 @@ import express, { type Express, type Request, type Response } from "express";
 import { users } from "../../drizzle/schema";
 import * as db from "../db";
 import { getSessionCookieOptions } from "./cookies";
+import { consumeInvite } from "../ai-accounts";
 import { sdk } from "./sdk";
 
 const scrypt = promisify(scryptCb) as (pw: string, salt: Buffer, len: number) => Promise<Buffer>;
@@ -119,16 +120,26 @@ export function registerOAuthRoutes(app: Express) {
   app.post("/api/auth/setup", json, async (req, res) => {
     try {
       if (throttled(req)) return res.status(429).json({ ok: false, error: "Too many attempts. Try again in 15 minutes." });
-      const configured = process.env.PART21_SETUP_CODE ?? "";
-      const code = typeof req.body?.setupCode === "string" ? req.body.setupCode.trim() : "";
-      if (!configured) return res.status(403).json({ ok: false, error: "Password setup is disabled on this server." });
-      if (!code || !safeEqual(code, configured)) return res.status(403).json({ ok: false, error: "Setup code is incorrect." });
       const { email, password } = readCredentials(req);
+      const inviteToken = typeof req.body?.inviteToken === "string" ? req.body.inviteToken.trim() : "";
+      let invitedUserId: number | null = null;
+      if (inviteToken) {
+        if (password.length < MIN_PASSWORD) return res.status(400).json({ ok: false, error: `Password must be at least ${MIN_PASSWORD} characters.` });
+        const invite = await consumeInvite(inviteToken, email);
+        if (!invite) return res.status(403).json({ ok: false, error: "This invitation link is invalid, already used, or expired. Ask an administrator for a new one." });
+        invitedUserId = invite.userId;
+      } else {
+        const configured = process.env.PART21_SETUP_CODE ?? "";
+        const code = typeof req.body?.setupCode === "string" ? req.body.setupCode.trim() : "";
+        if (!configured) return res.status(403).json({ ok: false, error: "Password setup is disabled on this server." });
+        if (!code || !safeEqual(code, configured)) return res.status(403).json({ ok: false, error: "Setup code is incorrect." });
+      }
       if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) return res.status(400).json({ ok: false, error: "Enter a valid email address." });
       if (password.length < MIN_PASSWORD) return res.status(400).json({ ok: false, error: `Password must be at least ${MIN_PASSWORD} characters.` });
       await ensureCredentialTable();
       const conn = await db.getDb();
       let user = await findUserByEmail(email);
+      if (invitedUserId !== null && user?.id !== invitedUserId) return res.status(403).json({ ok: false, error: "This invitation is for a different account." });
       if (!user) {
         const [countRows] = (await conn.execute(sql`SELECT COUNT(*) AS n FROM users`)) as any;
         if (Number(countRows?.[0]?.n ?? 0) > 0) {
