@@ -54,17 +54,18 @@ async function applyGrants(base: AssurancePrincipal): Promise<AssurancePrincipal
   // Ownership is keyed only on identifiers the account cannot choose. A display name is
   // mutable profile text, so it can never confer audit scope. Connector tokens never gain
   // ownership: their scope must remain exactly the audit the token was minted for.
-  const owned = base.id.startsWith("connector:")
-    ? []
-    : (await listDomainRecords<any>("audit"))
-      .filter(audit => audit.ownerPrincipalId === base.id || audit.ownerOpenId === base.id)
-      .map(audit => String(audit.id));
+  const allAudits = base.id.startsWith("connector:") ? [] : await listDomainRecords<any>("audit");
+  const owned = allAudits
+    .filter(audit => audit.ownerPrincipalId === base.id || audit.ownerOpenId === base.id)
+    .map(audit => String(audit.id));
+  // Demonstration audits are open to every signed-in person to read, never to change.
+  const demo = allAudits.filter(audit => audit.demo === true).map(audit => String(audit.id));
   const scoped = [...new Set([...base.auditIds, ...owned])];
   const qualified = grants.filter(g => g.personId && g.qualificationEvidenceId && g.qualifiedUntil && Date.parse(g.qualifiedUntil) > Date.now());
   const personIds = [...new Set(qualified.map(g => g.personId))];
   return {
     ...base,
-    auditIds: [...new Set([...scoped, ...grants.map(g => g.auditId)])],
+    auditIds: [...new Set([...scoped, ...demo, ...grants.map(g => g.auditId)])],
     roleIds: [...new Set([...base.roleIds, ...grants.flatMap(g => g.roleIds)])],
     auditWriteIds: base.access === "make_changes" ? [...new Set([...scoped, ...grants.filter(g => g.access === "make_changes").map(g => g.auditId)])] : [],
     qualifiedAuditIds: qualified.map(g => g.auditId),

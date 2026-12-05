@@ -29,7 +29,7 @@ export type Part21CaseFacts = {
 export type ScheduleRow = {
   id: string; label: string; citation: string; citationTitle: string; triggerFact: string;
   triggerAt: string | null; dueAt: string | null; localDue: string | null;
-  status: "waiting_on_trigger" | "satisfied" | "open" | "due_soon" | "overdue" | "not_required" | "unknown";
+  status: "waiting_on_trigger" | "satisfied" | "satisfied_late" | "missed" | "open" | "due_soon" | "overdue" | "not_required" | "unknown";
   explanation: string | null; gateId: string; daysRemaining: number | null;
 };
 
@@ -150,10 +150,26 @@ export function computePart21Schedule(facts: Part21CaseFacts, calendar: Declared
       : facts.transmissions?.find(row => row.branch === branch.id)?.transmittedAt ?? null;
     const dueMs = Date.parse(due.dueAt);
     const daysRemaining = Math.floor((dueMs - now) / 86400000);
+    // The interim report (21.21(a)(2)) is required only when the evaluation was not completed
+    // within 60 days of discovery. An evaluation completed on time makes it not required.
+    if (branch.id === "interim-report" && !satisfiedAt) {
+      const evaluatedAt = facts.evaluation?.completedAt ? Date.parse(facts.evaluation.completedAt) : null;
+      if (evaluatedAt !== null && evaluatedAt <= dueMs) {
+        rows.push({ ...base, triggerAt, dueAt: due.dueAt, localDue: due.localDue, status: "not_required", explanation: "The evaluation was completed within 60 days of discovery, so no interim report was required.", daysRemaining: null });
+        continue;
+      }
+      if (evaluatedAt !== null && evaluatedAt > dueMs) {
+        rows.push({ ...base, triggerAt, dueAt: due.dueAt, localDue: due.localDue, status: "missed", explanation: "The evaluation finished after day 60 and no written interim report was recorded within the 60 days (10 CFR 21.21(a)(2)).", daysRemaining });
+        continue;
+      }
+    }
+    // Doing it late is not the same as doing it on time: a step completed after its deadline is
+    // shown as satisfied late, never as plain satisfied.
     const status: ScheduleRow["status"] = satisfiedAt
-      ? "satisfied"
+      ? (Date.parse(satisfiedAt) > dueMs ? "satisfied_late" : "satisfied")
       : now > dueMs ? "overdue" : daysRemaining <= 5 ? "due_soon" : "open";
-    rows.push({ ...base, triggerAt, dueAt: due.dueAt, localDue: due.localDue, status, explanation: due.explanation, daysRemaining });
+    const lateBy = satisfiedAt && status === "satisfied_late" ? Math.ceil((Date.parse(satisfiedAt) - dueMs) / 86400000) : null;
+    rows.push({ ...base, triggerAt, dueAt: due.dueAt, localDue: due.localDue, status, explanation: lateBy ? `Completed ${lateBy} day${lateBy === 1 ? "" : "s"} after the deadline. ${due.explanation ?? ""}`.trim() : due.explanation, daysRemaining });
   }
   return rows;
 }
@@ -204,11 +220,11 @@ export async function listPart21Cases(auditId: string, principal: AssurancePrinc
     const schedule = computePart21Schedule(row, calendar, asOf);
     const gates = computeGateStates(row);
     const active = schedule.filter(branch => branch.triggerAt);
-    const overdue = active.filter(branch => branch.status === "overdue" || branch.status === "unknown");
+    const overdue = active.filter(branch => branch.status === "overdue" || branch.status === "missed" || branch.status === "satisfied_late" || branch.status === "unknown");
     const dueSoon = active.filter(branch => branch.status === "due_soon");
     const pendingGates = gates.filter(gate => gate.state === "pending");
     const nextDue = active
-      .filter(branch => branch.dueAt && branch.status !== "satisfied")
+      .filter(branch => branch.dueAt && !["satisfied", "satisfied_late", "missed", "not_required"].includes(branch.status))
       .sort((a, b) => Date.parse(a.dueAt!) - Date.parse(b.dueAt!))[0] ?? null;
     const clockStatus = row.closure
       ? "green"

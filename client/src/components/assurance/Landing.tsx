@@ -243,16 +243,17 @@ function SignInCard({
 }
 
 const CLOCKS = [
-  { day: 0, when: "Day 0", label: "Deviation discovered", detail: "The evaluation clock starts from recorded trigger facts, not a typed-in date." },
-  { day: 12, when: "2 days after the officer is told", label: "Initial notification", detail: "Once the responsible officer learns of a reportable defect, the NRC must hear within two days." },
-  { day: 42, when: "30 days after that", label: "Written report", detail: "The full written notification follows within thirty days of the initial notice." },
-  { day: 60, when: "Day 60", label: "Evaluation complete", detail: "Sixty days from discovery, the evaluation is finished or an interim report is filed." },
+  { when: "Day 0", label: "Discovery", detail: "The day the documentation first identifying the deviation or failure to comply is completed. Not a later \u201cconfirmation\u201d date.", cite: "10 CFR 21.3" },
+  { when: "Within 60 days", label: "Evaluation", detail: "Decide whether it could create a substantial safety hazard. If that can't be finished, a written interim report goes to the NRC within the same 60 days.", cite: "10 CFR 21.21(a)(1)\u2013(2)" },
+  { when: "Within 5 working days", label: "Leadership informed", detail: "If the evaluation confirms a defect or failure to comply, a director or responsible officer is told within 5 working days of its completion.", cite: "10 CFR 21.21(a)(3)" },
+  { when: "Within 2 days", label: "NRC initial notice", detail: "Two days after that officer receives the information: fax (preferred) or phone to the NRC Operations Center.", cite: "10 CFR 21.21(d)(3)(i)" },
+  { when: "Within 30 days", label: "NRC written report", detail: "Thirty days after the same receipt: the written report, covering the component, the hazard, where the parts went and the corrective action.", cite: "10 CFR 21.21(d)(3)(ii), (d)(4)" },
 ];
 
 const FEATURES = [
   {
     title: "Clocks that compute themselves",
-    body: "The 2, 30 and 60-day Part 21 deadlines are derived from what was recorded and when. A supervisor watches every open case and writes a notice when a boundary is crossed.",
+    body: "All six Part 21 deadlines — 60 days, the interim report, both 5-working-day notices, 2 days and 30 days — are worked out from what was recorded and when. A step done late shows as late, never as done. A supervisor watches every open case.",
   },
   {
     title: "Regulation text you can check",
@@ -329,22 +330,28 @@ export function Landing({
 
         <section className="lp-clock" aria-labelledby="lp-clock-title">
           <div className="lp-clock-head">
-            <h2 id="lp-clock-title">The 60 days Part 21 gives you</h2>
-            <p>From the day a deviation is found, the rule sets fixed deadlines. Miss one and the finding becomes an enforcement matter.</p>
+            <h2 id="lp-clock-title">The deadlines Part 21 sets</h2>
+            <p>From the day a deviation is documented, the rule sets fixed deadlines for evaluating it and, if it's a defect, telling leadership and the NRC.</p>
           </div>
-          <ol className="lp-timeline">
+          <ol className="lp-steps-band">
             {CLOCKS.map(clock => (
-              <li key={clock.day} style={{ ["--at" as string]: `${(clock.day / 60) * 100}%` }}>
+              <li key={clock.label}>
                 <span className="lp-day">{clock.when}</span>
                 <strong>{clock.label}</strong>
                 <p>{clock.detail}</p>
+                <span className="lp-cite">{clock.cite}</span>
               </li>
             ))}
           </ol>
+          <p className="lp-branch">
+            <strong>If a supplier can't do the evaluation itself:</strong> it must tell its
+            purchasers or affected licensees within 5 working days of deciding that, so they
+            can evaluate. <span className="lp-cite">10 CFR 21.21(b)</span>
+          </p>
           <p className="lp-footnote">
-            Simplified from 10 CFR 21.21, with one example case drawn to scale. The 2 and
-            30-day clocks run from when the responsible officer is informed, so in practice
-            they can start anywhere inside the 60 days.
+            Checked against 10 CFR Part 21 on eCFR as of 9 November 2026. Part 21 doesn't
+            define "working days"; the application uses the business calendar your
+            organization approves.
           </p>
         </section>
 
@@ -367,6 +374,12 @@ export function Landing({
             <p className="lp-why-note">
               It is an engineering workspace, not a certified compliance product.
               Your quality program still governs how it is used.
+            </p>
+            <p className="lp-why-note">
+              Industries: 10 CFR Part 21 is a U.S. Nuclear Regulatory Commission rule, so
+              audits here are for nuclear work. Other industries, such as aviation and
+              medical devices, have their own defect-reporting rules; support for them is
+              coming, date to be announced.
             </p>
           </div>
         </section>

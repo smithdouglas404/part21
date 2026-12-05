@@ -1,3 +1,4 @@
+import { checklistAsText, PART21_AUDIT_CHECKLIST } from "@shared/part21-audit-checklist";
 import { useMemo, useState } from "react";
 import {
   AlertTriangle,
@@ -244,12 +245,27 @@ function OperationForm({
                 ))}
               </select>
             ) : field.type === "textarea" ? (
-              <textarea
-                rows={field.key === "memo" || field.key === "draftText" ? 6 : 4}
-                value={values[field.key] ?? ""}
-                placeholder={field.placeholder}
-                onChange={event => setValues(previous => ({ ...previous, [field.key]: event.target.value }))}
-              />
+              <>
+                <textarea
+                  rows={field.key === "memo" || field.key === "draftText" ? 6 : field.key === "lines" && values.lines ? 12 : 4}
+                  value={values[field.key] ?? ""}
+                  placeholder={field.placeholder}
+                  onChange={event => setValues(previous => ({ ...previous, [field.key]: event.target.value }))}
+                />
+                {type === "checklist" && field.key === "lines" && (
+                  <button
+                    type="button"
+                    className="ghost-button"
+                    onClick={() => setValues(previous => ({
+                      ...previous,
+                      title: previous.title || "Part 21 supplier audit checklist",
+                      lines: previous.lines ? `${previous.lines}\n${checklistAsText()}` : checklistAsText(),
+                    }))}
+                  >
+                    Add the Part 21 master checklist ({PART21_AUDIT_CHECKLIST.length} lines, all five audit stages)
+                  </button>
+                )}
+              </>
             ) : field.type === "select" ? (
               <select value={values[field.key] ?? ""} onChange={event => setValues(previous => ({ ...previous, [field.key]: event.target.value }))}>
                 <option value="">Select…</option>

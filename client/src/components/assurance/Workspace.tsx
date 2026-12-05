@@ -1,3 +1,4 @@
+import { DemoBanner } from "./DemoStory";
 import { useState } from "react";
 import {
   Activity,
@@ -1010,6 +1011,11 @@ export function Workspace({
           </div>
         </header>
         <main className="main-content">
+          <DemoBanner
+            audit={payload(auditList.find(row => id(row) === auditId)) as Record<string, any>}
+            roleId={lensId}
+            roleName={label(lens) || "This role"}
+          />
           <ServiceHealthBanner
             auditId={auditId}
             onOpenBoard={principal.isAdmin ? () => navigate("admin") : undefined}

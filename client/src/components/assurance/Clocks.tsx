@@ -22,6 +22,8 @@ const STATUS_TONE: Record<string, string> = {
   due_soon: "warn",
   open: "info",
   satisfied: "ok",
+  satisfied_late: "danger",
+  missed: "danger",
   waiting_on_trigger: "muted",
   not_required: "muted",
   unknown: "warn",

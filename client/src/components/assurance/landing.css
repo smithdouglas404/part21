@@ -422,3 +422,52 @@
 @media (prefers-reduced-motion: reduce) {
   .lp * { transition: none !important; animation: none !important; }
 }
+
+/* Deadline sequence band (replaces the to-scale ruler) */
+.lp-steps-band {
+  list-style: none;
+  counter-reset: clock;
+  margin: 48px 0 0;
+  padding: 0;
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  gap: 0;
+  position: relative;
+}
+.lp-steps-band::before {
+  content: "";
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: 13px;
+  height: 2px;
+  background: var(--amber);
+}
+.lp-steps-band li { counter-increment: clock; position: relative; padding: 42px 22px 0 0; }
+.lp-steps-band li::before {
+  content: counter(clock);
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: 28px;
+  height: 28px;
+  display: grid;
+  place-items: center;
+  border-radius: 50%;
+  background: var(--ink);
+  border: 2px solid var(--amber);
+  color: #f0c674;
+  font-size: 13px;
+  font-weight: 600;
+}
+.lp-steps-band strong { display: block; color: #fff; font-size: 18px; margin-top: 2px; }
+.lp-steps-band p { margin: 6px 0 8px; font-size: 14.5px; color: #b5c3ca; line-height: 1.45; }
+.lp-cite { display: inline-block; font-size: 13px; color: #8fd0d9; }
+.lp-branch { margin-top: 32px; padding: 14px 16px; border: 1px solid #2b4253; border-radius: 6px; color: #d4e0e5; font-size: 15px; max-width: 90ch; }
+.lp-branch strong { color: #fff; }
+@media (max-width: 960px) {
+  .lp-steps-band { grid-template-columns: 1fr; gap: 22px; padding-left: 40px; }
+  .lp-steps-band::before { left: 13px; right: auto; top: 0; bottom: 0; width: 2px; height: auto; }
+  .lp-steps-band li { padding: 0; }
+  .lp-steps-band li::before { left: -40px; }
+}

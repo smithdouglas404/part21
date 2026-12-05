@@ -271,6 +271,8 @@ async function startServer() {
       const profileId = String(raw.profileId ?? "").trim();
       const requestedStandard = String(req.body?.standard ?? "").trim();
       if (!title || !scope || !due || !profileId) return res.status(400).json({ error: "title, scope, due and profileId are required." });
+      const industry = String(raw.industry ?? "nuclear").trim();
+      if (industry !== "nuclear") return res.status(400).json({ error: "Only nuclear (10 CFR Part 21) audits are available. Other industries are coming soon." });
       const parsedDue = /^\d{4}-\d{2}-\d{2}$/.test(due) ? new Date(`${due}T00:00:00.000Z`) : null;
       if (!parsedDue || Number.isNaN(parsedDue.getTime()) || parsedDue.toISOString().slice(0, 10) !== due) return res.status(400).json({ error: "due must be a real calendar date in ISO form (YYYY-MM-DD)." });
       const { profiles } = await getAuditProfiles();
@@ -288,7 +290,7 @@ async function startServer() {
       for (let attempt = 1; attempt <= 5; attempt += 1) {
         const auditId = `AUD-${String(highest + attempt).padStart(3, "0")}`;
         const payload = {
-          id: auditId, title, scope, standard, due: formattedDue, dueDate: due,
+          id: auditId, title, scope, standard, due: formattedDue, dueDate: due, industry: "nuclear", regulation: "10 CFR Part 21",
           status: "Planned", owner: principal.actor, ownerPrincipalId: principal.id, progress: 0, findings: 0, evidence: "0 / 0 linked",
           auditProfileId: profile.id, auditProfileVersion: profile.version, auditProfileTitle: profile.title,
           regulationSets: (profile as any).regulationSets ?? [], requiredProvisionIds: (profile as any).requiredProvisionIds ?? [],
@@ -513,6 +515,9 @@ async function startServer() {
   };
   app.get("/api/public/roles", async (_req, res) => {
     try { res.json({ ok: true, roles: await roleRoster() }); } catch (error) { aiError(res, error); }
+  });
+  app.get("/api/demo/stories", async (_req, res) => {
+    try { const { listApexStories } = await import("../demo-apex"); res.json({ ok: true, demo: await listApexStories() }); } catch (error) { aiError(res, error); }
   });
   app.get("/api/me/profile", async (_req, res) => {
     try {
@@ -1596,6 +1601,11 @@ async function startServer() {
     return res.json(await proposeConfigurationVersion(currentPrincipal() as any, { kind: kind as any, configId, version, payload: body.payload }));
   }));
 
+  app.post("/api/admin/skills/propose-release", jsonRoute(async (_req: any, res: any) => {
+    requireAdministrator(requireWritePrincipal());
+    const { proposeSkillRelease, proposeCalendarDraft } = await import("../skill-release");
+    return res.json({ skills: await proposeSkillRelease(), calendar: await proposeCalendarDraft() });
+  }));
   app.post("/api/configuration/:operation(review|activate|retire)", jsonRoute(async (req: any, res: any) => {
     // The governance service re-authorizes the principal, verifies the named qualification and
     // evidence, and enforces separation of duties. A qualified responsible officer or quality
@@ -1690,6 +1700,17 @@ async function startServer() {
       .catch(error => console.error("[Part21] supervision reconciliation failed:", error instanceof Error ? error.message : error));
     void reconcile();
     setTimeout(() => { void reconcile(); }, 8_000).unref?.();
+    // Demonstration audit and regulatory corrections to sample records (both idempotent).
+    setTimeout(() => {
+      import("../demo-apex")
+        .then(async ({ ensureApexDemo, correctSampleRecords }) => {
+          const demo = await ensureApexDemo();
+          if (demo.created) console.log(`[demo] Apex Valve & Pump demo audit created as ${demo.auditId}`);
+          const fixed = await correctSampleRecords();
+          if (fixed.length) console.log(`[corrections] corrected ${fixed.join(", ")}`);
+        })
+        .catch(error => console.error("[demo] setup failed:", error instanceof Error ? error.message : error));
+    }, 5_000).unref?.();
   });
   startClockWorker();
 }

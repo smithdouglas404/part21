@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState, type FormEvent } from "react";
 import { Brand } from "./Launch";
+import { useDemoStories } from "./DemoStory";
 
 export type RosterRole = {
   id: string;
@@ -67,6 +68,7 @@ export function ProfileSetup({
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const editing = Boolean(me.complete);
+  const demo = useDemoStories();
   const submit = async (event: FormEvent) => {
     event.preventDefault();
     if (!name.trim()) return setError("Enter your full name.");
@@ -134,6 +136,9 @@ export function ProfileSetup({
                     <em>
                       For example, {role.example.name}, {role.example.title}
                     </em>
+                  )}
+                  {demo?.stories?.[role.id] && roleId === role.id && (
+                    <span className="profile-demo-story">In the Apex demo audit: {demo.stories[role.id]}</span>
                   )}
                 </span>
               </label>

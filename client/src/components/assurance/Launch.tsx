@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { ArrowUpRight, Plus, ShieldCheck, UserCog } from "lucide-react";
 import { Badge, Empty, ErrorNotice, ResourceState } from "./Common";
+import { industries } from "@shared/industries";
 import {
   id,
   label,
@@ -35,7 +36,9 @@ export function AuditCreation({
   onCreated: (audit: Row) => void;
 }) {
   const profiles = useResource("/api/nuclear/profiles");
+  const industryOptions = industries(window.__APP_CONFIG__?.otherIndustriesDate);
   const [form, setForm] = useState({
+    industry: "nuclear",
     title: "",
     scope: "",
     standard: "",
@@ -46,6 +49,34 @@ export function AuditCreation({
   const options = rows(profiles.data, "profiles");
   return (
     <div className="create-audit-form assurance-form">
+      <fieldset className="industry-picker form-span">
+        <legend>Industry</legend>
+        {industryOptions.map(option => (
+          <label key={option.id} className={`industry-option ${form.industry === option.id ? "active" : ""} ${option.available ? "" : "disabled"}`}>
+            <input
+              type="radio"
+              name="industry"
+              value={option.id}
+              checked={form.industry === option.id}
+              disabled={!option.available}
+              onChange={() => setForm({ ...form, industry: option.id })}
+            />
+            <span>
+              <strong>
+                {option.name}
+                {!option.available && <span className="industry-soon">Coming soon</span>}
+              </strong>
+              <small>{option.regulation}</small>
+              <em>{option.note}</em>
+            </span>
+          </label>
+        ))}
+        <p className="industry-disclosure">
+          This application covers 10 CFR Part 21 only. Its terms (basic component,
+          dedication, substantial safety hazard) are defined in 10 CFR 21.3 for
+          NRC-regulated work and don't apply to other industries' rules.
+        </p>
+      </fieldset>
       <ResourceState resource={profiles} />
       <label>
         Governed audit profile
@@ -182,6 +213,8 @@ export function Launch({
   // instead of re-filtering against a session snapshot captured at sign-in.
   const auditRows = rows(audits.data, "audits");
   const lens = personas.data.find(p => id(p) === selectedLens);
+  const selected = payload(auditRows.find(row => id(row) === selectedAudit)) as Record<string, any>;
+  const demoStories = selected?.demo ? ((selected.roleStories ?? {}) as Record<string, string>) : null;
   const openAudit = (auditId: string) => {
     if (!lens) return;
     onAudit(auditId);
@@ -252,6 +285,9 @@ export function Launch({
                             : text(p.title, "")}
                       </span>
                       <em>{text(p.description, "")}</em>
+                      {demoStories?.[id(envelope)] && (
+                        <span className="launch-demo-story">In the Apex demo: {demoStories[id(envelope)]}</span>
+                      )}
                       {isAdmin && (
                         <small>
                           Configuration {text(envelope.configId)} · {text(envelope.version)}
@@ -319,7 +355,10 @@ export function Launch({
                     aria-label={`${id(envelope)} ${label(audit)}`}
                   >
                     <div className="launch-audit-top">
-                      <span>{id(envelope)}</span>
+                      <span>
+                        {id(envelope)}
+                        {audit.demo === true && <span className="launch-demo-tag">Demo</span>}
+                      </span>
                       <Badge>{text(audit.status)}</Badge>
                     </div>
                     <strong>{label(audit)}</strong>

@@ -102,7 +102,7 @@ export interface McpToolDefinition {
 
 export const graphNodes: GraphNode[] = [
   { id: "req-21-51", label: "21.51", type: "requirement", meta: "Requirement", status: "Active", tone: "cyan", x: 104, y: 84, description: "Identification and traceability of items and activities." },
-  { id: "req-21-61", label: "21.61", type: "requirement", meta: "Requirement", status: "Active", tone: "blue", x: 104, y: 238, description: "Handling of nonconforming articles and corrective action." },
+  { id: "req-21-61", label: "21.61", type: "requirement", meta: "Requirement", status: "Active", tone: "blue", x: 104, y: 238, description: "Failure to notify: civil penalty for a director or responsible officer who knowingly fails to give the notice 21.21 requires." },
   { id: "prod-4820", label: "NSS-4820", type: "product", meta: "Safety valve", status: "In service", tone: "green", x: 316, y: 160, description: "Class 1 safety injection valve assembly at Unit 2." },
   { id: "sup-044", label: "Asterion", type: "supplier", meta: "Supplier", status: "Watch", tone: "amber", x: 518, y: 70, description: "Forgings and pressure-boundary machining partner." },
   { id: "ev-771", label: "EV-771", type: "evidence", meta: "Material cert", status: "Current", tone: "green", x: 532, y: 226, description: "Heat 7B-441 chemical and mechanical test certificate." },
@@ -132,18 +132,18 @@ export const timelineEvents: TimelineEvent[] = [
 
 export const activity: ActivityItem[] = [
   { time: "2m", title: "Traceability watcher", detail: "Found 1 orphaned receiving record in Unit 2 / valve family.", tone: "amber" },
-  { time: "18m", title: "Audit copilot", detail: "Mapped 14 evidence items to 21.51 and 21.61 controls.", tone: "cyan" },
+  { time: "18m", title: "Audit copilot", detail: "Mapped 14 evidence items to 21.51 records and 21.61 notification-accountability controls.", tone: "cyan" },
   { time: "41m", title: "Supplier sentinel", detail: "Asterion risk moved from low to watch after CHG-014.", tone: "red" },
   { time: "1h", title: "Change impact agent", detail: "Identified 2 downstream work instructions for review.", tone: "blue" },
 ];
 
 export const audits: AuditRecord[] = [
-  { id: "AUD-026", title: "Unit 2 traceability & configuration", standard: "Part 21 · 21.51 / 21.61", scope: "Safety injection valve family", owner: "M. Lee", due: "28 Apr 2026", progress: 68, evidence: "32 / 47 linked", status: "In progress", findings: 3 },
+  { id: "AUD-026", title: "Unit 2 traceability & configuration", standard: "Part 21 · §21.51 records / Appendix B VIII traceability", scope: "Safety injection valve family", owner: "M. Lee", due: "28 Apr 2026", progress: 68, evidence: "32 / 47 linked", status: "In progress", findings: 3 },
   { id: "AUD-021", title: "Supplier oversight — Asterion", standard: "Procurement / supplier controls", scope: "Pressure-boundary forgings", owner: "D. Novak", due: "02 May 2026", progress: 42, evidence: "18 / 31 linked", status: "In progress", findings: 1 },
-  { id: "AUD-019", title: "Corrective action effectiveness", standard: "21.61 · CAPA", scope: "Open major findings", owner: "S. Rao", due: "12 May 2026", progress: 18, evidence: "6 / 24 linked", status: "Planned", findings: 0 },
+  { id: "AUD-019", title: "Corrective action effectiveness", standard: "Appendix B Criterion XVI · corrective action", scope: "Open major findings", owner: "S. Rao", due: "12 May 2026", progress: 18, evidence: "6 / 24 linked", status: "Planned", findings: 0 },
   { id: "AUD-017", title: "Part 21 process applicability review", standard: "10 CFR Part 21 · §21.1 / §21.2", scope: "Northstar Unit 2 QA program", owner: "J. Chen", due: "18 May 2026", progress: 91, evidence: "44 / 46 linked", status: "Ready for review", findings: 2 },
-  { id: "AUD-014", title: "Configuration baseline integrity", standard: "Part 21 · §21.31 / §21.41", scope: "Design-change packages", owner: "R. Gomez", due: "23 May 2026", progress: 55, evidence: "21 / 38 linked", status: "In progress", findings: 4 },
-  { id: "AUD-011", title: "Document control and records retention", standard: "Quality records / §21.8", scope: "Controlled procedures and notices", owner: "A. Patel", due: "04 Jun 2026", progress: 34, evidence: "12 / 35 linked", status: "In progress", findings: 1 },
+  { id: "AUD-014", title: "Configuration baseline integrity", standard: "Part 21 · §21.31 procurement / Appendix B III design control", scope: "Design-change packages", owner: "R. Gomez", due: "23 May 2026", progress: 55, evidence: "21 / 38 linked", status: "In progress", findings: 4 },
+  { id: "AUD-011", title: "Document control and records retention", standard: "Part 21 · §21.51 records / §21.6 postings", scope: "Controlled procedures and notices", owner: "A. Patel", due: "04 Jun 2026", progress: 34, evidence: "12 / 35 linked", status: "In progress", findings: 1 },
   { id: "AUD-008", title: "Field records and inspection evidence", standard: "Part 21 · §21.51", scope: "Maintenance and inspection records", owner: "T. Brooks", due: "15 Jun 2026", progress: 7, evidence: "2 / 29 linked", status: "Planned", findings: 0 },
   { id: "AUD-005", title: "Prior-year supplier notification audit", standard: "Supplier notification controls", scope: "External provider changes", owner: "M. Lee", due: "Filed · 12 Dec 2025", progress: 100, evidence: "56 / 56 linked", status: "Ready for review", findings: 5 },
 ];
@@ -162,8 +162,8 @@ export const evidence: EvidenceRecord[] = [
 ];
 
 export const controls: ControlRecord[] = [
-  { id: "C-21.51", title: "Product & activity traceability", family: "Identification / traceability", coverage: 82, status: "Watch", signal: "1 orphaned receiving record", next: "Resolve heat-lot link" },
-  { id: "C-21.61", title: "Nonconforming article control", family: "Corrective action", coverage: 94, status: "Healthy", signal: "No stale CAPA evidence", next: "Continue effectiveness review" },
+  { id: "C-21.51", title: "Records of purchasers and evaluations (21.51)", family: "Identification / traceability", coverage: 82, status: "Watch", signal: "1 orphaned receiving record", next: "Resolve heat-lot link" },
+  { id: "C-APPB-XV", title: "Nonconforming article control (Appendix B Criterion XV)", family: "Corrective action", coverage: 94, status: "Healthy", signal: "No stale CAPA evidence", next: "Continue effectiveness review" },
   { id: "C-SUP", title: "Supplier change oversight", family: "External providers", coverage: 61, status: "Gap", signal: "Notification latency > threshold", next: "Review Asterion escalation" },
   { id: "C-CONFIG", title: "Configuration baseline integrity", family: "Change control", coverage: 76, status: "Watch", signal: "2 work instructions impacted", next: "Approve CHG-014 impact set" },
 ];
