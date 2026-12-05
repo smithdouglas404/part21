@@ -73,8 +73,19 @@ export function buildCaseFlow({ providerId = "part21", providerName = "Part 21 A
   edge("route", "wait_officer_routing", "reportable");
   status("check_signed", "Check case", at(0, 300));
   edge("wait_officer_routing", "check_signed", "continue");
+  node("officer_decision", { type: "if-else", title: "Officer reversed it?", desc: "The Responsible Officer approved reversing the reportable call", cases: [
+    { case_id: "reversed", logical_operator: "and", conditions: [{ id: "c3", varType: "string", variable_selector: ["check_signed", "text"], comparison_operator: "contains", value: "\"outcome\": \"not_reportable\"" }] },
+  ] }, at(0, 300));
+  edge("check_signed", "officer_decision");
+  const afterOfficer = x;
+  wait("qa_review__reversal", "QA closes after the reversal", "check_signed", { x: afterOfficer + 300, y: 520 });
+  edge("officer_decision", "wait_qa_review__reversal", "reversed");
+  status("check_reversal_closed", "Check case", { x: afterOfficer + 600, y: 520 });
+  edge("wait_qa_review__reversal", "check_reversal_closed", "continue");
+  end("end_reversed", "Closed: officer reversed the call", "check_reversal_closed", { x: afterOfficer + 900, y: 520 });
+  edge("check_reversal_closed", "end_reversed");
   wait("nrc_initial", "2-day initial NRC notification", "check_signed", at(0, 300));
-  edge("check_signed", "wait_nrc_initial");
+  edge("officer_decision", "wait_nrc_initial", "false");
   status("check_initial", "Check case", at(0, 300));
   edge("wait_nrc_initial", "check_initial", "continue");
   wait("nrc_written", "30-day written NRC report", "check_initial", at(0, 300));
@@ -85,17 +96,17 @@ export function buildCaseFlow({ providerId = "part21", providerName = "Part 21 A
   edge("check_reported", "end_reported");
 
   // 21.21(b) referral
-  x = fork; wait("referral", "Refer to purchasers (21.21(b))", "check_evaluated", at(0, 540));
+  x = fork; wait("referral", "Refer to purchasers (21.21(b))", "check_evaluated", at(0, 760));
   edge("route", "wait_referral", "referral");
-  status("check_referred", "Check case", at(0, 540));
+  status("check_referred", "Check case", at(0, 760));
   edge("wait_referral", "check_referred", "continue");
-  end("end_referred", "Referred to purchasers", "check_referred", at(0, 540));
+  end("end_referred", "Referred to purchasers", "check_referred", at(0, 760));
   edge("check_referred", "end_referred");
 
   // A wait that times out (90 days) ends the run; the app starts a new one if the case is still open.
   void expired;
   const timeouts = nodes.filter(n => n.data.type === "human-input");
-  node("end_expired", { type: "end", title: "Wait expired", desc: "No stage change in 90 days", outputs: [] }, { x: 340, y: 760 });
+  node("end_expired", { type: "end", title: "Wait expired", desc: "No stage change in 90 days", outputs: [] }, { x: 340, y: 980 });
   for (const t of timeouts) edge(t.id, "end_expired", "__timeout");
   return { graph: { nodes, edges, viewport: { x: 0, y: 0, zoom: 0.6 } }, features: {} };
 }

@@ -27,7 +27,8 @@ export const difyConfigured = () => Boolean(cfg.url && cfg.key);
 export function stageGroup(stage: string): string {
   if (stage === "awaiting_screening") return "screening";
   if (stage === "evaluation" || stage === "discovery_check") return "evaluation";
-  if (["engineering_propose", "qa_coapprove", "closure", "late_evaluation", "officer_reversal"].includes(stage)) return "qa_review";
+  if (["engineering_propose", "qa_coapprove", "closure", "late_evaluation"].includes(stage)) return "qa_review";
+  if (stage === "officer_reversal") return "officer_routing";
   if (["engineering_recommend", "qa_route", "officer_sign"].includes(stage)) return "officer_routing";
   if (stage.startsWith("nrc_initial")) return "nrc_initial";
   if (stage.startsWith("nrc_written")) return "nrc_written";
@@ -73,7 +74,7 @@ async function readStream(res: Response, run: DifyRun) {
         if (event.event === "human_input_required") {
           run.formToken = event.data?.form_token ?? undefined;
           run.nodeId = event.data?.node_id;
-          run.waitingFor = String(event.data?.node_id ?? "").replace(/^wait_/, "") || event.data?.node_title;
+          run.waitingFor = String(event.data?.node_id ?? "").replace(/^wait_/, "").replace(/__.*$/, "") || event.data?.node_title;
           run.status = "waiting";
         }
         if (event.event === "workflow_paused") paused = true;
