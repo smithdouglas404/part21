@@ -80,8 +80,27 @@ export async function nasikoRouterToken(): Promise<string> {
     .sign(secret);
 }
 
+/** Registers with Nasiko soon after boot (retrying), so the link is live before the first AI call. */
+function connectInBackground(attempt = 1) {
+  if (!nasikoConfigured()) {
+    console.warn("[Nasiko] not configured; AI features stay off until the Nasiko service settings are present");
+    return;
+  }
+  setTimeout(() => {
+    ensureIdentity().catch(error => {
+      console.warn(`[Nasiko] connect attempt ${attempt} failed: ${error instanceof Error ? error.message : error}`);
+      if (attempt < 10) connectInBackground(attempt + 1);
+    });
+  }, Math.min(5_000 * attempt, 60_000));
+}
+
+export function nasikoStatus() {
+  return { configured: nasikoConfigured(), connected: Boolean(identity), agentId: identity?.agentId ?? null };
+}
+
 /** The A2A agent card Nasiko reads when registering this application. */
 export function registerNasikoRoutes(app: Express) {
+  connectInBackground();
   const card = (_req: unknown, res: any) => {
     const url = publicUrl();
     res.setHeader("cache-control", "no-store");
