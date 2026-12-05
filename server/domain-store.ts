@@ -93,7 +93,20 @@ export function createDomainStore(dependencies: { database: () => StoreSqlDataba
     // SELECT-only compatibility wrapper: absence of schema is an explicit error.
     await dependencies.database().query("SELECT record_type, record_id, audit_id, payload FROM part21_domain_records LIMIT 0");
   }
+  // A deadlock or lock-wait timeout means MySQL rolled the whole transaction back, so the same
+  // work can run again safely (optimistic revision checks run again inside). Without this, a
+  // concurrent write — such as a Responsible Officer alert — could be lost.
   async function withDomainTransaction<T>(work: (transaction: DomainTransaction) => Promise<T>): Promise<T> {
+    for (let attempt = 1; ; attempt++) {
+      try { return await runDomainTransaction(work); }
+      catch (error: any) {
+        const retryable = error?.code === "ER_LOCK_DEADLOCK" || error?.code === "ER_LOCK_WAIT_TIMEOUT" || error?.errno === 1213 || error?.errno === 1205;
+        if (!retryable || attempt >= 4) throw error;
+        await new Promise(resolve => setTimeout(resolve, 25 * attempt + Math.floor(Math.random() * 40)));
+      }
+    }
+  }
+  async function runDomainTransaction<T>(work: (transaction: DomainTransaction) => Promise<T>): Promise<T> {
     const connection = await dependencies.database().getConnection();
     const transaction = { sql: connection, active: true };
     transactions.add(transaction);

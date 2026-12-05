@@ -32,7 +32,8 @@ const now = Date.now();
 
 // ── setup on the copy ─────────────────────────────────────────────────────
 const t0 = Date.now();
-const auditIds = Array.from({ length: COUNT }, (_, i) => `AUD-S${String(i + 1).padStart(4, "0")}`);
+const PREFIX = process.env.STRESS_PREFIX ?? "AUD-S";
+const auditIds = Array.from({ length: COUNT }, (_, i) => `${PREFIX}${String(i + 1).padStart(4, "0")}`);
 const existing = new Set((await listDomainRecords<any>("audit")).map(a => String(a.id)));
 for (const id of auditIds) {
   if (existing.has(id)) continue;
