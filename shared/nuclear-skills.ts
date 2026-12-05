@@ -10,6 +10,7 @@ export const nuclearPart21Skills: AuditSkill[] = [
   {
     id: "part21-applicability",
     name: "Nuclear Part 21 applicability screen",
+    description: "Establish whether the item, activity, entity, and governing license or approval fall within the Part 21 scope before asking for a reportability conclusion.",
     phase: "scope",
     purpose: "Establish whether the item, activity, entity, and governing license or approval fall within the Part 21 scope before asking for a reportability conclusion. 10 CFR Part 21 applies only to facilities and activities licensed or approved by the NRC and to the suppliers of their basic components (21.2, 21.3); other industries (for example FAA Title 14 or FDA Title 21) have their own rules and are out of scope. Suppliers of commercial grade items are exempt to the extent they supply commercial grade items (21.7).",
     agent: "nuclear-applicability-screen",
@@ -30,6 +31,7 @@ export const nuclearPart21Skills: AuditSkill[] = [
   {
     id: "part21-discovery-clock",
     name: "Part 21 discovery and statutory clock",
+    description: "Capture the discovery event precisely and start the correct Part 21 evaluation and escalation clocks without silently converting a field note into a reportable defect.",
     phase: "evidence",
     purpose: "Capture the discovery event precisely and start the correct Part 21 evaluation and escalation clocks without silently converting a field note into a reportable defect.",
     agent: "nuclear-discovery-clock",
@@ -54,6 +56,7 @@ export const nuclearPart21Skills: AuditSkill[] = [
   {
     id: "part21-deviation-screening",
     name: "Deviation, noncompliance, and defect screening",
+    description: "Separate a deviation, failure to comply, defect, condition adverse to quality, and reportable Part 21 condition using source-linked evidence.",
     phase: "findings",
     purpose: "Separate a deviation, failure to comply, defect, condition adverse to quality, and reportable Part 21 condition using source-linked evidence.",
     agent: "nuclear-deviation-screener",
@@ -74,6 +77,7 @@ export const nuclearPart21Skills: AuditSkill[] = [
   {
     id: "part21-substantial-safety-hazard",
     name: "Substantial safety hazard technical evaluation",
+    description: "Guide the technical evaluation of whether an uncorrected defect or failure to comply could create a substantial safety hazard, without issuing the final legal conclusion.",
     phase: "findings",
     purpose: "Guide the technical evaluation of whether an uncorrected defect or failure to comply could create a substantial safety hazard, without issuing the final legal conclusion.",
     agent: "nuclear-ssh-evaluator",
@@ -94,6 +98,7 @@ export const nuclearPart21Skills: AuditSkill[] = [
   {
     id: "part21-notification",
     name: "Part 21 responsible-officer and NRC notification package",
+    description: "Prepare the human-gated escalation and notification package, including the 5-working-day responsible-officer path, 2-day initial notification, and 30-day written report path.",
     phase: "closure",
     purpose: "Prepare the human-gated escalation and notification package: inform a director or responsible officer within 5 working days after an evaluation confirms a defect or failure to comply (21.21(a)(3)); initial notification to the NRC Operations Center within 2 days of that officer receiving the information, by facsimile (preferred, 301-816-5151, receipt verified by phone) or telephone (301-816-5100) (21.21(d)(3)(i)); written notification to the NRC Document Control Desk within 30 days of the same receipt (21.21(d)(3)(ii), 21.5) containing every 21.21(d)(4) element known. Interim reports are not subject to the 2-day notice. No notification is needed if the officer actually knows the NRC was already notified in writing (21.21(d)(2)). The officer may designate someone to notify but stays responsible (21.21(d)(5)).",
     agent: "nuclear-notification-coordinator",
@@ -122,6 +127,7 @@ export const nuclearPart21Skills: AuditSkill[] = [
   {
     id: "supplier-evaluation-transfer",
     name: "Supplier and purchaser evaluation transfer",
+    description: "Track supplier discovery, purchaser notification, evaluation capability, transfer of responsibility, and response closure for basic components or associated services.",
     phase: "evidence",
     purpose: "Track supplier discovery, purchaser notification, evaluation capability, transfer of responsibility, and response closure for basic components or associated services.",
     agent: "nuclear-supplier-coordinator",
@@ -143,6 +149,7 @@ export const nuclearPart21Skills: AuditSkill[] = [
   {
     id: "commercial-grade-dedication",
     name: "Commercial-grade dedication and basic-component trace",
+    description: "Trace a dedicated commercial item from critical characteristics and acceptance methods through receipt inspection, supplier controls, and safety-related use.",
     phase: "traceability",
     purpose: "Trace a dedicated commercial item from critical characteristics and acceptance methods through receipt inspection, supplier controls, and safety-related use.",
     agent: "nuclear-cgd-tracer",
@@ -164,6 +171,7 @@ export const nuclearPart21Skills: AuditSkill[] = [
   {
     id: "appendix-b-interface-control",
     name: "Appendix B design and interface control",
+    description: "Test design bases, design interfaces, procurement requirements, document revisions, and field changes that affect safety-related structures, systems, and components.",
     phase: "traceability",
     purpose: "Test design bases, design interfaces, procurement requirements, document revisions, and field changes that affect safety-related structures, systems, and components.",
     agent: "nuclear-design-control-tracer",
@@ -184,6 +192,7 @@ export const nuclearPart21Skills: AuditSkill[] = [
   {
     id: "appendix-b-nonconformance-cap",
     name: "Nonconformance and corrective-action bridge",
+    description: "Connect nonconforming material, condition reports, corrective action, affected organizations, and Part 21 screening without treating every CAP item as reportable.",
     phase: "findings",
     purpose: "Connect nonconforming material, condition reports, corrective action, affected organizations, and Part 21 screening without treating every CAP item as reportable.",
     agent: "nuclear-cap-bridge",
@@ -204,6 +213,7 @@ export const nuclearPart21Skills: AuditSkill[] = [
   {
     id: "appendix-b-records-audit",
     name: "Nuclear QA records and independent audit readiness",
+    description: "Prepare retrievable objective-quality evidence and independent audit trails for Part 21 evaluations and Appendix B quality assurance program audits.",
     phase: "closure",
     purpose: "Prepare retrievable objective-quality evidence and independent audit trails for Part 21 evaluations and Appendix B quality assurance program audits. Part 21 retention minimums (21.51(a)): evaluations of all deviations and failures to comply, 5 years after the evaluation date; supplier notifications to purchasers and affected licensees, 5 years after the notification; supplier records of purchasers of basic components, 10 years after delivery; design certification and standard design approval holders, purchaser records 15 years after delivery of the design. The NRC may inspect these records (21.41, 21.51(b)).",
     agent: "nuclear-records-auditor",
@@ -226,6 +236,7 @@ export const nuclearPart21Skills: AuditSkill[] = [
   {
     id: "part21-postings-communications",
     name: "Part 21 postings and responsible contacts",
+    description: "Verify that required Part 21 information, procedures, and responsible contacts are accessible to affected personnel and that posting evidence is current.",
     phase: "scope",
     purpose: "Verify the 21.6 posting: current copies of the Part 21 regulations, Section 206 of the Energy Reorganization Act of 1974 and the procedures adopted under Part 21, in a conspicuous position on every U.S. premises where Part 21 activities are conducted (21.6(a)). If posting the regulations or procedures is not practicable, Section 206 must still be posted with a notice that describes them, names the individual to whom reports may be made and states where they can be examined (21.6(b)). Test awareness by asking workers what they would do.",
     agent: "nuclear-posting-verifier",
@@ -249,6 +260,7 @@ export const nuclearPart21Skills: AuditSkill[] = [
   {
     id: "part21-procurement-flowdown",
     name: "Procurement flow-down of Part 21",
+    description: "Samples customer purchase orders to the auditee and the auditee's purchase orders to its sub-suppliers, and records for each whether 10 CFR Part 21 is invoked and whether commercial terms weaken it.",
     phase: "evidence",
     purpose: "Check that every procurement document for a facility or basic component issued on or after January 6, 1978 specifies, when applicable, that 10 CFR Part 21 applies (21.31): the customer's purchase orders to the auditee and the auditee's own purchase orders to its sub-suppliers. Commercial terms must not override the clause.",
     agent: "nuclear-procurement-flowdown",
@@ -269,6 +281,7 @@ export const nuclearPart21Skills: AuditSkill[] = [
   {
     id: "part21-ncr-sampling",
     name: "Sampling nonconformance reports for Part 21 timeliness and logic",
+    description: "Samples nonconformance reports and evaluations from the audit period and, for each, proves the discovery date, every applicable Part 21 deadline with computed day counts, the engineering rationale and the traceability of affected lots.",
     phase: "findings",
     purpose: "Test the Part 21 process on real records instead of the procedure: sample nonconformance reports and evaluations from the audit period and, for each, prove the discovery date (21.3), the 60-day evaluation or written interim report (21.21(a)(1)–(2)), the 5-working-day officer notice (21.21(a)(3)), the 2-day and 30-day NRC notifications (21.21(d)(3)), or the supplier's 5-working-day notice to the purchaser if it could not evaluate (21.21(b)). For each 'not reportable' call, test the engineering rationale against the 'could create a substantial safety hazard' standard and trace lots and shipments.",
     agent: "nuclear-ncr-sampler",
@@ -298,6 +311,7 @@ export const nuclearPart21Skills: AuditSkill[] = [
   {
     id: "part21-audit-closeout",
     name: "Audit closing meeting, findings and corrective action",
+    description: "Records the closing meeting, states each finding against the rule it breaks, and obtains corrective actions with extent of condition and an effectiveness check.",
     phase: "closure",
     purpose: "Hold the closing (exit) meeting, state each finding and observation against the specific rule or procedure it breaks, and obtain the auditee's corrective actions: fix the immediate issue, check whether the same thing happened elsewhere (extent of condition), and change the process so it does not recur. This is audit and corrective-action practice under the QA program (Appendix B Criteria XVI and XVIII), not Part 21 text.",
     agent: "nuclear-audit-closeout",

@@ -317,9 +317,13 @@
           $("apQualSection").hidden = you.qualified;
           fillAudits($("apQualAudit"), apData.audits); fillAudits($("apEvAudit"), apData.audits);
           var list = apData.pending;
-          $("apList").innerHTML = list.length ? list.map(function (d, i) {
-            return "<div class='config'><label class='check' style='margin:0;align-items:flex-start'><input type='checkbox' data-i='" + i + "' " + (d.youWroteIt || d.problem ? "disabled" : "checked") + " /><span><strong>" + esc(d.title) + "</strong> <span class='badge muted-badge'>" + esc(d.kind) + "</span><br><span class='muted'>" + esc(d.configId) + " · draft " + esc(d.version) + (d.activeVersion ? " replaces active " + esc(d.activeVersion) : " (new)") + " · proposed by " + esc(d.createdBy) + " " + esc(String(d.createdAt || "").slice(0, 10)) + (d.youWroteIt ? " · you wrote this, so someone else must approve it" : "") + "</span>" + (d.problem ? "<br><span style='color:#ffc2cc'>Can't be approved as written: " + esc(d.problem) + "</span>" : "<br><span style='color:#b9f3cc'>Passes the activation checks</span>") + (d.changes && d.changes.length ? "<details><summary class='muted'>" + d.changes.length + " change(s)</summary><ul class='muted'>" + d.changes.map(function (c) { return "<li>" + changeText(c) + "</li>"; }).join("") + "</ul></details>" : "") + "</span></label></div>";
-          }).join("") : "<p class='muted'>Nothing is waiting for approval.</p>";
+          function row(d, i) {
+            var selectable = !d.youWroteIt && !d.problem;
+            return "<div class='config'><label class='check' style='margin:0;align-items:flex-start'><input type='checkbox' data-i='" + i + "' " + (!selectable ? "disabled" : (d.inRelease ? "checked" : "")) + " /><span><strong>" + esc(d.title) + "</strong> <span class='badge muted-badge'>" + esc(d.kind) + "</span><br><span class='muted'>" + esc(d.configId) + " · draft " + esc(d.version) + (d.activeVersion ? " replaces active " + esc(d.activeVersion) : " (new)") + " · proposed by " + esc(d.createdBy || "unknown") + " " + esc(String(d.createdAt || "").slice(0, 10)) + (d.youWroteIt ? " · you wrote this, so someone else must approve it" : "") + "</span>" + (d.problem ? "<br><span style='color:#ffc2cc'>Can't be approved as written: " + esc(d.problem) + "</span>" : "<br><span style='color:#b9f3cc'>Passes the activation checks</span>") + (d.changes && d.changes.length ? "<details><summary class='muted'>" + d.changes.length + " change(s)</summary><ul class='muted'>" + d.changes.map(function (c) { return "<li>" + changeText(c) + "</li>"; }).join("") + "</ul></details>" : "") + "</span></label></div>";
+          }
+          var release = [], other = [];
+          list.forEach(function (d, i) { (d.inRelease ? release : other).push(row(d, i)); });
+          $("apList").innerHTML = (release.length ? "<h3 style='margin:6px 0'>This release (" + release.length + ")</h3>" + release.join("") : "<p class='muted'>No release drafts are waiting.</p>") + (other.length ? "<details style='margin-top:14px'><summary><strong>Other drafts, not part of this release (" + other.length + ")</strong>: not selected; review each on its own</summary>" + other.join("") + "</details>" : "");
         } catch (e) { A.show($("apMsg"), "error", e.message); }
       }
       $("apQualForm").addEventListener("submit", async function (ev) {

@@ -13,6 +13,7 @@ export interface AuditQuestion {
 export interface AuditSkill {
   id: string;
   name: string;
+  description?: string;
   phase: AuditSkillPhase;
   purpose: string;
   agent: string;

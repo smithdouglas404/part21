@@ -77,6 +77,7 @@ export async function approvalsOverview(principal: AssurancePrincipal) {
       changes: (changes as any[]).slice(0, 40),
       youWroteIt: d.createdBy === principal.id,
       problem: precheck(d.kind, d.configId, d.payload),
+      inRelease: d.createdBy === "system:skill-release",
     });
   }
   const audits = (await listAudits() as any[]).map(a => ({ id: String(a.id), title: String(a.title ?? a.id), demo: a.demo === true }));
