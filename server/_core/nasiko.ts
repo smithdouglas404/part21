@@ -288,7 +288,7 @@ export async function completeViaNasiko(payload: Record<string, unknown>, person
         id: requestId,
         method: "message/send",
         params: {
-          message: { kind: "message", messageId: crypto.randomUUID(), role: "user", contextId: crypto.randomUUID(), parts: [{ kind: "text", text: `part21-llm-request ${requestId}` }] },
+          message: { messageId: crypto.randomUUID(), role: "ROLE_USER", contextId: crypto.randomUUID(), parts: [{ text: `part21-llm-request ${requestId}` }] },
           metadata: { agent_id: agentId },
         },
       }),
