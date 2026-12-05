@@ -26,7 +26,7 @@ export function ensureAiTables() {
         secret_cipher TEXT NOT NULL,
         agent_granted TINYINT(1) NOT NULL DEFAULT 0,
         created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP)`);
-      await db().query(`CREATE TABLE IF NOT EXISTS part21_ai_usage (
+      await db().query(`CREATE TABLE IF NOT EXISTS part21_ai_cost_ledger (
         id BIGINT AUTO_INCREMENT PRIMARY KEY,
         principal_id VARCHAR(180) NOT NULL,
         actor VARCHAR(320) NULL,
@@ -41,8 +41,8 @@ export function ensureAiTables() {
         succeeded TINYINT(1) NOT NULL DEFAULT 1,
         error VARCHAR(500) NULL,
         created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
-        INDEX idx_usage_principal (principal_id, created_at),
-        INDEX idx_usage_created (created_at))`);
+        INDEX idx_cost_principal (principal_id, created_at),
+        INDEX idx_cost_created (created_at))`);
       await db().query(`CREATE TABLE IF NOT EXISTS part21_user_invites (
         token_hash CHAR(64) PRIMARY KEY,
         user_id INT NOT NULL,
@@ -171,7 +171,7 @@ export async function recordUsage(record: UsageRecord) {
   try {
     await ensureAiTables();
     await db().query(
-      `INSERT INTO part21_ai_usage (principal_id, actor, email, feature, provider, model, prompt_tokens, completion_tokens, cost_usd, paid_by, succeeded, error)
+      `INSERT INTO part21_ai_cost_ledger (principal_id, actor, email, feature, provider, model, prompt_tokens, completion_tokens, cost_usd, paid_by, succeeded, error)
        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       [record.principalId, record.actor, record.email, record.feature.slice(0, 120), record.provider, record.model, record.promptTokens, record.completionTokens, record.costUsd, record.paidBy, record.succeeded ? 1 : 0, record.error ? record.error.slice(0, 500) : null],
     );
@@ -190,20 +190,20 @@ export async function usageReport(input: { from: Date; to: Date; principalId?: s
             COUNT(*) AS calls, SUM(succeeded = 0) AS failed,
             SUM(prompt_tokens) AS prompt_tokens, SUM(completion_tokens) AS completion_tokens,
             SUM(COALESCE(cost_usd, 0)) AS cost_usd, MAX(created_at) AS last_used
-       FROM part21_ai_usage WHERE created_at >= ? AND created_at < ?${scope}
+       FROM part21_ai_cost_ledger WHERE created_at >= ? AND created_at < ?${scope}
       GROUP BY principal_id, paid_by ORDER BY cost_usd DESC`, params);
   const [byModel] = await db().query<any[]>(
     `SELECT COALESCE(provider, '') AS provider, COALESCE(model, '') AS model, COUNT(*) AS calls,
             SUM(prompt_tokens) AS prompt_tokens, SUM(completion_tokens) AS completion_tokens, SUM(COALESCE(cost_usd, 0)) AS cost_usd
-       FROM part21_ai_usage WHERE created_at >= ? AND created_at < ?${scope} AND succeeded = 1
+       FROM part21_ai_cost_ledger WHERE created_at >= ? AND created_at < ?${scope} AND succeeded = 1
       GROUP BY provider, model ORDER BY cost_usd DESC`, params);
   const [byFeature] = await db().query<any[]>(
     `SELECT feature, COUNT(*) AS calls, SUM(COALESCE(cost_usd, 0)) AS cost_usd
-       FROM part21_ai_usage WHERE created_at >= ? AND created_at < ?${scope} AND succeeded = 1
+       FROM part21_ai_cost_ledger WHERE created_at >= ? AND created_at < ?${scope} AND succeeded = 1
       GROUP BY feature ORDER BY cost_usd DESC`, params);
   const [recent] = await db().query<any[]>(
     `SELECT created_at, principal_id, actor, email, feature, provider, model, prompt_tokens, completion_tokens, cost_usd, paid_by, succeeded, error
-       FROM part21_ai_usage WHERE created_at >= ? AND created_at < ?${scope} ORDER BY created_at DESC LIMIT 500`, params);
+       FROM part21_ai_cost_ledger WHERE created_at >= ? AND created_at < ?${scope} ORDER BY created_at DESC LIMIT 500`, params);
   const num = (v: unknown) => Number(v ?? 0);
   return {
     byPerson: byPerson.map(r => ({ principalId: r.principal_id, actor: r.actor, email: r.email, paidBy: r.paid_by, calls: num(r.calls), failed: num(r.failed), promptTokens: num(r.prompt_tokens), completionTokens: num(r.completion_tokens), costUsd: num(r.cost_usd), lastUsed: r.last_used ? new Date(r.last_used).toISOString() : null })),
