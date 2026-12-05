@@ -20,8 +20,9 @@
 .lp *,
 .lp *::before,
 .lp *::after { box-sizing: border-box; }
-.lp h1,
-.lp h2 {
+.lp-hero h1,
+.lp > main h2,
+.lp-signin h2 {
   font-family: "IBM Plex Sans Condensed", "IBM Plex Sans", system-ui, sans-serif;
   font-weight: 600;
   letter-spacing: -0.01em;
@@ -128,7 +129,8 @@
 }
 .lp-signin h2 { font-size: 26px; }
 .lp-signin-lede { margin: 10px 0 20px; color: var(--steel); font-size: 15px; }
-.lp-clerk { min-height: 40px; }
+.lp-clerk { min-height: 40px; margin: 0 -8px; }
+.lp-clerk h1 { font-size: 20px; line-height: 1.2; }
 .lp-clerk .cl-rootBox,
 .lp-clerk .cl-cardBox,
 .lp-clerk .cl-card { width: 100%; max-width: 100%; }
@@ -201,7 +203,7 @@
   list-style: none;
   padding: 0;
   margin-top: 64px;
-  height: 250px;
+  height: 290px;
 }
 .lp-timeline::before {
   /* the 60-day ruler */

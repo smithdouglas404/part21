@@ -122,7 +122,12 @@ function SignInCard({
                 fontFamily: '"IBM Plex Sans", system-ui, sans-serif',
                 borderRadius: "6px",
               },
-              elements: { rootBox: { width: "100%" }, cardBox: { width: "100%", boxShadow: "none" } },
+              elements: {
+                rootBox: { width: "100%" },
+                cardBox: { width: "100%", boxShadow: "none", border: "0" },
+                card: { boxShadow: "none", padding: "8px" },
+                header: { display: "none" },
+              },
             },
           });
       })
