@@ -39,8 +39,12 @@ async function standardTools() {
   }));
 }
 
-function resultContent(value: unknown, isError = false) {
-  return { content: [{ type: "text", text: JSON.stringify(value, null, 2) }], structuredContent: value, ...(isError ? { isError: true } : {}) };
+// Case tools answer in text only. Dify's MCP tool node puts structuredContent in its `json` output and
+// leaves `text` empty when both are present, and the case flow branches on that text.
+const TEXT_ONLY_TOOLS = /^part21_(list_cases|case_status|submit_observation|check_evaluation|save_evaluation_draft|draft_notice|case_action)$/;
+export function resultContent(value: unknown, isError = false, toolName = "") {
+  const text = { content: [{ type: "text", text: JSON.stringify(value, null, 2) }] };
+  return { ...text, ...(TEXT_ONLY_TOOLS.test(toolName) ? {} : { structuredContent: value }), ...(isError ? { isError: true } : {}) };
 }
 
 export async function handleMcpJsonRpc(message: any) {
@@ -74,8 +78,8 @@ export async function handleMcpJsonRpc(message: any) {
       failure = error instanceof Error ? error.message : "Tool execution failed";
     }
     await logToolCall(name, args, value, failure, Date.now() - started).catch(error => console.error("[mcp] tool-call log failed", (error as Error).message));
-    if (failure) return { jsonrpc: "2.0", id, result: resultContent({ error: failure }, true) };
-    return { jsonrpc: "2.0", id, result: resultContent(value, Boolean((value as any)?.error)) };
+    if (failure) return { jsonrpc: "2.0", id, result: resultContent({ error: failure }, true, name) };
+    return { jsonrpc: "2.0", id, result: resultContent(value, Boolean((value as any)?.error), name) };
   }
   return { jsonrpc: "2.0", id, error: { code: -32601, message: `Method not found: ${method}` } };
 }
