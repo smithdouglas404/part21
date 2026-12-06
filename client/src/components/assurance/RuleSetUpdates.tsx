@@ -97,7 +97,7 @@ export function OntologyUpdate({ auditId }: { auditId?: string }) {
       {error && <ErrorNotice error={error} />}
       {info && (
         <>
-          <p>In force: version <strong>{info.active.version}</strong>, {info.active.classes} classes, {info.active.relations} relationships.</p>
+          <p>In force: version <strong>{info.active.version}</strong>, {info.active.classes} classes, {info.active.relations} relationships. {info.active.approvedBy ? `Approved by ${info.active.approvedBy}.` : "It has no recorded human approval, so the knowledge graph refuses to use it. A qualified reviewer must approve a revision (the update below, for example) under Configuration."}</p>
           <p>Update available: version <strong>{info.proposed.version}</strong> adds {info.proposed.addedClasses} classes and {info.proposed.addedRelations} relationships and removes none. {info.proposed.summary}</p>
           {info.existing ? <p>Draft {info.existing.version} is {info.existing.status}{info.existing.approvedBy ? `, approved by ${info.existing.approvedBy}` : ", waiting for a qualified reviewer under Configuration"}.</p>
             : <button type="button" className="primary-button" disabled={busy} onClick={propose}>Propose version {info.proposed.version} for review</button>}

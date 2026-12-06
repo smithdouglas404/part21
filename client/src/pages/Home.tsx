@@ -221,7 +221,7 @@ function AuthenticatedHome({
                   Roles &amp; permissions
                 </button>
                 <button role="menuitem" type="button" onClick={() => setAdmin(true)}>
-                  Audit access &amp; configuration
+                  Audit access, rule sets &amp; settings
                 </button>
                 <a role="menuitem" href="/admin/ai.html#company">Company AI key</a>
                 <a role="menuitem" href="/admin/ai.html#usage">AI usage &amp; chargeback</a>

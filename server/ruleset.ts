@@ -232,7 +232,7 @@ export async function moveOpenCases(input: { auditId: string; caseIds: string[];
     const env = await getDomainRecordEnvelopeScoped("part21_case", caseId, input.auditId);
     if (!env) { results.push({ caseId, moved: false, detail: "Case not found in this audit." }); continue; }
     const facts: any = env.payload;
-    if (facts.closure) { results.push({ caseId, moved: false, detail: `Closed: keeps ${facts.ruleSet?.atClose?.id ?? "its closing version"}.` }); continue; }
+    if (facts.closure) { results.push({ caseId, moved: false, detail: facts.ruleSet?.atClose?.id ? `Closed: keeps ${facts.ruleSet.atClose.id}.` : "Closed before rule-set versioning: it keeps the rules it was decided under and can't be moved." }); continue; }
     const rs: CaseRuleSet = facts.ruleSet ?? { atOpen: null, inForce: null, atClose: null, history: [] };
     if (rs.inForce?.id === target.id) { results.push({ caseId, moved: false, detail: `Already on ${target.id}.` }); continue; }
     const from = rs.inForce?.id ?? null;

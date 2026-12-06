@@ -507,47 +507,49 @@ async function startServer() {
   app.get("/api/ontology.ttl", async (req, res) => {
     try {
       currentPrincipal();
-      const { getControlledOntology } = await import("../ontology-store");
       const { ontologyToTurtle } = await import("../ontology-rdf");
       const version = typeof req.query.version === "string" && req.query.version ? req.query.version : undefined;
-      const ontology = await getControlledOntology(process.env.PART21_ONTOLOGY_CONFIG_ID ?? "part21-assurance-ontology", version);
-      res.type("text/turtle").set("Content-Disposition", `inline; filename="part21-ontology-${ontology.version}.ttl"`).send(ontologyToTurtle(ontology.payload as any));
+      const ontology = await getControlledConfiguration<any>("ontology", process.env.PART21_ONTOLOGY_CONFIG_ID ?? "part21-assurance-ontology", version);
+      const approval = ontology.approvedBy ? `# Approved by ${ontology.approvedBy} at ${ontology.approvedAt}\n` : `# Status ${ontology.status}: no recorded human approval\n`;
+      res.type("text/turtle").set("Content-Disposition", `inline; filename="part21-ontology-${ontology.version}.ttl"`).send(approval + ontologyToTurtle({ ...ontology.payload, version: ontology.version }));
     } catch (error) { aiError(res, error); }
   });
   app.get("/api/ontology/proposed.ttl", async (_req, res) => {
     try {
       currentPrincipal();
-      const { getControlledOntology } = await import("../ontology-store");
       const { mergeOntology, ontologyToTurtle } = await import("../ontology-rdf");
-      const active = await getControlledOntology(process.env.PART21_ONTOLOGY_CONFIG_ID ?? "part21-assurance-ontology");
-      res.type("text/turtle").send(ontologyToTurtle(mergeOntology(active.payload as any)));
+      const active = await getControlledConfiguration<any>("ontology", process.env.PART21_ONTOLOGY_CONFIG_ID ?? "part21-assurance-ontology");
+      res.type("text/turtle").send(ontologyToTurtle(mergeOntology(active.payload)));
     } catch (error) { aiError(res, error); }
   });
   app.get("/api/ontology/update", async (_req, res) => {
     try {
       currentPrincipal();
-      const { getControlledOntology, validateOntologyDefinition } = await import("../ontology-store");
+      const { validateOntologyDefinition } = await import("../ontology-store");
       const { mergeOntology, loadOntologyAdditions } = await import("../ontology-rdf");
       const configId = process.env.PART21_ONTOLOGY_CONFIG_ID ?? "part21-assurance-ontology";
-      const active = await getControlledOntology(configId);
+      const active = await getControlledConfiguration<any>("ontology", configId);
       const additions = loadOntologyAdditions();
       const merged = mergeOntology(active.payload as any, additions);
       validateOntologyDefinition(merged);
       const known = (await listControlledConfigurations("ontology" as any)).filter((r: any) => r.configId === configId);
-      res.json({ ok: true, active: { version: active.version, classes: active.payload.classes.length, relations: active.payload.relations.length }, proposed: { version: additions.version, classes: merged.classes.length, relations: merged.relations.length, addedClasses: merged.classes.length - active.payload.classes.length, addedRelations: merged.relations.length - active.payload.relations.length, summary: additions.summary }, existing: known.find((r: any) => r.version === additions.version) ?? null });
+      res.json({ ok: true, active: { version: active.version, approvedBy: active.approvedBy ?? null, approvedAt: active.approvedAt ?? null, classes: active.payload.classes.length, relations: active.payload.relations.length }, proposed: { version: additions.version, classes: merged.classes.length, relations: merged.relations.length, addedClasses: merged.classes.length - active.payload.classes.length, addedRelations: merged.relations.length - active.payload.relations.length, summary: additions.summary }, existing: known.find((r: any) => r.version === additions.version) ?? null });
     } catch (error) { aiError(res, error); }
   });
   app.post("/api/admin/ontology/propose-update", async (_req, res) => {
     try {
       const principal = requireWritePrincipal(); requireAdministrator(principal);
-      const { getControlledOntology, validateOntologyDefinition } = await import("../ontology-store");
+      const { validateOntologyDefinition } = await import("../ontology-store");
       const { mergeOntology } = await import("../ontology-rdf");
       const configId = process.env.PART21_ONTOLOGY_CONFIG_ID ?? "part21-assurance-ontology";
-      const merged = mergeOntology((await getControlledOntology(configId)).payload as any);
+      const merged = mergeOntology((await getControlledConfiguration<any>("ontology", configId)).payload);
       validateOntologyDefinition(merged);
       const draft = await proposeConfigurationVersion(principal as any, { kind: "ontology", configId, version: String(merged.version), payload: merged });
       res.json({ ok: true, draft: { configId, version: draft.version, sourceSha256: draft.sourceSha256, status: draft.status }, next: "A qualified configuration reviewer approves and activates it under Configuration. Until then the current ontology stays in force." });
-    } catch (error) { aiError(res, error); }
+    } catch (error) {
+      if (/already exists/i.test((error as Error)?.message ?? "")) return res.status(409).json({ ok: false, error: "This ontology revision has already been proposed. Review it under Configuration." });
+      aiError(res, error);
+    }
   });
   app.get("/api/graph/triples", async (req, res) => {
     try {
@@ -562,7 +564,11 @@ async function startServer() {
       const { graphToNTriples } = await import("../ontology-rdf");
       const body = graphToNTriples(auditId, projection);
       res.type(req.query.format === "ttl" ? "text/turtle" : "application/n-triples").set("Content-Disposition", `inline; filename="part21-graph-${auditId}.${req.query.format === "ttl" ? "ttl" : "nt"}"`).send(body);
-    } catch (error) { aiError(res, error); }
+    } catch (error) {
+      if (/^Unknown audit/i.test((error as Error)?.message ?? "")) return res.status(404).json({ ok: false, error: (error as Error).message });
+      if (/human-approved configuration revision/i.test((error as Error)?.message ?? "")) return res.status(409).json({ ok: false, error: "The knowledge graph can't be read until the ontology in force has a recorded human approval. To fix: a qualified configuration reviewer approves an ontology revision under Admin → Configuration (the 0.2.0 update is ready to propose under Ontology and RDF)." });
+      aiError(res, error);
+    }
   });
   // Rule-set versions: what each case is judged under, what changed upstream, and moving open cases.
   app.get("/api/rulesets", async (_req, res) => {
