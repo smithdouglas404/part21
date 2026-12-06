@@ -483,3 +483,61 @@ export async function findingsCiting(db: SqlRunner, input: { citation: string; a
     .filter(row => !input.auditId || row.auditId === input.auditId);
   return { citation: input.citation, count: findings.length, findings };
 }
+
+/**
+ * Obligations and Appendix B criteria, read from the snapshot text (nothing bundled):
+ * - every paragraph whose text states a duty ("shall" / "must") gets an Obligation node stated in that paragraph;
+ * - each Appendix B section "I." to "XVIII." becomes a QualityAssuranceCriterion with its text and regulation,
+ *   and the duties inside it are tied to the criterion.
+ * Runs only for the classes and relations the active ontology defines.
+ */
+export async function projectObligationsAndCriteria(db: SqlRunner, snapshots: RegulatorySnapshot[], ontology: ControlledOntology) {
+  const classes = new Set((ontology.payload.classes ?? []).map(c => c.id));
+  const relations = new Set((ontology.payload.relations ?? []).map(r => r.id));
+  let nodesWritten = 0, edgesWritten = 0;
+  const node = async (id: string, type: string, label: string, payload: Record<string, unknown>) => {
+    validateOntologyNode(ontology, { id, type, label, payload } as any);
+    await db.execute("INSERT INTO part21_graph_nodes (id,node_type,label,subtitle,status,payload,updated_at) VALUES (?,?,?,?,?,?,?) ON DUPLICATE KEY UPDATE label=VALUES(label),payload=VALUES(payload),updated_at=VALUES(updated_at)", [id, type, label.slice(0, 250), type, "ingested", JSON.stringify(payload), new Date()]);
+    nodesWritten += 1;
+  };
+  const edge = async (from: string, to: string, relation: string, label: string, payload: Record<string, unknown>) => {
+    if (!relations.has(relation)) return;
+    await db.execute("INSERT INTO part21_graph_edges (id,from_id,to_id,relation,label,payload,updated_at) VALUES (?,?,?,?,?,?,?) ON DUPLICATE KEY UPDATE payload=VALUES(payload),updated_at=VALUES(updated_at)", [`${relation}:${from}:${to}`.slice(0, 250), from, to, relation, label, JSON.stringify(payload), new Date()]);
+    edgesWritten += 1;
+  };
+  for (const snapshot of snapshots) {
+    const provisions = (snapshot.provisions ?? []) as any[];
+    const byId = new Map(provisions.map(p => [String(p.id), p]));
+    const nodeFor = (p: any) => p.parentId ? provisionNodeId(snapshot.id, String(p.id)) : regulationNodeId(snapshot.id, String(p.id));
+    const root = provisions.find(p => !p.parentId);
+    const criterionOf = new Map<string, string>();
+    if (classes.has("QualityAssuranceCriterion") && snapshot.sourceId === "ecfr-part-50-appendix-b") {
+      for (const p of provisions) {
+        const m = String(p.heading ?? "").match(/^([IVX]+)\.\s+(.+)$/);
+        if (!m || !p.parentId) continue;
+        const cid = `qa-criterion:${m[1]}`;
+        criterionOf.set(String(p.id), cid);
+        await node(cid, "QualityAssuranceCriterion", `Criterion ${m[1]}: ${m[2]}`, { identifier: cid, numeral: m[1], title: m[2], citation: `10 CFR Part 50, Appendix B, Criterion ${m[1]}`, snapshotId: snapshot.id, sourceAsOf: snapshot.sourceAsOf, sourceRecordType: "regulation", sourceRecordId: String(p.id), validFrom: `${snapshot.sourceAsOf}T00:00:00.000Z` });
+        await edge(cid, nodeFor(p), "criterionText", "text of criterion", { snapshotId: snapshot.id });
+        if (root) await edge(cid, regulationNodeId(snapshot.id, String(root.id)), "criterionOf", "criterion of", { snapshotId: snapshot.id });
+      }
+    }
+    if (!classes.has("Obligation")) continue;
+    for (const p of provisions) {
+      const text = String(p.text ?? "");
+      if (!/\b(shall|must)\b/i.test(text)) continue;
+      const sentences = text.split(/(?<=[.;])\s+/).filter(t => /\b(shall|must)\b/i.test(t));
+      const citation = provisionCitation(p);
+      for (const [i, statement] of sentences.entries()) {
+        const oid = `obligation:${snapshot.id}:${p.id}:${i}`;
+        await node(oid, "Obligation", `${citation}: ${statement.slice(0, 160)}`, { identifier: oid, citation, statement: statement.slice(0, 2000), textSha256: crypto.createHash("sha256").update(statement).digest("hex"), snapshotId: snapshot.id, sourceAsOf: snapshot.sourceAsOf, sourceRecordType: "regulation", sourceRecordId: String(p.id), validFrom: `${snapshot.sourceAsOf}T00:00:00.000Z` });
+        await edge(oid, nodeFor(p), "implements", "stated in", { snapshotId: snapshot.id });
+        let cur: any = p; const seen = new Set<string>();
+        while (cur && !criterionOf.has(String(cur.id)) && cur.parentId && !seen.has(String(cur.parentId))) { seen.add(String(cur.parentId)); cur = byId.get(String(cur.parentId)); }
+        const cid = cur ? criterionOf.get(String(cur.id)) : undefined;
+        if (cid) await edge(oid, cid, "obligationOfCriterion", "duty under criterion", { snapshotId: snapshot.id });
+      }
+    }
+  }
+  return { nodesWritten, edgesWritten };
+}

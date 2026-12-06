@@ -1,0 +1,17 @@
+{
+  "version": "0.3.0",
+  "summary": "Adds the regulation itself: every paragraph of 10 CFR Part 21 and the 18 quality-assurance criteria of 10 CFR 50 Appendix B as provisions of their regulation, the obligations they state, and the links from findings, requirements, cases and deadlines to the exact paragraph they rest on.",
+  "classes": [
+    { "id": "Obligation", "label": "Obligation", "description": "A duty stated in a regulatory paragraph (text containing \"shall\" or \"must\"), held as its own node so programs, controls and findings can be traced to the duty, not just the paragraph.", "properties": [{ "name": "identifier", "type": "string", "required": true }, { "name": "citation", "type": "string", "required": true }, { "name": "statement", "type": "string" }, { "name": "textSha256", "type": "string" }] },
+    { "id": "QualityAssuranceCriterion", "label": "Appendix B quality-assurance criterion", "description": "One of the 18 criteria of 10 CFR Part 50 Appendix B (I Organization through XVIII Audits).", "properties": [{ "name": "identifier", "type": "string", "required": true }, { "name": "numeral", "type": "string", "required": true }, { "name": "title", "type": "string", "required": true }, { "name": "citation", "type": "string" }] }
+  ],
+  "relations": [
+    { "id": "partOf", "from": "Provision", "to": "Regulation", "label": "part of", "temporal": true },
+    { "id": "cites", "from": "Finding", "to": "Provision", "label": "cites", "temporal": true },
+    { "id": "derivedFrom", "from": "Requirement", "to": "Provision", "label": "derived from", "temporal": true },
+    { "id": "implements", "from": "Obligation", "to": "Provision", "label": "stated in", "temporal": true },
+    { "id": "criterionText", "from": "QualityAssuranceCriterion", "to": "Provision", "label": "text of criterion", "temporal": true },
+    { "id": "criterionOf", "from": "QualityAssuranceCriterion", "to": "Regulation", "label": "criterion of", "temporal": true },
+    { "id": "obligationOfCriterion", "from": "Obligation", "to": "QualityAssuranceCriterion", "label": "duty under criterion", "temporal": true }
+  ]
+}

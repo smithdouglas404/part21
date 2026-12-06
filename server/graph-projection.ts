@@ -141,6 +141,44 @@ export async function projectCasesToGraph(auditId: string, actor: string) {
     const id = `${from}-${to}-${rel}`.slice(0, 220);
     await db().query(`INSERT INTO part21_graph_edges (id,from_id,to_id,relation,label,payload) VALUES (?,?,?,?,?,?) ON DUPLICATE KEY UPDATE payload=VALUES(payload)`, [id, from, to, rel, relations.get(rel)?.label ?? rel, asJson({ from, to, relation: rel, ...scope(caseId) })]);
   };
+  // Every document, observation and person in the audit enters the graph, not only those a case cites.
+  const [auditRecords] = await db().query<any[]>("SELECT record_type, record_id, payload FROM part21_domain_records WHERE audit_id=? AND record_type IN ('document','observation','person')", [auditId]);
+  const people = new Map<string, string>();
+  for (const r of auditRecords) {
+    const d = typeof r.payload === "string" ? JSON.parse(r.payload) : r.payload;
+    const id = String(r.record_id).toLowerCase();
+    const sc = { sourceRecordType: r.record_type, sourceRecordId: r.record_id, sourceAuditId: auditId, auditId, source: "part21_domain_records" };
+    if (r.record_type === "person") {
+      if (!classes.has("Person")) continue;
+      people.set(String(r.record_id), d.name ?? r.record_id);
+      await db().query(`INSERT INTO part21_graph_nodes (id,node_type,label,subtitle,status,payload) VALUES (?,?,?,?,?,?) ON DUPLICATE KEY UPDATE label=VALUES(label), payload=VALUES(payload)`,
+        [`person-${id}`, "Person", String(d.name ?? r.record_id).slice(0, 250), d.title ?? "Person", d.active === false ? "inactive" : "active", asJson({ id: `person-${id}`, identifier: r.record_id, name: d.name, title: d.title, organization: d.organization, ...sc })]);
+      nodesWritten.push(`person-${id}`); continue;
+    }
+    const at = d.capturedAt ?? d.receivedAt ?? d.updatedAt ?? null;
+    const label = r.record_type === "document" ? (d.title ?? d.documentNumber ?? r.record_id) : (d.text ?? d.note ?? r.record_id);
+    await db().query(`INSERT INTO part21_graph_nodes (id,node_type,label,subtitle,status,payload) VALUES (?,?,?,?,?,?) ON DUPLICATE KEY UPDATE label=VALUES(label), status=VALUES(status), payload=VALUES(payload)`,
+      [id, "evidence", String(label).slice(0, 250), r.record_type === "document" ? "Document" : "Observation", d.status ?? "recorded", asJson({ id, identifier: r.record_id, evidenceKind: r.record_type, title: d.title, documentNumber: d.documentNumber, sha256: d.sha256, mimeType: d.mimeType, revision: d.revision, kind: d.kind, capturedAt: d.capturedAt, receivedAt: d.receivedAt, caseId: d.caseId, ...sc, validFrom: at ?? undefined })]);
+    await db().query(`INSERT IGNORE INTO part21_graph_events (id,entity_id,valid_from,valid_to,recorded_at,recorded_by,operation,payload) VALUES (?,?,?,?,?,?,?,?)`,
+      [`${id}-${day(at)}-evidence-projected`.slice(0, 220), id, day(at), null, new Date(), actor, "evidence-projected", asJson({ ...sc, validFromExact: at ?? undefined, graphNodeId: id })]);
+    nodesWritten.push(id);
+  }
+  const personNode = async (personId: string | null | undefined, name: string | null | undefined, caseId: string) => {
+    if (!personId && !name) return null;
+    const key = String(personId ?? name);
+    return node(`person-${key.toLowerCase().replace(/[^a-z0-9-]+/g, "-")}`, "Person", people.get(key) ?? name ?? key, "active", { identifier: key, name: people.get(key) ?? name ?? key }, caseId, null);
+  };
+  const { PART21_BRANCH_SKILLS } = await import("./part21-case");
+  const method = await loadMethodVersion();
+  const provisionNode = async (citation: string, c: any) => {
+    const [found] = await db().query<any[]>("SELECT id FROM part21_graph_nodes WHERE node_type='Provision' AND label=? ORDER BY updated_at DESC LIMIT 1", [String(citation)]);
+    if (found.length) return String(found[0].id);
+    const pid = `provision-${String(citation).toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "")}`;
+    const reg = (c.ruleSet?.inForce ?? c.ruleSet?.atOpen)?.regulation;
+    const p = await node(pid, "Provision", String(citation), "in force", { identifier: citation, citation }, c.caseId, null);
+    if (reg?.snapshotId) await edge(p, `snapshot-${String(reg.snapshotId).toLowerCase()}`, "provisionOf", c.caseId);
+    return p;
+  };
   for (const row of rows) {
     const c = typeof row.payload === "string" ? JSON.parse(row.payload) : row.payload;
     const k = String(c.caseId).toLowerCase();
@@ -153,8 +191,16 @@ export async function projectCasesToGraph(auditId: string, actor: string) {
       if (c.evaluation.decisionId) {
         const det = await node(`determination-${String(c.evaluation.decisionId).toLowerCase()}`, "Determination", `${c.evaluation.outcome} determination`, c.evaluation.outcome, { identifier: c.evaluation.decisionId, outcome: c.evaluation.outcome, decidedAt: c.evaluation.completedAt }, c.caseId, c.evaluation.completedAt);
         await edge(cs, det, "decidedBy", c.caseId);
-        if (c.evaluation.outcome === "reportable") await edge(det, await node(`defect-${k}`, "Defect", `Defect in ${c.caseId}`, "identified", { identifier: `${c.caseId}-defect`, definitionBasis: "10 CFR 21.3" }, c.caseId, c.evaluation.completedAt), "identifiesDefect", c.caseId);
+        if (c.evaluation.outcome === "reportable") {
+          const defect = await node(`defect-${k}`, "Defect", `Defect in ${c.caseId}`, "identified", { identifier: `${c.caseId}-defect`, definitionBasis: "10 CFR 21.3" }, c.caseId, c.evaluation.completedAt);
+          await edge(det, defect, "identifiesDefect", c.caseId);
+          // A reportable determination under 21.21 is the finding that the defect could create a substantial safety hazard.
+          await edge(defect, await node(`ssh-${k}`, "SubstantialSafetyHazard", `Substantial safety hazard (${c.caseId})`, "determined", { identifier: `${c.caseId}-ssh`, basis: c.evaluation.basis, definitionBasis: "10 CFR 21.3" }, c.caseId, c.evaluation.completedAt), "couldCreate", c.caseId);
+        }
+        await edge(det, await personNode(c.evaluation.reviewerPersonId, null, c.caseId), "signedBy", c.caseId);
       }
+      const evaluationNode = `evaluation-${k}`;
+      for (const skillId of PART21_BRANCH_SKILLS.evaluation ?? []) await edge(evaluationNode, await node(`skill-${skillId}`, "Skill", skillId, "approved", { identifier: skillId, version: method.version, approvedBy: method.approvedBy ?? undefined, method: method.id }, c.caseId, null), "usedSkill", c.caseId);
     }
     if (c.interim?.issuedAt) await edge(cs, await node(`interim-${k}`, "InterimReport", `Interim report for ${c.caseId}`, "issued", { identifier: `${c.caseId}-interim`, issuedAt: c.interim.issuedAt }, c.caseId, c.interim.issuedAt), "hasInterimReport", c.caseId);
     for (const [i, t] of (c.transmissions ?? []).entries()) await edge(cs, await node(`notice-${k}-${i}`, "NrcNotification", `${t.branch} for ${c.caseId}`, "transmitted", { identifier: `${c.caseId}-${t.branch}`, notificationType: t.branch, transmittedAt: t.transmittedAt }, c.caseId, t.transmittedAt), "reportedTo", c.caseId);
@@ -163,14 +209,14 @@ export async function projectCasesToGraph(auditId: string, actor: string) {
     for (const b of computePart21Schedule(c, calendar).filter(b => b.triggerAt)) {
       const dl = await node(`deadline-${k}-${b.id}`, "Deadline", b.label, b.status, { identifier: `${c.caseId}-${b.id}`, citation: b.citation, dueAt: b.dueAt, status: b.status }, c.caseId, b.triggerAt);
       await edge(cs, dl, "hasDeadline", c.caseId);
-      if (b.citation) await edge(dl, await node(`provision-${String(b.citation).toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "")}`, "Provision", String(b.citation), "in force", { identifier: b.citation, citation: b.citation }, c.caseId, null), "deadlineCites", c.caseId);
+      if (b.citation) await edge(dl, await provisionNode(b.citation, c), "deadlineCites", c.caseId);
     }
     for (const [rel, ref] of [["openedUnder", c.ruleSet?.atOpen], ["judgedUnder", c.ruleSet?.inForce], ["closedUnder", c.ruleSet?.atClose]] as const) {
       if (!ref?.id) continue;
       await edge(cs, await node(`ruleset-${String(ref.id).toLowerCase()}`, "RuleSetVersion", ref.id, "pinned", { identifier: ref.id, sha256: ref.sha256, engine: ref.engine }, c.caseId, ref.capturedAt ?? null), rel, c.caseId);
     }
     // Evidence cited at discovery and evaluation: the evidence node is projected if it isn't in the graph yet.
-    const evidenceIds = new Set<string>([...(c.discovery?.evidence ?? []), ...(c.evaluation?.evidence ?? [])].map((e: any) => String(e?.id ?? e)).filter(Boolean));
+    const evidenceIds = new Set<string>([...(c.discovery?.evidence ?? []), ...(c.evaluation?.evidence ?? []), ...(c.supplier?.evidence ?? []), ...(c.interim?.evidence ?? []), ...((c.transmissions ?? []).flatMap((t: any) => t.evidence ?? [])), ...((c.evaluationDraft?.evidenceIds ?? []))].map((e: any) => String(e?.id ?? e)).filter(Boolean));
     for (const evId of evidenceIds) {
       const evNode = evId.toLowerCase();
       const [have] = await db().query<any[]>("SELECT id FROM part21_graph_nodes WHERE id=?", [evNode]);
@@ -181,8 +227,47 @@ export async function projectCasesToGraph(auditId: string, actor: string) {
       }
       await edge(cs, evNode, "evidencesCase", c.caseId);
     }
+    for (const [i, so] of (c.signoffs ?? []).entries()) {
+      const sn = await node(`signoff-${k}-${i}`, "Signoff", `${so.action} by ${so.actor ?? so.by}`, so.action, { identifier: `${c.caseId}-signoff-${i}`, action: so.action, signedAt: so.at, role: so.role, note: so.note || undefined, evaluationRevision: so.evaluationRevision }, c.caseId, so.at);
+      await edge(cs, sn, "hasSignoff", c.caseId);
+      await edge(sn, await personNode(so.by, so.actor, c.caseId), "signoffBy", c.caseId);
+    }
+    if (c.closure?.decisionId) await edge(cs, await node(`determination-${String(c.closure.decisionId).toLowerCase()}`, "Determination", `Closure: ${c.closure.disposition ?? "closed"}`, "closed", { identifier: c.closure.decisionId, outcome: "closure", disposition: c.closure.disposition, decidedAt: c.closure.closedAt }, c.caseId, c.closure.closedAt), "decidedBy", c.caseId);
+    const draft = c.evaluationDraft ?? {};
+    const deviationNode = `deviation-${k}`;
+    if (draft.purchaseOrderRefs) {
+      for (const po of String(draft.purchaseOrderRefs).split(/[,;]+/).map((x: string) => x.trim()).filter(Boolean)) {
+        const pd = await node(`po-${po.toLowerCase().replace(/[^a-z0-9]+/g, "-")}`, "ProcurementDocument", po, "issued", { identifier: po, part21Invoked: draft.part21OnPurchaseOrder ?? undefined }, c.caseId, null);
+        await edge(deviationNode, pd, "departsFrom", c.caseId);
+        if (draft.basicComponent === "yes" || draft.basicComponentBasis) {
+          const prod = await node(`product-${k}`, "Product", draft.extentOfCondition ? String(draft.extentOfCondition).slice(0, 120) : `Item in ${c.caseId}`, "affected", { identifier: `${c.caseId}-item`, extentOfCondition: draft.extentOfCondition, basicComponent: draft.basicComponent, basicComponentBasis: draft.basicComponentBasis, safetyFunction: draft.safetyFunction }, c.caseId, opened);
+          await edge(deviationNode, prod, "deviationIn", c.caseId);
+          await edge(prod, pd, "subjectTo", c.caseId);
+        }
+      }
+    }
+    for (const r of c.supplier?.recipients ?? []) {
+      const rid = String(r?.id ?? r?.name ?? r);
+      await edge(`purchaser-notice-${k}`, await node(`purchaser-${rid.toLowerCase().replace(/[^a-z0-9]+/g, "-")}`, "Purchaser", r?.name ?? rid, "notified", { identifier: rid }, c.caseId, c.supplier.notifiedAt ?? null), "notificationTo", c.caseId);
+    }
+    for (const ref of [c.ruleSet?.atOpen, c.ruleSet?.inForce, c.ruleSet?.atClose]) {
+      const reg = ref?.regulation;
+      if (!ref?.id || !reg?.snapshotId) continue;
+      const snap = await node(`snapshot-${String(reg.snapshotId).toLowerCase()}`, "RegulatorySnapshot", `eCFR 10 CFR Part 21 as of ${reg.sourceAsOf}`, "captured", { identifier: reg.snapshotId, sourceAsOf: reg.sourceAsOf, latestAmendedOn: reg.latestAmendedOn }, c.caseId, reg.sourceAsOf ?? null);
+      await edge(`ruleset-${String(ref.id).toLowerCase()}`, snap, "includesSnapshot", c.caseId);
+    }
     if (orgId) await edge(cs, await node(`org-${String(orgId).toLowerCase()}`, "Organization", orgName ?? String(orgId), "active", { identifier: orgId, name: orgName ?? String(orgId) }, c.caseId, null), "caseOfOrganization", c.caseId);
   }
   await appendAssuranceEvent({ type: "graph_case_projection_completed", actor, auditId, entityId: auditId, payload: { cases: rows.length, nodesWritten: nodesWritten.length, source: "mysql-database" } });
   return { auditId, projected: rows.length, nodesWritten: nodesWritten.length };
+}
+
+async function loadMethodVersion(): Promise<{ id: string; version: string; approvedBy: string | null }> {
+  // The skills a branch uses are defined by the bundled Part 21 method; its version is the skill version.
+  const fs = await import("node:fs"); const path = await import("node:path"); const { fileURLToPath } = await import("node:url");
+  const here = path.dirname(fileURLToPath(import.meta.url));
+  const file = [path.resolve(here, "../content/part21-method.v1.json"), path.resolve(here, "content/part21-method.v1.json"), path.resolve(process.cwd(), "content/part21-method.v1.json")].find(f => fs.existsSync(f));
+  if (!file) throw new Error("content/part21-method.v1.json is missing from the build; skills can't be linked in the graph. Rebuild with the content folder.");
+  const d = JSON.parse(fs.readFileSync(file, "utf8"));
+  return { id: d.id, version: d.version, approvedBy: null };
 }

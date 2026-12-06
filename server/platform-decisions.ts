@@ -35,11 +35,14 @@ export async function proposeOntologyUpdate(actor: string) {
   const open = (await listHitlItems(PLATFORM_SCOPE)).find(i => i.sourceType === "configuration_activation" && i.sourceId === `ontology/${configId}/${additions.version}` && i.status !== "closed" && i.status !== "approved");
   if (open) return { status: "awaiting approval", version: additions.version, itemId: open.itemId };
   const current = versions.find((r: any) => r.status === "active");
+  const activePayload = current ? (await getControlledConfiguration<any>("ontology", configId)).payload : { classes: [], relations: [] };
+  const had = { c: new Set(activePayload.classes.map((c: any) => c.id)), r: new Set(activePayload.relations.map((r: any) => r.id)) };
+  const added = { classes: draft.payload.classes.map((c: any) => c.id).filter((id: string) => !had.c.has(id)), relations: draft.payload.relations.map((r: any) => r.id).filter((id: string) => !had.r.has(id)) };
   const item = await createHitlItem({
     auditId: PLATFORM_SCOPE, sourceType: "configuration_activation", sourceId: `ontology/${configId}/${additions.version}`,
     title: `Approve ontology ${additions.version} (${draft.payload.classes.length} classes, ${draft.payload.relations.length} relationships)`,
     question: `Make ontology ${additions.version} the version in force, replacing ${current?.version ?? "the current version"}? ${additions.summary}`,
-    context: { kind: "ontology", configId, version: additions.version, sha256: draft.sourceSha256, replaces: current?.version ?? null, classes: draft.payload.classes.length, relations: draft.payload.relations.length, added: { classes: additions.classes.map(c => c.id), relations: additions.relations.map(r => r.id) } },
+    context: { kind: "ontology", configId, version: additions.version, sha256: draft.sourceSha256, replaces: current?.version ?? null, classes: draft.payload.classes.length, relations: draft.payload.relations.length, added },
     priority: "high", assignedRole: "administrator", createdBy: actor,
   });
   return { status: "awaiting approval", version: additions.version, itemId: item.itemId };
@@ -85,8 +88,16 @@ export async function decidePlatformDecision(itemId: string, input: { decision: 
 /** After a new ontology is in force, every audit's cases are written into the knowledge graph. */
 export async function backfillCaseGraph(actor: string) {
   const { projectCasesToGraph } = await import("./graph-projection");
+  // The regulation (Part 21 and Appendix B) goes in first so case deadlines link to the real paragraphs.
+  const [first] = await (getStoreDatabase() as any).query("SELECT record_id FROM part21_domain_records WHERE record_type='audit' ORDER BY record_id LIMIT 1");
+  const { activateRegulatoryGraphForAudit } = await import("./regulatory-activation");
+  const regulation = first[0] ? await activateRegulatoryGraphForAudit(String(first[0].record_id), { force: true }) : null;
   const [rows] = await (getStoreDatabase() as any).query("SELECT DISTINCT audit_id FROM part21_domain_records WHERE record_type='part21_case' AND audit_id IS NOT NULL");
   const results: unknown[] = [];
   for (const r of rows) results.push(await projectCasesToGraph(String(r.audit_id), actor));
-  return { audits: rows.length, results };
+  // Deadlines first linked to a stand-in provision (before the regulation was in the graph) now point at the real paragraph.
+  const db = getStoreDatabase() as any;
+  await db.query("DELETE e FROM part21_graph_edges e JOIN part21_graph_nodes s ON s.id=e.to_id WHERE e.relation='deadlineCites' AND s.id LIKE 'provision-%' AND EXISTS (SELECT 1 FROM (SELECT label FROM part21_graph_nodes WHERE node_type='Provision' AND id LIKE 'provision:%') r WHERE r.label=s.label)");
+  await db.query("DELETE n FROM part21_graph_nodes n WHERE n.id LIKE 'provision-%' AND n.node_type='Provision' AND NOT EXISTS (SELECT 1 FROM (SELECT to_id FROM part21_graph_edges) e WHERE e.to_id=n.id) AND NOT EXISTS (SELECT 1 FROM (SELECT from_id FROM part21_graph_edges) f WHERE f.from_id=n.id)");
+  return { regulation, audits: rows.length, results };
 }

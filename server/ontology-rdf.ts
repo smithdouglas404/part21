@@ -26,15 +26,18 @@ type ClassDef = { id: string; label?: string; description?: string; subClassOf?:
 type RelDef = { id: string; from: string; to: string; label?: string; temporal?: boolean; inverse?: string };
 export type FullOntology = OntologyDefinition & { classes: ClassDef[]; relations: RelDef[]; source?: string; summary?: string };
 
+/** All bundled ontology additions, oldest first, combined: version and summary come from the newest. */
 export function loadOntologyAdditions(): { version: string; summary: string; classes: ClassDef[]; relations: RelDef[] } {
   const here = path.dirname(fileURLToPath(import.meta.url));
-  for (const candidate of [path.resolve(here, "../content/part21-ontology-additions.v0.2.0.json"), path.resolve(here, "content/part21-ontology-additions.v0.2.0.json"), path.resolve(process.cwd(), "content/part21-ontology-additions.v0.2.0.json")]) {
-    if (fs.existsSync(candidate)) return JSON.parse(fs.readFileSync(candidate, "utf8"));
-  }
-  throw new Error("The ontology update file content/part21-ontology-additions.v0.2.0.json is missing from this build.");
+  const dir = [path.resolve(here, "../content"), path.resolve(here, "content"), path.resolve(process.cwd(), "content")].find(d => fs.existsSync(d) && fs.readdirSync(d).some(f => /^part21-ontology-additions\.v[\d.]+\.json$/.test(f)));
+  if (!dir) throw new Error("The ontology additions (content/part21-ontology-additions.v*.json) aren't in this build. Rebuild with the content folder.");
+  const num = (f: string) => f.match(/v([\d.]+)\.json$/)![1].split(".").map(Number);
+  const files = fs.readdirSync(dir).filter(f => /^part21-ontology-additions\.v[\d.]+\.json$/.test(f)).sort((a, b) => { const x = num(a), y = num(b); for (let k = 0; k < 3; k++) if (x[k] !== y[k]) return x[k] - y[k]; return 0; });
+  const parts = files.map(f => JSON.parse(fs.readFileSync(path.join(dir, f), "utf8")));
+  const last = parts[parts.length - 1];
+  return { version: last.version, summary: last.summary, classes: parts.flatMap(p => p.classes), relations: parts.flatMap(p => p.relations) };
 }
 
-/** The proposed revision: everything in the active ontology, plus the additions. Nothing is removed, so the current graph stays valid. */
 export function mergeOntology(active: FullOntology, additions = loadOntologyAdditions()): FullOntology {
   const classIds = new Set(active.classes.map(c => c.id.toLowerCase()));
   const relationIds = new Set(active.relations.map(r => r.id));

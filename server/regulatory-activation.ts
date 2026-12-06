@@ -14,6 +14,7 @@ import {
   assertRegulatoryProjectionAllowed,
   linkFindingProvisionsFromRequirements,
   linkRequirementProvisions,
+  projectObligationsAndCriteria,
   projectRegulatoryProvisions,
   regulationNodeId,
 } from "./regulatory-graph";
@@ -49,6 +50,14 @@ async function activate(auditId: string): Promise<RegulatoryActivationResult> {
 
   const runner = { execute: (sql: string, values?: any[]) => db.query(sql, values) };
   const projection = await projectRegulatoryProvisions(runner, snapshot, ontology, auditIds);
+  // 10 CFR 50 Appendix B is projected beside Part 21 when it has been ingested and the ontology admits it.
+  const appendixB = (await listSourceSnapshots("ecfr-part-50-appendix-b"))[0] ?? null;
+  if (appendixB) {
+    const b = await projectRegulatoryProvisions(runner, appendixB, ontology, auditIds);
+    projection.nodesWritten += b.nodesWritten; projection.edgesWritten += b.edgesWritten;
+  }
+  const duties = await projectObligationsAndCriteria(runner, [snapshot, ...(appendixB ? [appendixB] : [])], ontology);
+  projection.nodesWritten += duties.nodesWritten; projection.edgesWritten += duties.edgesWritten;
   const requirements = await linkRequirementProvisions(runner, {
     auditId,
     auditIds,
