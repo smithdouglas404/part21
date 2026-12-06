@@ -2,6 +2,7 @@ import { describe, expect, it, vi } from "vitest";
 vi.mock("./_core/sdk", () => ({ sdk: {} }));
 vi.mock("./domain-store", () => ({ getDomainRecord: vi.fn(), listDomainRecords: vi.fn(), upsertDomainRecord: vi.fn() }));
 vi.mock("./event-store", () => ({ appendAssuranceEvent: vi.fn() }));
+vi.mock("./identity", () => ({ clientIp: () => null, entitlementFor: async () => ({ realWork: true, blockedEntirely: false, reasons: [] }) }));
 import { assertAuditPermission, requireAdministrator, requireQualifiedReviewer, resolveRequestPrincipal, type AssurancePrincipal } from "./access-control";
 const base: AssurancePrincipal = { id: "test-principal", actor: "Test Person", roleIds: ["auditor"], auditIds: ["audit-a"], auditWriteIds: ["audit-a"], qualifiedAuditIds: [], access: "make_changes", isAdmin: false, qualified: false };
 describe("common assurance authorization", () => {
