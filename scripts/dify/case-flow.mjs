@@ -39,7 +39,7 @@ export function buildCaseFlow({ providerId = "part21", providerName = "Part 21 A
     timeout: 90, timeout_unit: "day",
   }, position);
 
-  const end = (id, title, statusId, position) => node(id, { type: "end", title, desc: "", outputs: [{ variable: "status", value_selector: [statusId, "text"], value_type: "string" }] }, position);
+  const end = (id, title, statusId, position) => node(id, { type: "end", title, desc: "", outputs: [{ variable: `${id.replace(/^end_/, "")}_status`, value_selector: [statusId, "text"], value_type: "string" }] }, position);
   const expired = { x: 0, y: 0 };
 
   status("check_start", "Check case", at());
@@ -106,7 +106,7 @@ export function buildCaseFlow({ providerId = "part21", providerName = "Part 21 A
   // A wait that times out (90 days) ends the run; the app starts a new one if the case is still open.
   void expired;
   const timeouts = nodes.filter(n => n.data.type === "human-input");
-  node("end_expired", { type: "end", title: "Wait expired", desc: "No stage change in 90 days", outputs: [] }, { x: 340, y: 980 });
+  node("end_expired", { type: "end", title: "Wait expired", desc: "No stage change in 90 days", outputs: [{ variable: "expired_audit", value_selector: ["start", "auditId"], value_type: "string" }] }, { x: 340, y: 980 });
   for (const t of timeouts) edge(t.id, "end_expired", "__timeout");
   return { graph: { nodes, edges, viewport: { x: 0, y: 0, zoom: 0.6 } }, features: {} };
 }
