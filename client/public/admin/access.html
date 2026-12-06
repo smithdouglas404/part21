@@ -93,7 +93,10 @@
       var ev = $("events").querySelector("tbody"); ev.innerHTML = "";
       data.events.forEach(function (e) { A.row(ev, [new Date(e.at).toLocaleString(), names[e.principalId] || (e.principalId.indexOf("org:") === 0 ? "Organization " + e.principalId.slice(4) : e.principalId), e.kind.replace(/_/g, " "), e.country || "", e.detail || ""]); });
     }
-    async function load() { try { data = await A.call("/api/admin/identity"); fill(); } catch (e) { A.show($("pageError"), "error", e.message); } }
+    async function load() {
+      var probe = await fetch("/api/admin/identity", { credentials: "include", cache: "no-store" }).catch(function () { return null; });
+      if (probe && probe.status === 401) { location.replace("/login.html?next=" + encodeURIComponent("/admin/access.html")); return; }
+      try { data = await A.call("/api/admin/identity"); fill(); } catch (e) { A.show($("pageError"), "error", e.message); } }
     $("savePolicy").addEventListener("click", async function () {
       A.clear($("policyMsg")); this.disabled = true;
       try {

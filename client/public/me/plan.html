@@ -111,6 +111,8 @@
       $("plans").insertBefore(beta, $("plans").firstChild);
     }
     async function load() {
+      var probe = await fetch("/api/me/plan", { credentials: "include", cache: "no-store" }).catch(function () { return null; });
+      if (probe && probe.status === 401) { location.replace("/login.html?next=" + encodeURIComponent("/me/plan.html")); return; }
       try { state = await A.call("/api/me/plan"); render(); }
       catch (e) { A.show($("pageError"), "error", e.message); }
     }

@@ -28,6 +28,9 @@
     .codes { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; font: 14px ui-monospace, Menlo, monospace; margin: 12px 0; padding: 0; list-style: none; }
     .codes li { background: #09111b; border: 1px solid #2a3d53; border-radius: 6px; padding: 6px; text-align: center; }
     ol.steps { padding-left: 20px; color: #a9bccd; font-size: 14px; }
+    /* Clerk's card has a fixed width; let it fit narrow phones. */
+    #clerkSignIn, #clerkSignIn .cl-rootBox, #clerkSignIn .cl-cardBox { width: 100% !important; max-width: 100% !important; min-width: 0 !important; }
+    @media (max-width: 440px) { body { padding: 12px; } main { padding: 18px 14px; } }
   </style>
 </head>
 <body>
