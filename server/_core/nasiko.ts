@@ -161,8 +161,14 @@ async function wireAiExchange(session: any, agentId: string): Promise<string | n
   if (!aiExchangeUrl()) { aiExchangeStatus = { at: new Date().toISOString(), connected: false, note: "AI_EXCHANGE_MCP_URL isn't set." }; return null; }
   const key = await aiExchangeKey();
   let connector = await findConnector(session, AIX_CONNECTOR_NAME);
+  const wantAuth = key ? "bearer" : "none";
+  if (connector && connector.auth_type && connector.auth_type !== wantAuth) {
+    // The key arrived (or went) after the connector was made: recreate it with the right sign-in.
+    await api(session, `/api/mcp/connectors/${String(connector.connector_id ?? connector.id)}`, { method: "DELETE" });
+    connector = null;
+  }
   if (!connector) {
-    const created = await api(session, "/api/mcp/connectors", { method: "POST", body: { name: AIX_CONNECTOR_NAME, display_name: "AI Exchange", description: "The skills hub: search approved skills, agents, MCP servers and reference documents, and fetch their files.", url: aiExchangeUrl(), transport: "streamable_http", auth_type: key ? "bearer" : "none" } });
+    const created = await api(session, "/api/mcp/connectors", { method: "POST", body: { name: AIX_CONNECTOR_NAME, display_name: "AI Exchange", description: "The skills hub: search approved skills, agents, MCP servers and reference documents, and fetch their files.", url: aiExchangeUrl(), transport: "streamable_http", auth_type: wantAuth } });
     connector = created?.data?.connector ?? created?.data;
   }
   const connectorId = String(connector?.connector_id ?? connector?.id ?? "");
