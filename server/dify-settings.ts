@@ -25,7 +25,10 @@ export async function difyTokenPrincipalId() {
 /** Dify reaches the MCP server on Railway's private network, so a forked environment's Dify only ever talks to that environment's app. */
 export function privateMcpUrl() {
   const host = process.env.RAILWAY_PRIVATE_DOMAIN;
-  return host ? `http://${host}:${process.env.PORT ?? "3000"}/mcp` : `${(process.env.PART21_PUBLIC_URL ?? "https://part21-app-production.up.railway.app").replace(/\/$/, "")}/mcp`;
+  if (host) return `http://${host}:${process.env.PORT ?? "3000"}/mcp`;
+  const pub = process.env.PART21_PUBLIC_URL;
+  if (!pub) throw new Error("Set PART21_PUBLIC_URL (or run on Railway's private network) so Dify knows where the MCP server is.");
+  return `${pub.replace(/\/$/, "")}/mcp`;
 }
 
 export async function difyStatus() {

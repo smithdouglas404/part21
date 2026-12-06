@@ -149,10 +149,10 @@ export async function resolveMuseConnector(principalId: string): Promise<Resolve
   }
   const settings = await getMuseSettings();
   const adminToken = process.env.MUSE_ADMIN_TOKEN;
-  if (settings.appWideEnabled && adminToken) {
-    return { source: "admin-shared", baseUrl: process.env.MUSE_ADMIN_BASE_URL || "https://studio.innume.com/api/v1", token: adminToken, reason: "App-wide sharing is enabled by the administrator." };
+  if (settings.appWideEnabled && adminToken && process.env.MUSE_ADMIN_BASE_URL) {
+    return { source: "admin-shared", baseUrl: process.env.MUSE_ADMIN_BASE_URL, token: adminToken, reason: "App-wide sharing is enabled by the administrator." };
   }
-  return { source: "none", baseUrl: null, token: null, reason: settings.appWideEnabled ? "App-wide sharing is enabled but no administrator connector is configured." : "No personal connector and app-wide sharing is off; the built-in grounded agent is used." };
+  return { source: "none", baseUrl: null, token: null, reason: settings.appWideEnabled ? "App-wide sharing is enabled but the administrator connector isn't fully configured (MUSE_ADMIN_TOKEN and MUSE_ADMIN_BASE_URL)." : "No personal connector and app-wide sharing is off; the built-in grounded agent is used." };
 }
 
 export async function museReadiness(principalId: string) {

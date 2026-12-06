@@ -1,4 +1,4 @@
-import { mcpTools } from "../shared/demo";
+import { mcpTools } from "../shared/mcp-tools";
 import { getControlledConfiguration, listControlledConfigurationPayloads } from "./config-store";
 import { assessControlledRemediationImpact, getControlledRegulatoryPack, traverseControlledRegulatoryTree } from "./regulatory-runtime";
 import { buildControlledPolicyGraph, compileControlledDocumentToPolicy, evaluateControlledPolicy, getControlledPolicyCoverage } from "./policy-runtime";
@@ -42,7 +42,7 @@ function authorizeTool(name: string, args: Record<string, unknown>): AssurancePr
 export async function getMcpManifest() {
   const configuredConnectors = await listControlledConfigurationPayloads<any>("connector");
   return {
-    name: "part21-assurance-demo",
+    name: "part21-assurance-os",
     version: "1.0.0-mcp",
     dataMode: "client-owned-database-required",
     description: "Part 21 Assurance OS MCP server. Operational tools read client-owned database and graph records; unconnected sources return explicit TBD states.",
