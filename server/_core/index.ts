@@ -541,17 +541,23 @@ async function startServer() {
   app.post("/api/admin/ontology/propose-update", async (_req, res) => {
     try {
       const principal = requireWritePrincipal(); requireAdministrator(principal);
-      const { validateOntologyDefinition } = await import("../ontology-store");
-      const { mergeOntology } = await import("../ontology-rdf");
-      const configId = process.env.PART21_ONTOLOGY_CONFIG_ID ?? "part21-assurance-ontology";
-      const merged = mergeOntology((await getControlledConfiguration<any>("ontology", configId)).payload);
-      validateOntologyDefinition(merged);
-      const draft = await proposeConfigurationVersion(principal as any, { kind: "ontology", configId, version: String(merged.version), payload: merged });
-      res.json({ ok: true, draft: { configId, version: draft.version, sourceSha256: draft.sourceSha256, status: draft.status }, next: "A qualified configuration reviewer approves and activates it under Configuration. Until then the current ontology stays in force." });
-    } catch (error) {
-      if (/already exists/i.test((error as Error)?.message ?? "")) return res.status(409).json({ ok: false, error: "This ontology revision has already been proposed. Review it under Configuration." });
-      aiError(res, error);
-    }
+      const { proposeOntologyUpdate } = await import("../platform-decisions");
+      res.json({ ok: true, ...(await proposeOntologyUpdate(principal.actor)), next: "Approve it in the HITL inbox under Platform decisions." });
+    } catch (error) { aiError(res, error); }
+  });
+  // Platform decisions (shared configuration) are approved by a platform administrator in the HITL inbox.
+  app.get("/api/platform/decisions", async (_req, res) => {
+    try { requireAdministrator(currentPrincipal()); const { listPlatformDecisions } = await import("../platform-decisions"); res.json({ ok: true, items: await listPlatformDecisions() }); } catch (error) { aiError(res, error); }
+  });
+  app.post("/api/platform/decisions/:id", async (req, res) => {
+    try {
+      const principal = requireWritePrincipal(); requireAdministrator(principal);
+      const { decidePlatformDecision } = await import("../platform-decisions");
+      res.json({ ok: true, ...(await decidePlatformDecision(String(req.params.id), { decision: req.body?.decision, rationale: req.body?.rationale }, principal.actor)) });
+    } catch (error) { aiError(res, error); }
+  });
+  app.post("/api/admin/graph/backfill-cases", async (_req, res) => {
+    try { const principal = requireWritePrincipal(); requireAdministrator(principal); const { backfillCaseGraph } = await import("../platform-decisions"); res.json({ ok: true, ...(await backfillCaseGraph(principal.actor)) }); } catch (error) { aiError(res, error); }
   });
   app.get("/api/graph/triples", async (req, res) => {
     try {
@@ -1998,6 +2004,7 @@ async function startServer() {
   (await import("../tenancy-routes")).registerTenancyRoutes(app);
   (await import("../identity-routes")).registerIdentityRoutes(app);
   (await import("../ruleset")).startRuleWatch();
+  if (process.env.DATABASE_URL) void import("../platform-decisions").then(m => m.proposeOntologyUpdate("Release 2026.12 (proposed automatically)")).then(r => console.log(`[ontology] update ${r.version}: ${r.status}${(r as any).itemId ? ` (${(r as any).itemId})` : ""}`)).catch(error => console.error("[ontology] couldn't propose the update:", error instanceof Error ? error.message : error));
   // tRPC API
   app.use(
     "/api/trpc",

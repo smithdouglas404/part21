@@ -3324,3 +3324,11 @@
 
 .rs-alert { border: 1px solid #d9a441; background: rgba(217,164,65,.12); border-radius: 8px; padding: .75rem 1rem; margin: .75rem 0; }
 .rs-alert ul { margin: .4rem 0 .6rem; }
+
+/* Platform decisions */
+.pd-item { border-top: 1px solid rgba(127,127,127,.25); padding: .8rem 0; }
+.pd-head { display: flex; gap: .5rem; align-items: center; flex-wrap: wrap; }
+.pd-why { display: flex; flex-direction: column; gap: .25rem; font-size: .85rem; margin-top: .5rem; }
+.pd-why input { padding: .45rem .55rem; font: inherit; }
+.pd-actions { display: flex; gap: .5rem; flex-wrap: wrap; margin-top: .6rem; }
+.pd-ok { color: #1f7a4d; }

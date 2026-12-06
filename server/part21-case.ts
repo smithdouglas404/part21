@@ -331,6 +331,13 @@ export async function getPart21Case(auditId: string, caseId: string, principal: 
   };
 }
 
+
+/** Keeps the case's part of the knowledge graph current. A failure is recorded as an event, never hidden. */
+function refreshCaseGraph(auditId: string, actor: string) {
+  void import("./graph-projection").then(m => m.projectCasesToGraph(auditId, actor)).then(r => { if ((r as any).reason) return; }).catch(error =>
+    appendAssuranceEvent({ type: "graph_case_projection_failed", actor, auditId, entityId: auditId, payload: { error: error instanceof Error ? error.message : String(error) } }).catch(e => console.error("[graph] case projection failed and could not be recorded:", e instanceof Error ? e.message : e)));
+}
+
 export async function createPart21CaseRecord(input: { auditId: string; caseId?: string; title: string; findingId?: string; productId?: string; documentedAt: string; basis: string; reviewerPersonId: string; evidence: EvidenceRef[] }, principal: AssurancePrincipal) {
   const auditId = required(input.auditId, "auditId");
   assertAuditPermission(principal, auditId, true);
@@ -354,6 +361,7 @@ export async function createPart21CaseRecord(input: { auditId: string; caseId?: 
   };
   await upsertDomainRecord({ recordType: PART21_CASE_RECORD, recordId: caseId, auditId, payload: facts as unknown as Record<string, unknown> }, { expectedRevision: 0, actor: principal.id, createOnly: true });
   await appendAssuranceEvent({ type: "part21_case_opened", actor: principal.actor, auditId, entityId: caseId, payload: { documentedAt: facts.discovery!.documentedAt, reviewerPersonId: facts.discovery!.reviewerPersonId, evidenceIds: evidence.map(ref => ref.id), clockBasis: "discovery fact recorded; audit start does not start the clock" } });
+  refreshCaseGraph(auditId, principal.actor);
   return { ok: true, caseId, facts };
 }
 
@@ -442,6 +450,7 @@ export async function recordPart21Fact(input: { auditId: string; caseId: string;
   const result = await writeDomainRecord({ recordType: PART21_CASE_RECORD, recordId: caseId, auditId, payload: facts as unknown as Record<string, unknown> }, { expectedRevision: input.expectedRevision ?? envelope.revision, actor: principal.actor });
   await appendAssuranceEvent({ type: `part21_gate_${gate.id}_recorded`, actor: principal.actor, auditId, entityId: caseId, payload: { gate: gate.id, citation: gate.citation, decisionId: (facts as any)[gate.id]?.decisionId ?? null, evidenceIds: computeGateStates(facts).find(row => row.id === gate.id)?.evidenceIds ?? [], clockReset: false, graphWrite: "not_performed" } });
   void import("./dify-runner").then(m => m.advanceCaseFlow(auditId, caseId)).catch(() => undefined);
+  refreshCaseGraph(auditId, principal.actor);
   return { ok: true, caseId, gate: gate.id, revision: result.revision, facts, schedule: computePart21Schedule(facts, (await loadCalendarPolicy(pinnedClockPolicyVersion(facts.ruleSet))).calendar) };
 }
 

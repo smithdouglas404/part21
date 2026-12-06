@@ -1,3 +1,4 @@
+import { PlatformDecisions } from "./PlatformDecisions";
 import { useState } from "react";
 import { CheckCircle2, Inbox, MessageSquare, RefreshCw, XCircle } from "lucide-react";
 import {
@@ -119,6 +120,7 @@ export function Hitl({
   };
   return (
     <div className="view-stack">
+      <PlatformDecisions />
       <Panel
         title="Human-in-the-loop inbox"
         subtitle="Workbook responses, skill questions, findings and evidence are routed here for a named reviewer. A decision records the reviewer, rationale and conversation; it does not silently approve the underlying audit record."

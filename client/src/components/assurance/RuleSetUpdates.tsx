@@ -100,7 +100,7 @@ export function OntologyUpdate({ auditId }: { auditId?: string }) {
   useEffect(() => { void load(); }, []);
   const propose = async () => {
     setBusy(true); setError("");
-    try { const r = await request("/api/admin/ontology/propose-update", {}); setNote(`Draft ${r.draft.version} created. ${r.next}`); await load(); }
+    try { const r = await request("/api/admin/ontology/propose-update", {}); setNote(`Version ${r.version}: ${r.status}. ${r.next}`); await load(); }
     catch (e: any) { setError(e.message); } finally { setBusy(false); }
   };
   return (
@@ -108,9 +108,9 @@ export function OntologyUpdate({ auditId }: { auditId?: string }) {
       {error && <ErrorNotice error={error} />}
       {info && (
         <>
-          <p>In force: version <strong>{info.active.version}</strong>, {info.active.classes} classes, {info.active.relations} relationships. {info.active.approvedBy ? `Approved by ${info.active.approvedBy}.` : "It has no recorded human approval, so the knowledge graph refuses to use it. A qualified reviewer must approve a revision (the update below, for example) under Configuration."}</p>
+          <p>In force: version <strong>{info.active.version}</strong>, {info.active.classes} classes, {info.active.relations} relationships. {info.active.approvedBy ? `Approved by ${info.active.approvedBy}.` : "It has no recorded human approval, so the knowledge graph refuses to use it. Approve the update below under Platform decisions."}</p>
           <p>Update available: version <strong>{info.proposed.version}</strong> adds {info.proposed.addedClasses} classes and {info.proposed.addedRelations} relationships and removes none. {info.proposed.summary}</p>
-          {info.existing ? <p>Draft {info.existing.version} is {info.existing.status}{info.existing.approvedBy ? `, approved by ${info.existing.approvedBy}` : ", waiting for a qualified reviewer under Configuration"}.</p>
+          {info.existing ? <p>Version {info.existing.version} is {info.existing.status}{info.existing.approvedBy ? `, approved by ${info.existing.approvedBy}` : ". Approve it under Platform decisions (above, and in the HITL inbox)"}.</p>
             : <button type="button" className="primary-button" disabled={busy} onClick={propose}>Propose version {info.proposed.version} for review</button>}
         </>
       )}

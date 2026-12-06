@@ -92,7 +92,8 @@ export async function promoteApprovedAuditToGraph(auditId: string, actor: string
   const records = [{ recordType: "audit", recordId: auditId, auditId, payload: auditPayload }, ...rows.map((row) => ({ ...row, payload: typeof row.payload === "string" ? JSON.parse(row.payload) : row.payload }))];
   const results = [];
   for (const record of records) results.push(await projectDomainRecordToGraph(record, actor));
-  return { auditId, actor, status: "promoted_after_qualified_report_approval", recordsProjected: results.length, results };
+  const cases = await projectCasesToGraph(auditId, actor);
+  return { auditId, actor, status: "promoted_after_qualified_report_approval", recordsProjected: results.length, results, cases };
 }
 
 export async function recordFinalizedGraphSnapshot(input: { auditId: string; reportId: string; snapshotHash: string; actor: string }) {
@@ -101,4 +102,87 @@ export async function recordFinalizedGraphSnapshot(input: { auditId: string; rep
   const eventId = `${auditNodeId}-${Date.now()}-report-finalized`;
   await db().query(`INSERT INTO part21_graph_events (id,entity_id,valid_from,valid_to,recorded_at,recorded_by,operation,payload) VALUES (?,?,?,?,?,?,?,?)`, [eventId, auditNodeId, new Date().toISOString().slice(0, 10), null, new Date(), input.actor, "report-finalized", asJson({ auditId: input.auditId, reportId: input.reportId, snapshotHash: input.snapshotHash, source: "mysql-database", immutableSnapshot: true })]);
   return { eventId, auditId: input.auditId, reportId: input.reportId, snapshotHash: input.snapshotHash, operation: "report-finalized" };
+}
+
+/**
+ * Part 21 cases in the knowledge graph (ontology 0.2.0 classes). Each case becomes a Part21Case node
+ * with its deviation, evaluation, determination, defect, interim report, notifications, statutory
+ * deadlines and rule-set versions, linked to the finding it came from. Valid time is the date each
+ * fact took effect (discovery, evaluation, notice); recorded time is when it was written.
+ * Runs only when the ontology in force defines these classes; otherwise it says so and writes nothing.
+ */
+export async function projectCasesToGraph(auditId: string, actor: string) {
+  await ensureTables();
+  const relations = await activeRelations();
+  const ontology = (await getControlledConfiguration<any>("ontology", "part21-assurance-ontology")).payload;
+  const classes = new Set((ontology.classes ?? []).map((c: any) => String(c.id)));
+  if (!classes.has("Part21Case")) return { auditId, projected: 0, reason: "The ontology in force doesn't define Part21Case yet; approve ontology 0.2.0 to add cases to the graph." };
+  const [rows] = await db().query<any[]>("SELECT record_id, payload FROM part21_domain_records WHERE record_type='part21_case' AND audit_id=?", [auditId]);
+  const { computePart21Schedule, loadCalendarPolicy } = await import("./part21-case");
+  const { pinnedClockPolicyVersion } = await import("./ruleset");
+  const nodesWritten: string[] = [];
+  const [auditRows] = await db().query<any[]>("SELECT payload FROM part21_domain_records WHERE record_type='audit' AND record_id=? LIMIT 1", [auditId]);
+  const auditPayload = auditRows[0] ? (typeof auditRows[0].payload === "string" ? JSON.parse(auditRows[0].payload) : auditRows[0].payload) : {};
+  const orgId: string | null = auditPayload?.orgId ?? null;
+  let orgName: string | null = null;
+  if (orgId) { try { const [o] = await db().query<any[]>("SELECT name FROM part21_organizations WHERE id=?", [orgId]); orgName = o[0]?.name ?? null; } catch (error) { if (!/doesn't exist/i.test(String((error as Error).message))) throw error; } }
+  const day = (iso?: string | null) => (iso ? String(iso).slice(0, 10) : new Date().toISOString().slice(0, 10));
+  const scope = (caseId: string) => ({ sourceRecordType: "part21_case", sourceRecordId: caseId, sourceAuditId: auditId, auditId, source: "part21_domain_records" });
+  const node = async (id: string, type: string, label: string, status: string, extra: Record<string, unknown>, caseId: string, validFrom: string | null) => {
+    if (!classes.has(type)) return null;
+    await db().query(`INSERT INTO part21_graph_nodes (id,node_type,label,subtitle,status,payload) VALUES (?,?,?,?,?,?) ON DUPLICATE KEY UPDATE label=VALUES(label), subtitle=VALUES(subtitle), status=VALUES(status), payload=VALUES(payload)`,
+      [id, type, label.slice(0, 250), type, status, asJson({ ...extra, id, ...scope(caseId), validFrom: validFrom ?? undefined })]);
+    await db().query(`INSERT IGNORE INTO part21_graph_events (id,entity_id,valid_from,valid_to,recorded_at,recorded_by,operation,payload) VALUES (?,?,?,?,?,?,?,?)`,
+      [`${id}-${validFrom ?? "now"}-case-projected`.slice(0, 220), id, day(validFrom), null, new Date(), actor, "case-projected", asJson({ ...scope(caseId), validFromExact: validFrom ?? undefined, graphNodeId: id })]);
+    nodesWritten.push(id); return id;
+  };
+  const edge = async (from: string | null, to: string | null, rel: string, caseId: string) => {
+    if (!from || !to || !relations.has(rel)) return;
+    const id = `${from}-${to}-${rel}`.slice(0, 220);
+    await db().query(`INSERT INTO part21_graph_edges (id,from_id,to_id,relation,label,payload) VALUES (?,?,?,?,?,?) ON DUPLICATE KEY UPDATE payload=VALUES(payload)`, [id, from, to, rel, relations.get(rel)?.label ?? rel, asJson({ from, to, relation: rel, ...scope(caseId) })]);
+  };
+  for (const row of rows) {
+    const c = typeof row.payload === "string" ? JSON.parse(row.payload) : row.payload;
+    const k = String(c.caseId).toLowerCase();
+    const opened = c.discovery?.documentedAt ?? null;
+    const cs = await node(`case-${k}`, "Part21Case", c.title ?? c.caseId, c.closure ? "closed" : "open", { identifier: c.caseId, openedAt: opened, closedAt: c.closure?.closedAt ?? null, status: c.closure ? "closed" : "open" }, c.caseId, opened);
+    if (c.findingId) await edge(cs, c.findingId.replace(/^F-/i, "find-").toLowerCase(), "raisedFrom", c.caseId);
+    await edge(cs, await node(`deviation-${k}`, "Deviation", `Deviation in ${c.caseId}`, "documented", { identifier: `${c.caseId}-deviation`, documentedAt: opened }, c.caseId, opened), "concernsDeviation", c.caseId);
+    if (c.evaluation) {
+      await edge(cs, await node(`evaluation-${k}`, "Evaluation", `Evaluation of ${c.caseId}`, c.evaluation.outcome ?? "recorded", { identifier: `${c.caseId}-evaluation`, completedAt: c.evaluation.completedAt, outcome: c.evaluation.outcome }, c.caseId, c.evaluation.completedAt), "evaluatedIn", c.caseId);
+      if (c.evaluation.decisionId) {
+        const det = await node(`determination-${String(c.evaluation.decisionId).toLowerCase()}`, "Determination", `${c.evaluation.outcome} determination`, c.evaluation.outcome, { identifier: c.evaluation.decisionId, outcome: c.evaluation.outcome, decidedAt: c.evaluation.completedAt }, c.caseId, c.evaluation.completedAt);
+        await edge(cs, det, "decidedBy", c.caseId);
+        if (c.evaluation.outcome === "reportable") await edge(det, await node(`defect-${k}`, "Defect", `Defect in ${c.caseId}`, "identified", { identifier: `${c.caseId}-defect`, definitionBasis: "10 CFR 21.3" }, c.caseId, c.evaluation.completedAt), "identifiesDefect", c.caseId);
+      }
+    }
+    if (c.interim?.issuedAt) await edge(cs, await node(`interim-${k}`, "InterimReport", `Interim report for ${c.caseId}`, "issued", { identifier: `${c.caseId}-interim`, issuedAt: c.interim.issuedAt }, c.caseId, c.interim.issuedAt), "hasInterimReport", c.caseId);
+    for (const [i, t] of (c.transmissions ?? []).entries()) await edge(cs, await node(`notice-${k}-${i}`, "NrcNotification", `${t.branch} for ${c.caseId}`, "transmitted", { identifier: `${c.caseId}-${t.branch}`, notificationType: t.branch, transmittedAt: t.transmittedAt }, c.caseId, t.transmittedAt), "reportedTo", c.caseId);
+    if (c.supplier?.notifiedAt) await edge(cs, await node(`purchaser-notice-${k}`, "PurchaserNotification", `Purchasers told for ${c.caseId}`, "sent", { identifier: `${c.caseId}-purchasers`, notifiedAt: c.supplier.notifiedAt }, c.caseId, c.supplier.notifiedAt), "notifiedPurchaser", c.caseId);
+    const calendar = (await loadCalendarPolicy(pinnedClockPolicyVersion(c.ruleSet))).calendar;
+    for (const b of computePart21Schedule(c, calendar).filter(b => b.triggerAt)) {
+      const dl = await node(`deadline-${k}-${b.id}`, "Deadline", b.label, b.status, { identifier: `${c.caseId}-${b.id}`, citation: b.citation, dueAt: b.dueAt, status: b.status }, c.caseId, b.triggerAt);
+      await edge(cs, dl, "hasDeadline", c.caseId);
+      if (b.citation) await edge(dl, await node(`provision-${String(b.citation).toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "")}`, "Provision", String(b.citation), "in force", { identifier: b.citation, citation: b.citation }, c.caseId, null), "deadlineCites", c.caseId);
+    }
+    for (const [rel, ref] of [["openedUnder", c.ruleSet?.atOpen], ["judgedUnder", c.ruleSet?.inForce], ["closedUnder", c.ruleSet?.atClose]] as const) {
+      if (!ref?.id) continue;
+      await edge(cs, await node(`ruleset-${String(ref.id).toLowerCase()}`, "RuleSetVersion", ref.id, "pinned", { identifier: ref.id, sha256: ref.sha256, engine: ref.engine }, c.caseId, ref.capturedAt ?? null), rel, c.caseId);
+    }
+    // Evidence cited at discovery and evaluation: the evidence node is projected if it isn't in the graph yet.
+    const evidenceIds = new Set<string>([...(c.discovery?.evidence ?? []), ...(c.evaluation?.evidence ?? [])].map((e: any) => String(e?.id ?? e)).filter(Boolean));
+    for (const evId of evidenceIds) {
+      const evNode = evId.toLowerCase();
+      const [have] = await db().query<any[]>("SELECT id FROM part21_graph_nodes WHERE id=?", [evNode]);
+      if (!have.length) {
+        const [rec] = await db().query<any[]>("SELECT record_type AS recordType, record_id AS recordId, audit_id AS auditId, payload FROM part21_domain_records WHERE audit_id=? AND record_type IN ('evidence','source') AND record_id=?", [auditId, evId]);
+        if (!rec.length) continue;
+        await projectDomainRecordToGraph({ ...rec[0], payload: typeof rec[0].payload === "string" ? JSON.parse(rec[0].payload) : rec[0].payload }, actor);
+      }
+      await edge(cs, evNode, "evidencesCase", c.caseId);
+    }
+    if (orgId) await edge(cs, await node(`org-${String(orgId).toLowerCase()}`, "Organization", orgName ?? String(orgId), "active", { identifier: orgId, name: orgName ?? String(orgId) }, c.caseId, null), "caseOfOrganization", c.caseId);
+  }
+  await appendAssuranceEvent({ type: "graph_case_projection_completed", actor, auditId, entityId: auditId, payload: { cases: rows.length, nodesWritten: nodesWritten.length, source: "mysql-database" } });
+  return { auditId, projected: rows.length, nodesWritten: nodesWritten.length };
 }

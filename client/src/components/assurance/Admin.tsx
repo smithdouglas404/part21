@@ -5,6 +5,7 @@ import { AuditWorkbookPanel } from "./AuditWorkbook";
 import { ServiceHealthBoard } from "./ServiceHealth";
 import { EngineeringSettings } from "./EngineeringSettings";
 import { OntologyUpdate, RuleSetUpdates } from "./RuleSetUpdates";
+import { PlatformDecisions } from "./PlatformDecisions";
 import {
   Badge,
   Empty,
@@ -584,6 +585,7 @@ export function Admin({
       <ServiceHealthBoard auditId={auditId} />
       <AccessSetup principal={principal} />
       <Configuration isAdmin />
+      <PlatformDecisions />
       <RuleSetUpdates />
       <OntologyUpdate auditId={auditId} />
       <EngineeringSettings />
