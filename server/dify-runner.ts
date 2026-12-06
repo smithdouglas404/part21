@@ -229,6 +229,8 @@ type FlowRow = {
   recent: { at: string; event: string; detail?: string }[];
 };
 
+const clip = (t: string, n: number) => (t.length <= n ? t : `${t.slice(0, n).replace(/\s+\S*$/, "")}…`);
+
 /** Every case flow for the given audits (all audits when none are given), newest change first. */
 export async function listCaseFlows(auditIds?: string[]): Promise<FlowRow[]> {
   await refreshConfig();
@@ -246,7 +248,7 @@ export async function listCaseFlows(auditIds?: string[]): Promise<FlowRow[]> {
         const o = obs.get(r.observationId!);
         if (o?.status === "screened") continue;
         rows.push({
-          auditId: r.auditId, caseId: `Observation ${r.observationId}`, title: o ? `Reported: ${String(o.text ?? "").slice(0, 140)}` : null, status: r.status,
+          auditId: r.auditId, caseId: `Observation ${r.observationId}`, title: o ? `Reported: ${clip(String(o.text ?? ""), 140)}` : null, status: r.status,
           waitingFor: r.status === "waiting" ? r.waitingFor ?? null : null, caseGroup: "screening", inStep: r.status === "running" || r.waitingFor === "screening",
           visited: r.waitingFor ? [r.waitingFor] : [], branch: null, runId: r.runId ?? null, startedAt: r.startedAt, updatedAt: r.updatedAt, error: r.error ?? null, restarts: r.restarts ?? 0,
           recent: (r.log ?? []).slice(-6).reverse(),
