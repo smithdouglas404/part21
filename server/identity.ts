@@ -33,8 +33,17 @@ export const BETA_DAYS = 30;
 export const BETA_TERMS_VERSION = "beta-2026-12";
 export const PLAN_CATALOG = [
   { id: "free", name: "Free", available: false, comingSoon: true, summary: "Learn the Part 21 method on the demonstration audits.", identity: "Verified email and two-step sign-in", features: ["Demonstration audits (read and explore)", "Part 21 reference, clocks and rules", "Regulation reader and advisor on the demo data"] },
-  { id: "professional", name: "Professional", available: false, comingSoon: true, summary: "For one person or a small supplier doing real Part 21 work.", identity: "Identity verification (photo ID and live selfie) and two-step sign-in", features: ["Real audits, cases, evidence and sign-offs", "Statutory clocks and NRC notice drafting", "Your own AI keys with per-call cost", "Rule-set versions per case"] },
-  { id: "enterprise", name: "Enterprise", available: false, comingSoon: true, summary: "For licensees and larger suppliers with many people.", identity: "Identity verification for every user, company verification, two-step sign-in, single sign-on", features: ["Everything in Professional", "Access policy: countries, VPN blocking, re-verification, session length", "Roles, separation of duties and qualified reviewers", "Governed skills hub, Nasiko and Dify packaging"] },
+  { id: "professional", name: "Professional", available: false, comingSoon: true, summary: "For one person or a small supplier doing real Part 21 work.", identity: "Identity verification (photo ID and live selfie) and two-step sign-in", features: ["Real audits, cases, evidence and sign-offs", "Statutory clocks and NRC notice drafting", "Identity checks held in the U.S.", "Your own AI keys with per-call cost", "Rule-set versions per case"] },
+  { id: "enterprise", name: "Enterprise", available: false, comingSoon: true, summary: "For licensees and larger suppliers with many people.", identity: "Identity verification for every user, company verification, two-step sign-in, single sign-on", features: ["Everything in Professional", "Access policy: countries, VPN blocking, re-verification, session length", "Your own tenant: a dedicated deployment in the region you choose, or inside your own network", "Roles, separation of duties and qualified reviewers", "Governed skills hub, Nasiko and Dify packaging"] },
+] as const;
+
+/** Security and data-location commitments shown wherever people sign up. */
+export const TRUST_POINTS = [
+  { title: "Two-step sign-in for everyone", body: "Every sign-in needs a code from an authenticator app, on every plan." },
+  { title: "A verified person behind every decision", body: "Before anyone works on real Part 21 records, they verify their identity with a photo ID and a live selfie, and are screened against sanctions lists. A sign-off names a checked person, not just an email address." },
+  { title: "Identity data stays in the U.S.", body: "Identity checks run in a U.S. data region with our verification provider, kept apart from every other application. We keep only the result and the date; the ID images stay with the provider." },
+  { title: "Control where people work from", body: "Administrators can allow or block countries, block VPNs and hosting networks, set how often people re-verify and how long a sign-in lasts." },
+  { title: "Your own tenant when you need it", body: "Enterprise customers can run a dedicated deployment in their chosen region, with other regions added as customers need them, or run the packaged container inside their own network." },
 ] as const;
 
 

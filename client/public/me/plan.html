@@ -29,12 +29,17 @@
         <li>Photograph your ID, then take a short selfie. It takes about two minutes, and you can switch to your phone with a QR code.</li>
         <li>You come back here when it's done. Most checks are decided within a minute.</li>
       </ol>
-      <p class="hint">We keep only the result, the date, the country on your ID and the country you verified from. Your ID images stay with Didit.</p>
+      <p class="hint">We keep only the result, the date, the country on your ID and the country you verified from. Your ID images stay with our verification provider, in a U.S. data region used only by Part 21.</p>
       <div class="row" style="margin-top:12px">
         <button id="verifyBtn" type="button" hidden>Verify my identity</button>
         <button id="refreshBtn" type="button" class="secondary" hidden>Check the result</button>
       </div>
       <div class="msg" id="identityMsg" role="status"></div>
+    </section>
+
+    <section>
+      <h2>Security and where your data lives</h2>
+      <div id="trust"></div>
     </section>
 
     <section>
@@ -74,6 +79,8 @@
       $("verifyBtn").hidden = ok || !paid || !s.identityProviderConnected;
       $("refreshBtn").hidden = ok || !s.identity || !s.identity.sessionId;
 
+      $("trust").innerHTML = "";
+      (s.trust || []).forEach(function (t) { var d = el("div", "config"); var b = el("div"); b.appendChild(el("strong", null, t.title)); b.appendChild(el("p", "muted", t.body)); d.appendChild(b); $("trust").appendChild(d); });
       $("plans").innerHTML = "";
       s.catalog.forEach(function (p) {
         var card = el("div", "plan" + (e.plan === p.id ? " current" : ""));

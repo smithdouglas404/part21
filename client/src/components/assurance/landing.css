@@ -270,6 +270,13 @@
 .lp-plan-beta { border-top: 4px solid var(--amber); margin-top: -2px; }
 .lp .lp-plan-cta, .lp-plan-cta { margin-top: auto; align-self: flex-start; background: var(--ink); color: #fff !important; padding: 10px 16px; border-radius: 6px; text-decoration: none; font-weight: 600; font-size: 15px; }
 
+.lp-trust { margin-top: 48px; }
+.lp-trust h3 { font-size: 22px; margin: 0; }
+.lp-trust dl { margin: 18px 0 0; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); column-gap: 48px; border-top: 1px solid var(--ink); }
+.lp-trust dl > div { padding: 16px 0 18px; border-bottom: 1px solid var(--rule); }
+.lp-trust dt { font-weight: 600; font-size: 17px; }
+.lp-trust dd { margin: 6px 0 0; color: #3a4955; font-size: 15.5px; max-width: 60ch; }
+
 /* What you can check for yourself */
 .lp-proof { max-width: 1200px; margin: 0 auto; padding: 88px 32px 0; }
 .lp-proof h2 { font-size: clamp(28px, 3.2vw, 40px); line-height: 1.1; }
@@ -401,6 +408,7 @@
 /* Phone: timeline becomes a vertical list, tables stack */
 @media (max-width: 680px) {
   .lp-plan-grid { grid-template-columns: minmax(0, 1fr); }
+  .lp-trust dl { grid-template-columns: minmax(0, 1fr); }
   .lp-plan, .lp-plan + .lp-plan { padding-left: 0; border-left: 0; border-bottom: 1px solid var(--rule); }
   .lp { font-size: 16px; }
   .lp-nav { padding: 16px 20px; }

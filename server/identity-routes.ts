@@ -2,7 +2,7 @@ import express, { type Express } from "express";
 import { currentPrincipal, requireAdministrator } from "./access-control";
 import { getUserByOpenId } from "./ai-accounts";
 import {
-  BETA_DAYS, BETA_TERMS_VERSION, PLAN_CATALOG, clientIp, diditConfigured, effectivePlan, entitlementFor, getAccessPolicy, getIdentityCheck,
+  BETA_DAYS, BETA_TERMS_VERSION, PLAN_CATALOG, TRUST_POINTS, clientIp, diditConfigured, effectivePlan, entitlementFor, getAccessPolicy, getIdentityCheck,
   getSubscription, handleDiditWebhook, identityOverview, refreshIdentityCheck, saveAccessPolicy, setPlan, startBeta, startIdentityCheck,
 } from "./identity";
 
@@ -21,7 +21,7 @@ function person() {
 
 export function registerIdentityRoutes(app: Express) {
   // Public: the plan list for the pricing page.
-  app.get("/public/plans.json", (_req, res) => res.set("Cache-Control", "no-store").json({ plans: PLAN_CATALOG, beta: { days: BETA_DAYS, termsVersion: BETA_TERMS_VERSION, available: true } }));
+  app.get("/public/plans.json", (_req, res) => res.set("Cache-Control", "no-store").json({ plans: PLAN_CATALOG, trust: TRUST_POINTS, beta: { days: BETA_DAYS, termsVersion: BETA_TERMS_VERSION, available: true } }));
 
   // Didit tells us a session changed. We don't trust the body: the decision is fetched from Didit with our key.
   app.post("/webhooks/didit", express.json({ limit: "512kb" }), async (req, res) => {
@@ -33,7 +33,7 @@ export function registerIdentityRoutes(app: Express) {
     try {
       const p = person();
       const [sub, check, entitlement, policy] = await Promise.all([getSubscription(p.id), getIdentityCheck(p.id), entitlementFor(p.id, clientIp(req as any)), getAccessPolicy()]);
-      res.json({ ok: true, catalog: PLAN_CATALOG, beta: { days: BETA_DAYS, termsVersion: BETA_TERMS_VERSION }, subscription: sub, effective: effectivePlan(sub), identity: check, entitlement, identityProviderConnected: diditConfigured(), policy: { enforcement: policy.enforcement, reverifyMonths: policy.reverifyMonths } });
+      res.json({ ok: true, catalog: PLAN_CATALOG, trust: TRUST_POINTS, beta: { days: BETA_DAYS, termsVersion: BETA_TERMS_VERSION }, subscription: sub, effective: effectivePlan(sub), identity: check, entitlement, identityProviderConnected: diditConfigured(), policy: { enforcement: policy.enforcement, reverifyMonths: policy.reverifyMonths } });
     } catch (error) { fail(res, error); }
   });
   app.post("/api/me/beta", async (req, res) => {

@@ -335,6 +335,16 @@ function Plans() {
           </div>
         ))}
       </div>
+      {Array.isArray(data.trust) && (
+        <div className="lp-trust">
+          <h3>Security and where your data lives</h3>
+          <dl>
+            {data.trust.map((t: any) => (
+              <div key={t.title}><dt>{t.title}</dt><dd>{t.body}</dd></div>
+            ))}
+          </dl>
+        </div>
+      )}
     </section>
   );
 }
