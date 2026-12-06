@@ -85,10 +85,19 @@ async function getHash(userId: number) {
   return (rows?.[0]?.passwordHash as string | undefined) ?? undefined;
 }
 
-async function issueSession(req: Request, res: Response, user: { openId: string; name: string | null }) {
-  await db.upsertUser({ openId: user.openId, loginMethod: "password", lastSignedIn: new Date() });
-  const token = await sdk.createSessionToken(user.openId, { name: user.name ?? "", expiresInMs: ONE_YEAR_MS });
-  res.cookie(COOKIE_NAME, token, { ...getSessionCookieOptions(req), maxAge: ONE_YEAR_MS });
+class SignInRefused extends Error { status = 403; }
+// Location, VPN and session length come from the administrator's access policy (server/identity.ts).
+async function sessionLength(req: Request, openId: string) {
+  const { clientIp, signInGate } = await import("../identity");
+  const gate = await signInGate(openId, clientIp(req as any));
+  if (!gate.ok) throw new SignInRefused(gate.reason);
+  return gate.sessionMs ?? ONE_YEAR_MS;
+}
+async function issueSession(req: Request, res: Response, user: { openId: string; name: string | null }, loginMethod = "password") {
+  const ms = await sessionLength(req, user.openId);
+  await db.upsertUser({ openId: user.openId, loginMethod, lastSignedIn: new Date() });
+  const token = await sdk.createSessionToken(user.openId, { name: user.name ?? "", expiresInMs: ms });
+  res.cookie(COOKIE_NAME, token, { ...getSessionCookieOptions(req), maxAge: ms });
 }
 
 function readCredentials(req: Request) {
@@ -178,9 +187,7 @@ export function registerOAuthRoutes(app: Express) {
         user = await findUserByEmail(email);
       }
       if (!user) return res.status(500).json({ ok: false, error: "Account could not be created." });
-      await db.upsertUser({ openId: user.openId, loginMethod: "clerk", lastSignedIn: new Date() });
-      const session = await sdk.createSessionToken(user.openId, { name: user.name ?? "", expiresInMs: ONE_YEAR_MS });
-      res.cookie(COOKIE_NAME, session, { ...getSessionCookieOptions(req), maxAge: ONE_YEAR_MS });
+      await issueSession(req, res, user, "clerk");
       return res.json({ ok: true });
     } catch (error) {
       const status = (error as any)?.status ?? 500;
@@ -243,6 +250,7 @@ export function registerOAuthRoutes(app: Express) {
       await issueSession(req, res, user);
       return res.json({ ok: true });
     } catch (error) {
+      if (error instanceof SignInRefused) return res.status(403).json({ ok: false, error: error.message });
       console.error("[Auth] MFA verify failed", error instanceof Error ? error.message : error);
       return res.status(500).json({ ok: false, error: "Sign-in failed." });
     }
@@ -259,6 +267,7 @@ export function registerOAuthRoutes(app: Express) {
       await issueSession(req, res, user);
       return res.json({ ok: true, recoveryCodes });
     } catch (error) {
+      if (error instanceof SignInRefused) return res.status(403).json({ ok: false, error: error.message });
       const status = (error as any)?.status ?? 500;
       if (status === 500) console.error("[Auth] MFA enrol failed", error instanceof Error ? error.message : error);
       return res.status(status).json({ ok: false, error: status === 500 ? "Two-step setup failed." : (error as Error).message });

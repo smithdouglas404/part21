@@ -17,6 +17,8 @@ export type AssurancePrincipal = {
   personId?: string;
   qualified: boolean;
   qualificationEvidenceId?: string;
+  /** Set when the person's plan, identity check or location doesn't allow real (non-demo) changes. */
+  writeBlockedReason?: string;
 };
 export type AuditAccessGrant = {
   id: string; principalId: string; auditId: string; roleIds: string[];
@@ -41,6 +43,7 @@ export function requireAdministrator(principal: AssurancePrincipal) {
 export function assertAuditPermission(principal: AssurancePrincipal, auditId: string, write = false) {
   if (!auditId.trim()) throw new AssuranceAccessError("An explicit auditId is required.", 400);
   if (!principal.isAdmin && !principal.auditIds.includes(auditId)) throw new AssuranceAccessError("Record is not available within this principal's audit scope.", 404);
+  if (write && principal.writeBlockedReason) throw new AssuranceAccessError(principal.writeBlockedReason, 403);
   if (write && principal.access !== "make_changes") throw new AssuranceAccessError("This principal has look-only access; persisted dialogue, attachments and stage moves are write operations.");
   if (write && !principal.isAdmin && !(principal.auditWriteIds ?? []).includes(auditId)) throw new AssuranceAccessError("This principal does not have a make-changes grant for the selected audit.");
 }
@@ -88,8 +91,13 @@ export async function resolveRequestPrincipal(req: Request): Promise<AssurancePr
       if (user.isCron) throw new AssuranceAccessError("Scheduled identities require a scoped scheduled-work authorization contract.");
       const { approvedRoleFor } = await import("./user-profiles");
       const approvedRole = await approvedRoleFor(user.openId).catch(() => null);
-      return applyGrants({ id: user.openId, actor: user.name || user.openId, roleIds: approvedRole ? [user.role, approvedRole] : [user.role], auditIds: [], access: "make_changes", isAdmin: user.role === "admin", qualified: false });
+      const { clientIp, entitlementFor } = await import("./identity");
+      const entitlement = await entitlementFor(user.openId, clientIp(req as any));
+      if (entitlement.blockedEntirely) throw Object.assign(new AssuranceAccessError(entitlement.reasons.join(" ") || "Access from your location isn't allowed.", 403), { blocked: true });
+      const principal = await applyGrants({ id: user.openId, actor: user.name || user.openId, roleIds: approvedRole ? [user.role, approvedRole] : [user.role], auditIds: [], access: "make_changes", isAdmin: user.role === "admin", qualified: false });
+      return entitlement.realWork ? principal : { ...principal, writeBlockedReason: entitlement.reasons.join(" ") || "Your plan doesn't allow changes to real records." };
     } catch (error) {
+      if ((error as any)?.blocked) throw error;
       if (!rawBearer) throw new AssuranceAccessError("Sign in with the existing application login.", 401);
     }
   }

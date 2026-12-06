@@ -256,6 +256,20 @@
 .lp-timeline p { margin: 4px 0 0; font-size: 14.5px; color: #b5c3ca; line-height: 1.45; }
 .lp-footnote { margin-top: 24px; font-size: 14px; color: #8fa1aa; }
 
+/* Plans */
+.lp-plans { max-width: 1200px; margin: 0 auto; padding: 88px 32px 0; }
+.lp-plans h2 { font-size: clamp(28px, 3.2vw, 40px); line-height: 1.1; }
+.lp-plan-grid { margin-top: 32px; display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 0; border-top: 2px solid var(--ink); }
+.lp-plan { padding: 22px 22px 26px 0; display: flex; flex-direction: column; gap: 8px; }
+.lp-plan + .lp-plan { padding-left: 22px; border-left: 1px solid var(--rule); }
+.lp-plan h3 { margin: 0; font-size: 21px; }
+.lp-plan p { margin: 0; color: #3a4955; font-size: 15.5px; }
+.lp-plan .lp-plan-identity { font-size: 14px; color: var(--steel); }
+.lp-plan ul { list-style: disc; margin: 4px 0 0; padding-left: 18px; color: #3a4955; font-size: 14.5px; }
+.lp-plan-soon { margin-top: auto; align-self: flex-start; font-size: 14px; color: var(--steel); border: 1px dashed var(--rule); padding: 8px 14px; border-radius: 6px; }
+.lp-plan-beta { border-top: 4px solid var(--amber); margin-top: -2px; }
+.lp .lp-plan-cta, .lp-plan-cta { margin-top: auto; align-self: flex-start; background: var(--ink); color: #fff !important; padding: 10px 16px; border-radius: 6px; text-decoration: none; font-weight: 600; font-size: 15px; }
+
 /* What you can check for yourself */
 .lp-proof { max-width: 1200px; margin: 0 auto; padding: 88px 32px 0; }
 .lp-proof h2 { font-size: clamp(28px, 3.2vw, 40px); line-height: 1.1; }
@@ -377,6 +391,8 @@
   .lp-clock-head,
   .lp-why { grid-template-columns: 1fr; gap: 20px; }
   .lp-proof ul { grid-template-columns: minmax(0, 1fr); }
+  .lp-plan-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .lp-plan:nth-child(odd) { padding-left: 0; border-left: 0; }
   .lp-features dl { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .lp-features dl > div:not(:nth-child(3n + 1)) { padding-left: 0; border-left: 0; }
   .lp-features dl > div:nth-child(even) { padding-left: 24px; border-left: 1px solid var(--rule); }
@@ -384,12 +400,15 @@
 
 /* Phone: timeline becomes a vertical list, tables stack */
 @media (max-width: 680px) {
+  .lp-plan-grid { grid-template-columns: minmax(0, 1fr); }
+  .lp-plan, .lp-plan + .lp-plan { padding-left: 0; border-left: 0; border-bottom: 1px solid var(--rule); }
   .lp { font-size: 16px; }
   .lp-nav { padding: 16px 20px; }
   .lp-nav nav a:not(.lp-nav-cta) { display: none; }
   .lp-hero,
   .lp-why,
   .lp-proof,
+  .lp-plans,
   .lp-features,
   .lp-steps,
   .lp-roles { padding-left: 20px; padding-right: 20px; }

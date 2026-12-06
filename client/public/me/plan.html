@@ -1,0 +1,138 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Plan &amp; identity · Part 21 Assurance OS</title>
+  <link rel="stylesheet" href="/admin/ai-pages.css" />
+</head>
+<body>
+  <main>
+    <p class="brand">Part 21 Assurance OS · My profile</p>
+    <h1>Plan &amp; identity</h1>
+    <p class="lead">Your plan decides what you can work on. Real Part 21 records need two things: a plan that includes them, and a verified identity, so every decision on the record names a real, checked person.</p>
+    <div class="msg" id="pageError" role="alert"></div>
+
+    <section id="statusBox" hidden>
+      <h2>Where you stand</h2>
+      <div class="stats" id="stats"></div>
+      <div id="reasons"></div>
+      <p class="row" style="margin-top:12px"><a href="/">Back to the app</a></p>
+    </section>
+
+    <section id="identityBox" hidden>
+      <h2>Identity verification</h2>
+      <p class="muted" id="identityText"></p>
+      <ol class="steps" id="identitySteps" hidden>
+        <li>Have your passport, driving licence or national ID card ready.</li>
+        <li>Select <strong>Verify my identity</strong>. Didit, our verification provider, opens in this window.</li>
+        <li>Photograph your ID, then take a short selfie. It takes about two minutes, and you can switch to your phone with a QR code.</li>
+        <li>You come back here when it's done. Most checks are decided within a minute.</li>
+      </ol>
+      <p class="hint">We keep only the result, the date, the country on your ID and the country you verified from. Your ID images stay with Didit.</p>
+      <div class="row" style="margin-top:12px">
+        <button id="verifyBtn" type="button" hidden>Verify my identity</button>
+        <button id="refreshBtn" type="button" class="secondary" hidden>Check the result</button>
+      </div>
+      <div class="msg" id="identityMsg" role="status"></div>
+    </section>
+
+    <section>
+      <h2>Plans</h2>
+      <div class="plans" id="plans"></div>
+      <div class="msg" id="betaMsg" role="status"></div>
+    </section>
+  </main>
+  <script src="/admin/ai-keys-form.js"></script>
+  <script>
+  (function () {
+    var A = window.AiPages, $ = function (id) { return document.getElementById(id); };
+    var state = null;
+    function el(tag, cls, text) { var e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; }
+    var planName = { free: "Free", beta: "Beta", professional: "Professional", enterprise: "Enterprise" };
+
+    function render() {
+      var s = state, e = s.entitlement;
+      $("statusBox").hidden = false;
+      $("stats").innerHTML = "";
+      $("stats").appendChild(A.stat("Plan", planName[e.plan] + (e.plan === "beta" ? " · " + e.betaDaysLeft + " days left" : "")));
+      $("stats").appendChild(A.stat("Identity", e.identity.verified ? "Verified" : e.identity.status));
+      $("stats").appendChild(A.stat("Real records", e.realWork ? "Allowed" : "Not yet"));
+      if (e.location.country) $("stats").appendChild(A.stat("Signing in from", e.location.country));
+      $("reasons").innerHTML = "";
+      e.reasons.forEach(function (r) { var p = el("p", "muted", r); $("reasons").appendChild(p); });
+      if (e.enforcement === "off" && e.reasons.length) $("reasons").appendChild(el("p", "hint", "During the rollout your administrator hasn't switched these rules on yet, so nothing is blocked today."));
+
+      var paid = e.plan !== "free";
+      $("identityBox").hidden = false;
+      var ok = e.identity.verified;
+      $("identityText").textContent = ok
+        ? "Your identity is verified" + (e.identity.expiresAt ? " until " + new Date(e.identity.expiresAt).toLocaleDateString() + ". You'll be asked to verify again after that." : ".")
+        : !s.identityProviderConnected ? "Identity verification isn't connected on this installation yet. An administrator needs to connect Didit."
+        : paid ? "Verify your identity before you work on real records." : "You'll verify your identity when you start Beta or another plan that includes real records.";
+      $("identitySteps").hidden = ok || !paid || !s.identityProviderConnected;
+      $("verifyBtn").hidden = ok || !paid || !s.identityProviderConnected;
+      $("refreshBtn").hidden = ok || !s.identity || !s.identity.sessionId;
+
+      $("plans").innerHTML = "";
+      s.catalog.forEach(function (p) {
+        var card = el("div", "plan" + (e.plan === p.id ? " current" : ""));
+        card.appendChild(el("h3", null, p.name));
+        card.appendChild(el("p", null, p.summary));
+        card.appendChild(el("p", "identity", p.identity));
+        var ul = el("ul"); p.features.forEach(function (f) { ul.appendChild(el("li", null, f)); }); card.appendChild(ul);
+        var foot = el("div", "push");
+        foot.appendChild(e.plan === p.id ? el("span", "badge", "Your plan") : el("span", "soon", "Coming soon"));
+        card.appendChild(foot);
+        $("plans").appendChild(card);
+      });
+      var beta = el("div", "plan beta" + (e.plan === "beta" ? " current" : ""));
+      beta.appendChild(el("h3", null, "Beta"));
+      beta.appendChild(el("p", null, "Everything in Enterprise for " + s.beta.days + " days, free."));
+      beta.appendChild(el("p", "identity", "Join with your verified email and two-step sign-in. Verify your identity before your first real record."));
+      var ul2 = el("ul");
+      ["Real audits, cases, evidence and sign-offs", "All Enterprise features", "At the end your account moves to Free: real records stay, read-only"].forEach(function (f) { ul2.appendChild(el("li", null, f)); });
+      beta.appendChild(ul2);
+      var foot2 = el("div", "push");
+      if (e.plan === "beta") foot2.appendChild(el("span", "badge", e.betaDaysLeft + " days left"));
+      else if (s.subscription.betaStartedAt) foot2.appendChild(el("span", "soon", "Beta used"));
+      else if (e.plan === "professional" || e.plan === "enterprise") foot2.appendChild(el("span", "soon", "Not needed"));
+      else {
+        var lab = el("label", "check"); var cb = document.createElement("input"); cb.type = "checkbox"; cb.id = "betaTerms";
+        lab.appendChild(cb); lab.appendChild(document.createTextNode(" I accept the Beta terms: it's a pre-release service, AI output is a draft a qualified person must review, and after " + s.beta.days + " days the account moves to Free."));
+        foot2.appendChild(lab);
+        var b = el("button", null, "Start Beta"); b.type = "button"; b.style.marginTop = "10px";
+        b.addEventListener("click", startBeta); foot2.appendChild(b);
+      }
+      beta.appendChild(foot2);
+      $("plans").insertBefore(beta, $("plans").firstChild);
+    }
+    async function load() {
+      try { state = await A.call("/api/me/plan"); render(); }
+      catch (e) { A.show($("pageError"), "error", e.message); }
+    }
+    async function startBeta(ev) {
+      A.clear($("betaMsg"));
+      if (!$("betaTerms").checked) return A.show($("betaMsg"), "error", "Tick the box to accept the Beta terms first.");
+      ev.target.disabled = true;
+      try { await A.call("/api/me/beta", "POST", { acceptedTerms: state.beta.termsVersion }); await load(); A.show($("betaMsg"), "ok", "Beta started. Next: verify your identity so you can work on real records."); $("identityBox").scrollIntoView({ behavior: "smooth" }); }
+      catch (e) { A.show($("betaMsg"), "error", e.message); ev.target.disabled = false; }
+    }
+    $("verifyBtn").addEventListener("click", async function () {
+      A.clear($("identityMsg")); this.disabled = true;
+      try { var d = await A.call("/api/me/identity/start", "POST", {}); if (d.alreadyVerified) { await load(); return; } location.href = d.url; }
+      catch (e) { A.show($("identityMsg"), "error", e.message); this.disabled = false; }
+    });
+    $("refreshBtn").addEventListener("click", async function () {
+      A.clear($("identityMsg")); this.disabled = true;
+      try { var d = await A.call("/api/me/identity/refresh", "POST", {}); await load(); A.show($("identityMsg"), d.identity && d.identity.status === "Approved" ? "ok" : "error", "Result: " + (d.identity ? d.identity.status : "not started") + "."); }
+      catch (e) { A.show($("identityMsg"), "error", e.message); }
+      finally { this.disabled = false; }
+    });
+    load().then(function () {
+      if (new URLSearchParams(location.search).get("verified") && state && state.identity && state.identity.sessionId) $("refreshBtn").click();
+    });
+  })();
+  </script>
+</body>
+</html>

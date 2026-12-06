@@ -1,0 +1,103 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Access policy &amp; plans · Part 21 Assurance OS</title>
+  <link rel="stylesheet" href="/admin/ai-pages.css" />
+</head>
+<body>
+  <main>
+    <p class="brand">Part 21 Assurance OS · Administration</p>
+    <h1>Access policy &amp; plans</h1>
+    <p class="lead">Who may work on real records, and from where. Everyone signs in with two steps. Real records also need a plan that includes them and a verified identity.</p>
+    <div class="msg" id="pageError" role="alert"></div>
+
+    <section>
+      <h2>Access policy</h2>
+      <p class="muted" id="providerNote"></p>
+      <label for="enforcement">Require plans and identity checks</label>
+      <select id="enforcement">
+        <option value="off">Off: show people what they need, block nothing (rollout)</option>
+        <option value="on">On: real records need a plan, a verified identity and an allowed location</option>
+      </select>
+      <div class="grid2">
+        <div><label for="allowed">Allowed countries (2-letter codes, empty = any)</label><input id="allowed" placeholder="US, CA, GB" /></div>
+        <div><label for="blocked">Blocked countries</label><input id="blocked" placeholder="for example RU, IR, KP" /></div>
+      </div>
+      <label class="check"><input type="checkbox" id="blockVpn" /> Block sign-in through a VPN, Tor or a hosting network (checked with Didit at each sign-in)</label>
+      <div class="grid2">
+        <div><label for="onViolation">When someone breaks the location rules</label>
+          <select id="onViolation"><option value="block">Block them</option><option value="flag">Let them in and record it below</option></select></div>
+        <div><label for="reverify">Verify identity again every (months, 0 = never)</label><input id="reverify" type="number" min="0" max="60" /></div>
+      </div>
+      <label for="sessionHours">A sign-in lasts (hours)</label><input id="sessionHours" type="number" min="1" max="720" />
+      <p class="hint">Country comes from the visitor's network address, looked up on this server in the DB-IP country database. It isn't proof of where someone is; a VPN changes it, which is why VPN blocking exists. Location rules support export-control obligations; they don't satisfy them on their own.</p>
+      <div class="row" style="margin-top:14px"><button id="savePolicy" type="button">Save policy</button><a href="/">Back to the app</a></div>
+      <div class="msg" id="policyMsg" role="status"></div>
+    </section>
+
+    <section>
+      <h2>People</h2>
+      <div class="table-wrap"><table id="people"><thead><tr><th>Name</th><th>Email</th><th>Plan</th><th>Identity</th><th>ID country</th><th>Verified from</th><th>Sanctions screen</th><th></th></tr></thead><tbody></tbody></table></div>
+      <div id="planBox" hidden style="margin-top:14px">
+        <h2 id="planWho"></h2>
+        <div class="grid2">
+          <div><label for="planPick">Plan</label><select id="planPick"><option value="free">Free</option><option value="beta">Beta (30 days from today)</option><option value="professional">Professional</option><option value="enterprise">Enterprise</option></select></div>
+          <div><label for="planNote">Why</label><input id="planNote" placeholder="for example: pilot with Northstar, signed 6 Dec" /></div>
+        </div>
+        <div class="row" style="margin-top:12px"><button id="planSave" type="button">Set plan</button><button id="planCancel" type="button" class="secondary">Cancel</button></div>
+      </div>
+      <div class="msg" id="peopleMsg" role="status"></div>
+    </section>
+
+    <section>
+      <h2>Recent sign-ins and checks</h2>
+      <div class="table-wrap"><table id="events"><thead><tr><th>When</th><th>Who</th><th>What</th><th>Country</th><th>Detail</th></tr></thead><tbody></tbody></table></div>
+      <p class="hint">IP geolocation by <a href="https://db-ip.com" target="_blank" rel="noreferrer">DB-IP</a> (CC BY 4.0).</p>
+    </section>
+  </main>
+  <script src="/admin/ai-keys-form.js"></script>
+  <script>
+  (function () {
+    var A = window.AiPages, $ = function (id) { return document.getElementById(id); };
+    var data = null, editing = null;
+    var planName = { free: "Free", beta: "Beta", professional: "Professional", enterprise: "Enterprise" };
+    var names = {};
+    function fill() {
+      var p = data.policy;
+      $("enforcement").value = p.enforcement; $("allowed").value = p.allowedCountries.join(", "); $("blocked").value = p.blockedCountries.join(", ");
+      $("blockVpn").checked = p.blockVpn; $("onViolation").value = p.onViolation; $("reverify").value = p.reverifyMonths; $("sessionHours").value = p.sessionHours;
+      $("providerNote").textContent = data.identityProviderConnected ? "Didit is connected: identity checks and VPN detection are available." : "Didit isn't connected yet, so identity checks can't run and enforcement can't be switched on. Add DIDIT_API_KEY and DIDIT_KYC_WORKFLOW_ID in Railway Variables.";
+      var body = $("people").querySelector("tbody"); body.innerHTML = "";
+      data.people.forEach(function (u) {
+        names[u.principalId] = u.name || u.email;
+        var plan = planName[u.plan.plan] + (u.plan.plan === "beta" ? " (" + u.plan.betaDaysLeft + " days left)" : u.plan.betaEnded ? " (Beta ended)" : "");
+        var id = u.identity;
+        var tr = A.row(body, [u.name || "", u.email || "", plan, id ? id.status : "Not started", id && id.documentCountry || "", id ? (id.ipCountry || "") + (id.vpnOrTor ? " (VPN)" : "") : "", id && id.amlStatus || "", ""]);
+        var b = document.createElement("button"); b.className = "secondary"; b.type = "button"; b.textContent = "Change plan";
+        b.addEventListener("click", function () { editing = u; $("planBox").hidden = false; $("planWho").textContent = "Plan for " + (u.name || u.email); $("planPick").value = u.plan.plan; $("planNote").value = ""; $("planNote").focus(); });
+        tr.lastChild.appendChild(b);
+      });
+      var ev = $("events").querySelector("tbody"); ev.innerHTML = "";
+      data.events.forEach(function (e) { A.row(ev, [new Date(e.at).toLocaleString(), names[e.principalId] || e.principalId, e.kind.replace(/_/g, " "), e.country || "", e.detail || ""]); });
+    }
+    async function load() { try { data = await A.call("/api/admin/identity"); fill(); } catch (e) { A.show($("pageError"), "error", e.message); } }
+    $("savePolicy").addEventListener("click", async function () {
+      A.clear($("policyMsg")); this.disabled = true;
+      try {
+        await A.call("/api/admin/identity/policy", "POST", { enforcement: $("enforcement").value, allowedCountries: $("allowed").value, blockedCountries: $("blocked").value, blockVpn: $("blockVpn").checked, onViolation: $("onViolation").value, reverifyMonths: Number($("reverify").value), sessionHours: Number($("sessionHours").value) });
+        await load(); A.show($("policyMsg"), "ok", "Policy saved. It applies from each person's next request; session length applies from their next sign-in.");
+      } catch (e) { A.show($("policyMsg"), "error", e.message); } finally { this.disabled = false; }
+    });
+    $("planCancel").addEventListener("click", function () { $("planBox").hidden = true; editing = null; });
+    $("planSave").addEventListener("click", async function () {
+      A.clear($("peopleMsg")); this.disabled = true;
+      try { await A.call("/api/admin/identity/plan", "POST", { principalId: editing.principalId, plan: $("planPick").value, note: $("planNote").value }); $("planBox").hidden = true; await load(); A.show($("peopleMsg"), "ok", "Plan updated."); }
+      catch (e) { A.show($("peopleMsg"), "error", e.message); } finally { this.disabled = false; }
+    });
+    load();
+  })();
+  </script>
+</body>
+</html>

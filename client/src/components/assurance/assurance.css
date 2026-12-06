@@ -3315,3 +3315,9 @@
 .rs-case { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: .6rem; align-items: start; padding: .6rem 0; border-top: 1px solid rgba(127,127,127,.25); }
 .rs-reason { display: flex; flex-direction: column; gap: .25rem; font-size: .85rem; }
 .rs-reason input { padding: .4rem .5rem; font: inherit; }
+
+/* Plan banner */
+.plan-banner { display: flex; gap: .75rem; align-items: center; justify-content: space-between; flex-wrap: wrap; padding: .6rem 1rem; font-size: .9rem; border-bottom: 1px solid rgba(127,127,127,.3); }
+.plan-banner.warn { background: #3a2a10; color: #f5d18a; }
+.plan-banner.info { background: #10283a; color: #bfe3f5; }
+.plan-banner a { color: inherit; font-weight: 600; text-decoration: underline; }

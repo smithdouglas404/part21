@@ -263,6 +263,7 @@ async function startServer() {
       // Creating an audit is an ordinary auditor activity, not an administrative one. A
       // look-only principal may read the register but must not open a new engagement.
       if (principal.access !== "make_changes") throw new AssuranceAccessError("You do not have permission to create an audit at this time. Ask an administrator to review your role assignment.", 403);
+      if (principal.writeBlockedReason) throw new AssuranceAccessError(principal.writeBlockedReason, 403);
       await requireAreaPermission(principal, "audit", "create");
       const raw = req.body ?? {};
       for (const field of ["title", "scope", "due", "profileId"] as const) {
@@ -1975,6 +1976,7 @@ async function startServer() {
 
   registerOAuthRoutes(app);
   registerNasikoRoutes(app);
+  (await import("../identity-routes")).registerIdentityRoutes(app);
   // tRPC API
   app.use(
     "/api/trpc",

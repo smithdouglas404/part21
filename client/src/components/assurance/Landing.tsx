@@ -311,6 +311,34 @@ const PROOFS = [
   },
 ];
 
+function Plans() {
+  const [data, setData] = useState<any>(null);
+  useEffect(() => { fetch("/public/plans.json").then(r => r.json()).then(setData).catch(() => setData(null)); }, []);
+  if (!data) return null;
+  return (
+    <section className="lp-plans" id="plans" aria-labelledby="lp-plans-title">
+      <h2 id="lp-plans-title">Plans</h2>
+      <p className="lp-proof-lede">Everyone signs in with two steps. Plans with real Part 21 records also verify each person's identity, so every decision names a real, checked person.</p>
+      <div className="lp-plan-grid">
+        <div className="lp-plan lp-plan-beta">
+          <h3>Beta</h3>
+          <p>Everything in Enterprise for {data.beta.days} days, free. Join with your email; verify your identity before your first real record.</p>
+          <a className="lp-plan-cta" href="#sign-in">Sign in to start Beta</a>
+        </div>
+        {data.plans.map((plan: any) => (
+          <div className="lp-plan" key={plan.id}>
+            <h3>{plan.name}</h3>
+            <p>{plan.summary}</p>
+            <p className="lp-plan-identity">{plan.identity}</p>
+            <ul>{plan.features.map((f: string) => <li key={f}>{f}</li>)}</ul>
+            <span className="lp-plan-soon">Coming soon</span>
+          </div>
+        ))}
+      </div>
+    </section>
+  );
+}
+
 export function Landing({
   checking,
   serviceError,
@@ -337,6 +365,7 @@ export function Landing({
         </a>
         <nav aria-label="Page sections">
           <a href="#proof">What you can check</a>
+          <a href="#plans">Plans</a>
           <a href="#why">Why it exists</a>
           <a href="#features">What it does</a>
           <a href="#roles">Roles</a>
@@ -404,6 +433,8 @@ export function Landing({
             ))}
           </ul>
         </section>
+
+        <Plans />
 
         <section className="lp-why" id="why" aria-labelledby="lp-why-title">
           <h2 id="lp-why-title">Why we built it</h2>

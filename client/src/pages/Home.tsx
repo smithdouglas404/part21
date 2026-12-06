@@ -4,6 +4,7 @@ import { LockKeyhole, RefreshCw } from "lucide-react";
 import { startLogin } from "@/const";
 import { trpc } from "@/lib/trpc";
 import { Admin } from "@/components/assurance/Admin";
+import { PlanBanner } from "@/components/assurance/PlanBanner";
 import { RbacAdmin } from "@/components/assurance/Rbac";
 import {
   Empty,
@@ -168,6 +169,7 @@ function AuthenticatedHome({
   if (entered && validAudit && validLens)
     return (
       <>
+      <PlanBanner />
       <Advisor auditId={auditId} lensId={lensId} screen="audit workspace" />
       <Workspace
         key={auditId}
@@ -186,6 +188,7 @@ function AuthenticatedHome({
     );
   return (
     <>
+      <PlanBanner />
       <Advisor auditId={validAudit ? auditId : undefined} lensId={lensId} screen="audit selection" />
       <div className="assurance-launch-actions">
         <details className="profile-menu">
@@ -203,6 +206,7 @@ function AuthenticatedHome({
             <button role="menuitem" type="button" onClick={() => setEditProfile(true)}>
               My name &amp; role
             </button>
+            <a role="menuitem" href="/me/plan.html">Plan &amp; identity</a>
             <a role="menuitem" href="/me/ai-keys.html">My AI keys &amp; usage</a>
             <button
               role="menuitem"
@@ -217,6 +221,7 @@ function AuthenticatedHome({
               <>
                 <p className="profile-menu-heading">Administration</p>
                 <a role="menuitem" href="/admin/ai.html#people">People</a>
+                <a role="menuitem" href="/admin/access.html">Access policy &amp; plans</a>
                 <button role="menuitem" type="button" onClick={() => setRoles(true)}>
                   Roles &amp; permissions
                 </button>
