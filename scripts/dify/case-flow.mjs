@@ -53,9 +53,9 @@ export function buildCaseFlow({ providerId = "part21", providerName = "Part 21 A
   status("check_evaluated", "Check case", at());
   edge("wait_evaluation", "check_evaluated", "continue");
 
-  node("route", { type: "if-else", title: "Which path?", desc: "From the app's recorded outcome", cases: [
-    { case_id: "referral", logical_operator: "and", conditions: [{ id: "c1", varType: "string", variable_selector: ["check_evaluated", "text"], comparison_operator: "contains", value: "\"group\": \"referral\"" }] },
-    { case_id: "reportable", logical_operator: "and", conditions: [{ id: "c2", varType: "string", variable_selector: ["check_evaluated", "text"], comparison_operator: "contains", value: "\"outcome\": \"reportable\"" }] },
+  node("route", { type: "if-else", title: "Which path?", desc: "From the stage the app says comes next", cases: [
+    { case_id: "referral", logical_operator: "or", conditions: [{ id: "c1", varType: "string", variable_selector: ["check_evaluated", "text"], comparison_operator: "contains", value: "\"group\": \"referral\"" }] },
+    { case_id: "reportable", logical_operator: "or", conditions: [{ id: "c2", varType: "string", variable_selector: ["check_evaluated", "text"], comparison_operator: "contains", value: "\"group\": \"officer_routing\"" }, { id: "c2b", varType: "string", variable_selector: ["check_evaluated", "text"], comparison_operator: "contains", value: "\"group\": \"nrc_initial\"" }, { id: "c2c", varType: "string", variable_selector: ["check_evaluated", "text"], comparison_operator: "contains", value: "\"group\": \"nrc_written\"" }, { id: "c2d", varType: "string", variable_selector: ["check_evaluated", "text"], comparison_operator: "contains", value: "\"outcome\": \"reportable\"" }] },
   ] }, at());
   edge("check_evaluated", "route");
   const fork = x;
@@ -74,7 +74,7 @@ export function buildCaseFlow({ providerId = "part21", providerName = "Part 21 A
   status("check_signed", "Check case", at(0, 300));
   edge("wait_officer_routing", "check_signed", "continue");
   node("officer_decision", { type: "if-else", title: "Officer reversed it?", desc: "The Responsible Officer approved reversing the reportable call", cases: [
-    { case_id: "reversed", logical_operator: "and", conditions: [{ id: "c3", varType: "string", variable_selector: ["check_signed", "text"], comparison_operator: "contains", value: "\"outcome\": \"not_reportable\"" }] },
+    { case_id: "reversed", logical_operator: "or", conditions: [{ id: "c3", varType: "string", variable_selector: ["check_signed", "text"], comparison_operator: "contains", value: "\"outcome\": \"not_reportable\"" }, { id: "c3b", varType: "string", variable_selector: ["check_signed", "text"], comparison_operator: "contains", value: "\"group\": \"qa_review\"" }] },
   ] }, at(0, 300));
   edge("check_signed", "officer_decision");
   const afterOfficer = x;
