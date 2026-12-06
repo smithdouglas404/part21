@@ -42,9 +42,17 @@ async function standardTools() {
 // Case tools answer in text only. Dify's MCP tool node puts structuredContent in its `json` output and
 // leaves `text` empty when both are present, and the case flow branches on that text.
 const TEXT_ONLY_TOOLS = /^part21_(list_cases|case_status|submit_observation|check_evaluation|save_evaluation_draft|draft_notice|case_action)$/;
+// Dify also turns a text answer that is pure JSON into its `json` output, again leaving `text` empty,
+// so case tools lead with a plain summary line before the JSON.
+function caseHeadline(value: any) {
+  if (!value || typeof value !== "object") return "Part 21 case tool result";
+  const parts = [value.caseId && `case ${value.caseId}`, value.stage && `stage ${value.stage}`, value.group && `group ${value.group}`, `outcome ${value.outcome ?? "none"}`, value.error && `error ${value.error}`].filter(Boolean);
+  return `Part 21 case: ${parts.join("; ")}`;
+}
 export function resultContent(value: unknown, isError = false, toolName = "") {
-  const text = { content: [{ type: "text", text: JSON.stringify(value, null, 2) }] };
-  return { ...text, ...(TEXT_ONLY_TOOLS.test(toolName) ? {} : { structuredContent: value }), ...(isError ? { isError: true } : {}) };
+  const json = JSON.stringify(value, null, 2);
+  if (TEXT_ONLY_TOOLS.test(toolName)) return { content: [{ type: "text", text: `${caseHeadline(value)}\n\n${json}` }], ...(isError ? { isError: true } : {}) };
+  return { content: [{ type: "text", text: json }], structuredContent: value, ...(isError ? { isError: true } : {}) };
 }
 
 export async function handleMcpJsonRpc(message: any) {

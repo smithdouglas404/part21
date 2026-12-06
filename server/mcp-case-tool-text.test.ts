@@ -8,6 +8,9 @@ describe("case tool results for Dify", () => {
       const r: any = resultContent({ outcome: "reportable", group: "officer_routing" }, false, name);
       expect(r.structuredContent, name).toBeUndefined();
       expect(r.content[0].text).toContain('"outcome": "reportable"');
+      // Not parseable as JSON as a whole, so Dify keeps it as text.
+      expect(() => JSON.parse(r.content[0].text)).toThrow();
+      expect(r.content[0].text.startsWith("Part 21 case:")).toBe(true);
     }
   });
   it("keeps structured content for other tools", () => {
