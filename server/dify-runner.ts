@@ -280,3 +280,39 @@ export function difyLinks() {
   const pub = (process.env.DIFY_PUBLIC_URL ?? "").replace(/\/$/, "");
   return { dify: pub || null, logs: pub && process.env.DIFY_FLOW_APP_ID ? `${pub}/app/${process.env.DIFY_FLOW_APP_ID}/logs` : null, editor: pub && process.env.DIFY_FLOW_APP_ID ? `${pub}/app/${process.env.DIFY_FLOW_APP_ID}/workflow` : null };
 }
+
+/**
+ * Every minute, put any flow that no longer matches its case back in step: a case can change by a
+ * path that didn't wake its flow, or while the flow was busy. Waiting flows on another stage are
+ * released; finished flows whose case is still open are restarted (advanceUnlocked does both).
+ */
+let sweeping = false;
+export async function sweepFlowsOnce(): Promise<{ checked: number; nudged: number }> {
+  if (sweeping || !(await difyConfiguredAsync())) return { checked: 0, nudged: 0 };
+  sweeping = true;
+  let checked = 0, nudged = 0;
+  try {
+    const { listAudits } = await import("./domain-store");
+    for (const a of (await listAudits()) as any[]) {
+      const auditId = a.auditId ?? a.id;
+      if (!auditId) continue;
+      for (const r of await listDomainRecords<DifyRun>(RECORD, auditId)) {
+        if (!r.caseId || r.status === "running" || r.status === "failed") continue;
+        if (r.status === "finished" && (r.restarts ?? 0) >= 2) continue;
+        checked++;
+        const group = await currentGroup(auditId, r.caseId).catch(() => null);
+        if (!group) continue;
+        const inStep = r.status === "finished" ? group === "done" : r.waitingFor === group;
+        if (inStep) continue;
+        nudged++;
+        await advanceCaseFlow(auditId, r.caseId);
+      }
+    }
+  } finally { sweeping = false; }
+  if (nudged) console.info(`[dify] sweep: ${nudged} of ${checked} flows put back in step`);
+  return { checked, nudged };
+}
+export function startFlowSweeper(everyMs = 60_000) {
+  const t = setInterval(() => { void sweepFlowsOnce().catch(error => console.warn("[dify] sweep failed", (error as Error).message)); }, everyMs);
+  t.unref?.();
+}

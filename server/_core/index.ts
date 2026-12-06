@@ -1884,6 +1884,7 @@ async function startServer() {
   // there (with its token), so each environment's Dify talks to that environment's app.
   server.listen(port, "::", () => {
     console.log(`Server listening on port ${port}`);
+    void import("../dify-runner").then(m => m.startFlowSweeper()).catch(error => console.warn("[dify] sweeper not started", error instanceof Error ? error.message : error));
     const reconcile = () => reconcilePart21Supervision()
       .then(result => { if (result.checked) console.log(`[Part21] supervision reconciliation: ${result.rebound} rebound of ${result.checked} checked`); })
       .catch(error => console.error("[Part21] supervision reconciliation failed:", error instanceof Error ? error.message : error));

@@ -184,30 +184,43 @@ async function worker() {
       else exportCheck = r.status === 404 ? "no cases" : `export ${r.status}`;
       if (exportCheck !== "hash ok" && exportCheck !== "no cases") out = { ok: false, detail: `${out.detail} | export: ${exportCheck}` };
     }
-    let flow: string | null = null;
-    if (FLOWS) {
-      // Every case's Dify flow must sit exactly on the stage the app says is current (or be finished when the case is).
-      const cases = (await call("qa", "GET", `/api/part21/cases?auditId=${p.A}`))[1];
-      const ids: string[] = (Array.isArray(cases) ? cases : cases?.cases ?? []).map((c: any) => c.caseId);
-      const bad: string[] = [];
-      for (const id of ids) {
-        let last: any = null;
-        for (let i = 0; i < 40; i++) {
-          last = (await call("qa", "GET", `/api/part21/casework/${id}/flow?auditId=${p.A}`))[1]?.flow;
-          if (last?.inStep) break;
-          await new Promise(r => setTimeout(r, 500));
-        }
-        if (!last?.inStep) bad.push(`${id}: flow ${last?.status ?? "missing"} at ${last?.waitingFor ?? "-"}, case at ${last?.caseGroup ?? "-"}${last?.error ? ` (${last.error})` : ""}`);
-      }
-      flow = bad.length ? `OUT OF STEP: ${bad.join("; ")}` : `${ids.length} flow${ids.length === 1 ? "" : "s"} in step`;
-      if (bad.length) out = { ok: false, detail: `${out.detail} | ${flow}` };
-    }
-    results.push({ audit: p.A, kind: p.kind, scenario: p.name, ok: out.ok, detail: out.detail, ms: Date.now() - started, export: exportCheck, flow });
+    const flow: string | null = null;
+    results.push({ audit: p.A, kind: p.kind, scenario: p.name, ok: out.ok, detail: out.detail, ms: Date.now() - started, export: exportCheck, flow } as any);
     if (results.length % 50 === 0) console.log(`${results.length}/${plan.length} audits run`);
   }
 }
 await Promise.all(Array.from({ length: CONCURRENCY }, worker));
 const by = (k: "good" | "bad") => results.filter(r => r.kind === k);
+// Flows run behind the app (each Dify step takes seconds). Once every scenario is done, wait for the
+// flows to settle, then every case's flow must sit on the stage the app says is current.
+if (FLOWS) {
+  const deadline = Date.now() + Number(process.env.STRESS_FLOW_WAIT_MS ?? 15 * 60_000);
+  const pending = new Map<string, { r: any; caseIds: string[]; last: Record<string, any> }>();
+  for (const r of results) {
+    const cases = (await call("qa", "GET", `/api/part21/cases?auditId=${r.audit}`))[1];
+    pending.set(r.audit, { r, caseIds: (Array.isArray(cases) ? cases : cases?.cases ?? []).map((c: any) => c.caseId), last: {} });
+  }
+  let round = 0;
+  while (pending.size && Date.now() < deadline) {
+    round++;
+    for (const [audit, p] of [...pending]) {
+      let all = true;
+      for (const id of p.caseIds) {
+        const f = (await call("qa", "GET", `/api/part21/casework/${id}/flow?auditId=${audit}`))[1]?.flow;
+        p.last[id] = f;
+        if (!f?.inStep) all = false;
+      }
+      if (all) { p.r.flow = `${p.caseIds.length} flow${p.caseIds.length === 1 ? "" : "s"} in step`; pending.delete(audit); }
+    }
+    console.error(`flow check round ${round}: ${results.length - pending.size} of ${results.length} audits in step`);
+    if (pending.size) await new Promise(r => setTimeout(r, 20_000));
+  }
+  for (const p of pending.values()) {
+    const bad = p.caseIds.filter(id => !p.last[id]?.inStep).map(id => { const f = p.last[id]; return `${id}: flow ${f?.status ?? "missing"} at ${f?.waitingFor ?? "-"}, case at ${f?.caseGroup ?? "-"}${f?.error ? ` (${f.error})` : ""}`; });
+    p.r.flow = `OUT OF STEP: ${bad.join("; ")}`;
+    p.r.detail = `${p.r.detail} | ${p.r.flow}`;
+  }
+}
 const summary = {
   audits: results.length, seconds: Math.round((Date.now() - t1) / 1000),
   good: { total: by("good").length, passed: by("good").filter(r => r.ok).length },
@@ -216,6 +229,7 @@ const summary = {
   flowsInStep: FLOWS ? results.filter(r => r.flow && !String(r.flow).startsWith("OUT")).length : null,
   perScenario: Object.fromEntries([...goodNames.map(n => [`good: ${n}`, n]), ...badNames.map(n => [`bad: ${n}`, n])].map(([label, n]) => { const rows = results.filter(r => r.scenario === n); return [label, `${rows.filter(r => r.ok).length}/${rows.length}`]; })),
   failures: results.filter(r => !r.ok).slice(0, 40),
+  flowFailures: FLOWS ? results.filter(r => String(r.flow ?? '').startsWith('OUT')).map(r => `${r.audit} ${r.scenario}: ${r.flow}`).slice(0, 40) : null,
   slowestMs: Math.max(...results.map(r => r.ms)), medianMs: results.map(r => r.ms).sort((a, b) => a - b)[Math.floor(results.length / 2)],
 };
 fs.writeFileSync("/tmp/stress/report.json", JSON.stringify({ summary, results }, null, 1));
