@@ -202,7 +202,11 @@ async function advanceUnlocked(auditId: string, caseId: string) {
     try {
       await gate(async () => {
         const submit = await difyFetch(`/v1/form/human_input/${encodeURIComponent(run.formToken!)}`, { method: "POST", headers: authJson(), body: JSON.stringify({ action: "continue", inputs: {}, user: USER }) }, 30_000);
-        if (!submit.ok) throw new Error(`Resuming the flow failed: ${submit.status} ${(await submit.text().catch(() => "")).slice(0, 200)}`);
+        if (!submit.ok) {
+          const body = await submit.text().catch(() => "");
+          // Already released (by an earlier call that lost its answer): carry on reading the run.
+          if (!(submit.status === 412 && body.includes("human_input_form_submitted"))) throw new Error(`Resuming the flow failed: ${submit.status} ${body.slice(0, 200)}`);
+        }
         run.status = "running";
         const events = await difyFetch(`/v1/workflow/${encodeURIComponent(run.runId!)}/events?user=${USER}&include_state_snapshot=false`, { headers: { authorization: `Bearer ${key()}` } }, 180_000);
         await readStream(events, run);
@@ -326,6 +330,7 @@ export async function sweepFlowsOnce(): Promise<{ checked: number; nudged: numbe
   if (sweeping || !(await difyConfiguredAsync())) return { checked: 0, nudged: 0 };
   sweeping = true;
   let checked = 0, nudged = 0;
+  const work: (() => Promise<unknown>)[] = [];
   try {
     const { listAudits } = await import("./domain-store");
     for (const a of (await listAudits()) as any[]) {
@@ -342,7 +347,7 @@ export async function sweepFlowsOnce(): Promise<{ checked: number; nudged: numbe
         const inStep = r.status === "finished" ? group === "done" : r.status === "waiting" ? r.waitingFor === group : false;
         if (inStep) continue;
         nudged++;
-        await advanceCaseFlow(auditId, r.caseId);
+        work.push(() => advanceCaseFlow(auditId, r.caseId!));
       }
       // An open case with no flow at all (its start or link was lost): start one.
       const { PART21_CASE_RECORD } = await import("./part21-case");
@@ -350,9 +355,14 @@ export async function sweepFlowsOnce(): Promise<{ checked: number; nudged: numbe
       for (const c of await listDomainRecords<any>(PART21_CASE_RECORD, auditId)) {
         if (c.closure || withRun.has(c.caseId)) continue;
         checked++; nudged++;
-        await startCaseFlow(auditId, { caseId: c.caseId }, "flow missing: started by the sweep");
+        work.push(() => startCaseFlow(auditId, { caseId: c.caseId }, "flow missing: started by the sweep"));
       }
     }
+    // Several flows at once; the Dify gate still limits how many calls reach Dify together.
+    let next = 0;
+    await Promise.all(Array.from({ length: Math.min(MAX_CONCURRENT * 2, work.length) }, async () => {
+      while (next < work.length) { const job = work[next++]; await job().catch(error => console.warn("[dify] sweep item failed", (error as Error).message)); }
+    }));
   } finally { sweeping = false; }
   if (nudged) console.info(`[dify] sweep: ${nudged} of ${checked} flows put back in step`);
   return { checked, nudged };
