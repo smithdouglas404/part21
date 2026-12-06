@@ -13,7 +13,7 @@ export function PlanBanner() {
   return (
     <div className={`plan-banner ${e.realWork ? "info" : "warn"}`} role="status">
       <span>{text}{!e.realWork ? "" : e.enforcement === "off" && e.reasons.length ? " (Not enforced yet.)" : ""}</span>
-      <a href="/me/plan.html">Plan &amp; identity</a>
+      <a href={e.reasons[0]?.includes("agreement") ? "/beta/agreement.html" : "/me/plan.html"}>{e.reasons[0]?.includes("agreement") ? "Beta agreement" : "Plan & identity"}</a>
     </div>
   );
 }

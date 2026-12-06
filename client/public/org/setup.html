@@ -1,0 +1,157 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>My organization · Part 21 Assurance OS</title>
+  <link rel="stylesheet" href="/admin/ai-pages.css" />
+</head>
+<body>
+  <main>
+    <p class="brand">Part 21 Assurance OS · My organization</p>
+    <h1 id="title">My organization</h1>
+    <p class="lead" id="lead"></p>
+    <div class="msg" id="signedMsg" role="status"></div>
+    <div class="msg" id="pageError" role="alert"></div>
+
+    <section id="noOrg" hidden>
+      <h2>You're not in an organization yet</h2>
+      <div id="invites"></div>
+      <p class="muted" id="noOrgText">To work on real Part 21 records, start the Beta for your organization, or ask your organization's administrator to invite you.</p>
+      <div class="row"><a class="button" href="/beta/agreement.html">Start the Beta for my organization</a><a href="/">Back to the app</a></div>
+    </section>
+
+    <section id="setup" hidden>
+      <h2>Get set up</h2>
+      <p class="muted" id="setupText"></p>
+      <div id="steps"></div>
+    </section>
+
+    <section id="people" hidden>
+      <h2>People</h2>
+      <p class="muted">Everyone here works in your organization's space. Administrators can invite people, change roles and see every audit of the organization. Everyone signs in with two steps.</p>
+      <div class="table-wrap"><table id="members"><thead><tr><th>Name</th><th>Email</th><th>Organization role</th><th>Work role</th><th></th></tr></thead><tbody></tbody></table></div>
+      <div id="inviteBox">
+        <h2 style="margin-top:18px">Invite someone</h2>
+        <div class="grid2">
+          <div><label for="invEmail">Work email</label><input id="invEmail" type="email" autocomplete="off" /></div>
+          <div><label for="invName">Name</label><input id="invName" autocomplete="off" /></div>
+        </div>
+        <label for="invRole">Role</label>
+        <select id="invRole"><option value="member">Member</option><option value="admin">Administrator</option></select>
+        <div class="row" style="margin-top:12px"><button type="button" id="invite">Create invitation</button></div>
+        <div id="linkBox" hidden><p class="hint" id="linkText"></p><div class="copy"><input id="link" readonly /><button type="button" class="secondary" id="copy">Copy</button></div></div>
+        <div class="msg" id="peopleMsg" role="status"></div>
+        <h2 style="margin-top:18px">Open invitations</h2>
+        <ul class="agr-list" id="pending"></ul>
+      </div>
+    </section>
+
+    <section id="agreementBox" hidden>
+      <h2>Beta agreement</h2>
+      <p class="muted" id="agreementText"></p>
+      <div class="row"><a id="agreementLink" href="#" target="_blank" rel="noreferrer">View or print the signed copy</a></div>
+    </section>
+  </main>
+  <script src="/admin/ai-keys-form.js"></script>
+  <script>
+  (function () {
+    var A = window.AiPages, $ = function (id) { return document.getElementById(id); };
+    var data = null, me = null, roles = [];
+    function el(t, c, x) { var e = document.createElement(t); if (c) e.className = c; if (x != null) e.textContent = x; return e; }
+    var planName = { free: "Free", beta: "Beta", professional: "Professional", enterprise: "Enterprise" };
+    function render() {
+      var m = data.membership;
+      if (!m) {
+        $("noOrg").hidden = false; $("lead").textContent = "";
+        $("invites").innerHTML = "";
+        (data.pendingInvitations || []).forEach(function (inv) {
+          var d = el("div", "config"); d.appendChild(el("span", null, inv.orgName + " invited you as " + (inv.role === "admin" ? "an administrator" : "a member") + "."));
+          var b = el("button", null, "Join " + inv.orgName); b.type = "button";
+          b.addEventListener("click", async function () { b.disabled = true; try { await A.call("/api/org/invitations/" + encodeURIComponent(inv.id) + "/accept", "POST", {}); await load(); } catch (e) { A.show($("pageError"), "error", e.message); b.disabled = false; } });
+          d.appendChild(b); $("invites").appendChild(d);
+        });
+        if ((data.pendingInvitations || []).length) $("noOrgText").textContent = "Accept the invitation to join your organization, or start the Beta for a different organization.";
+        return;
+      }
+      var org = data.organization, e = data.entitlement;
+      $("title").textContent = org.name;
+      $("lead").textContent = (m.role === "admin" ? "You're an administrator. " : "You're a member. ") + "Plan: " + planName[e.plan] + (e.plan === "beta" ? ", " + e.betaDaysLeft + " days left." : ".");
+      $("setup").hidden = false;
+      var steps = data.onboarding.steps, done = steps.filter(function (s) { return s.done || s.later; }).length;
+      $("setupText").textContent = data.onboarding.complete ? "Everything is set up." : done + " of " + steps.length + " done. Each step links to where you do it.";
+      $("steps").innerHTML = "";
+      steps.forEach(function (s, i) {
+        var row = el("div", "step" + (s.done ? " done" : ""));
+        row.appendChild(el("span", "tick", s.done ? "✓" : s.later ? "–" : String(i + 1)));
+        var w = el("div", "what"); w.appendChild(el("strong", null, s.title)); if (s.detail) w.appendChild(el("span", "muted", s.detail)); row.appendChild(w);
+        if (!s.done && !s.later) { var a = el("a", "button secondary", "Go"); a.href = s.where; row.appendChild(a); }
+        if (s.later) row.appendChild(el("span", "badge muted-badge", "Later"));
+        $("steps").appendChild(row);
+      });
+      $("people").hidden = false;
+      var body = $("members").querySelector("tbody"); body.innerHTML = "";
+      data.people.members.forEach(function (p) {
+        var wr = p.workRole || {}, rn = function (id) { var r = roles.find(function (x) { return x.id === id; }); return r ? r.name : id; };
+        var workText = wr.status === "approved" ? rn(wr.approved) : wr.status === "pending" ? "Asked for " + rn(wr.requested) + " (waiting)" : wr.status === "declined" ? "Declined" : "Not chosen yet";
+        var tr = A.row(body, [p.name || "", p.email || "", p.role === "admin" ? "Administrator" : "Member", workText, ""]);
+        if (m.role === "admin") {
+          var sel = document.createElement("select"); sel.style.width = "auto"; sel.style.marginRight = "6px"; sel.setAttribute("aria-label", "Work role for " + (p.name || p.email));
+          roles.forEach(function (r) { var o = document.createElement("option"); o.value = r.id; o.textContent = r.name; sel.appendChild(o); });
+          sel.value = wr.approved || wr.requested || "auditor";
+          var ok = el("button", "secondary", wr.status === "approved" ? "Change work role" : "Approve work role"); ok.type = "button"; ok.style.marginRight = "6px";
+          ok.addEventListener("click", function () { act("/api/org/members/" + encodeURIComponent(p.principalId) + "/work-role", { decision: "approve", roleId: sel.value }); });
+          tr.lastChild.appendChild(sel); tr.lastChild.appendChild(ok);
+        }
+        if (m.role === "admin" && p.principalId !== me) {
+          var r = el("button", "secondary", p.role === "admin" ? "Make member" : "Make administrator"); r.type = "button"; r.style.marginRight = "6px";
+          r.addEventListener("click", function () { act("/api/org/members/" + encodeURIComponent(p.principalId) + "/role", { role: p.role === "admin" ? "member" : "admin" }); });
+          var x = el("button", "secondary", "Remove"); x.type = "button";
+          x.addEventListener("click", function () { act("/api/org/members/" + encodeURIComponent(p.principalId) + "/remove", {}); });
+          tr.lastChild.appendChild(r); tr.lastChild.appendChild(x);
+        }
+      });
+      $("inviteBox").hidden = m.role !== "admin";
+      $("pending").innerHTML = "";
+      (data.people.invitations || []).forEach(function (inv) {
+        var li = el("li"); li.appendChild(el("span", null, inv.email + " · " + (inv.role === "admin" ? "administrator" : "member") + " · expires " + new Date(inv.expiresAt).toLocaleDateString()));
+        var b = el("button", "secondary", "Withdraw"); b.type = "button"; b.addEventListener("click", function () { act("/api/org/invitations/" + encodeURIComponent(inv.id) + "/revoke", {}); });
+        li.appendChild(b); $("pending").appendChild(li);
+      });
+      if (!(data.people.invitations || []).length) $("pending").appendChild(el("li", "muted", "None."));
+      if (data.agreement) {
+        $("agreementBox").hidden = false;
+        $("agreementText").textContent = "Version " + data.agreement.version + " signed by " + data.agreement.signerName + " (" + data.agreement.signerTitle + ") on " + new Date(data.agreement.signedAt).toLocaleString() + "." + (data.agreementCurrent ? "" : " A newer version needs an administrator's signature.");
+        $("agreementLink").href = "/api/beta/signed/" + encodeURIComponent(data.agreement.id);
+      }
+    }
+    async function act(url, body) {
+      A.clear($("peopleMsg"));
+      try { await A.call(url, "POST", body); await load(); A.show($("peopleMsg"), "ok", "Done."); } catch (e) { A.show($("peopleMsg"), "error", e.message); }
+    }
+    $("invite").addEventListener("click", async function () {
+      A.clear($("peopleMsg")); this.disabled = true;
+      try {
+        var r = await A.call("/api/org/invite", "POST", { email: $("invEmail").value, name: $("invName").value, role: $("invRole").value });
+        $("linkBox").hidden = false; $("link").value = r.link;
+        $("linkText").textContent = r.invitation.newAccount ? "Send this one-time link to " + r.invitation.email + ". They set a password, then their authenticator app, and land in your organization. The link works for 7 days." : r.invitation.email + " already has an account. Send them this link; they'll see your invitation when they sign in. It works for 14 days.";
+        $("invEmail").value = ""; $("invName").value = ""; await load();
+      } catch (e) { A.show($("peopleMsg"), "error", e.message); } finally { this.disabled = false; }
+    });
+    $("copy").addEventListener("click", function () { $("link").select(); navigator.clipboard && navigator.clipboard.writeText($("link").value); this.textContent = "Copied"; });
+    async function load() {
+      try {
+        var res = await fetch("/api/org", { credentials: "include", cache: "no-store" });
+        if (res.status === 401) { location.replace("/login.html?next=" + encodeURIComponent("/org/setup.html")); return; }
+        data = await res.json(); if (!data.ok) throw new Error(data.error || "Your organization couldn't be loaded.");
+        me = data.you;
+        if (!roles.length && data.membership) { var rr = await fetch("/api/org/roles", { credentials: "include" }).then(function (r) { return r.json(); }); roles = rr.roles || []; }
+        render();
+      } catch (e) { A.show($("pageError"), "error", e.message); }
+    }
+    if (new URLSearchParams(location.search).get("signed")) A.show($("signedMsg"), "ok", "Signed. Your organization's Beta has started and you're its administrator. Work through the steps below.");
+    load();
+  })();
+  </script>
+</body>
+</html>

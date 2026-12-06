@@ -1,0 +1,141 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Start the Beta · Part 21 Assurance OS</title>
+  <link rel="stylesheet" href="/admin/ai-pages.css" />
+</head>
+<body>
+  <main>
+    <p class="brand">Part 21 Assurance OS · Beta</p>
+    <h1 id="title">Beta agreement</h1>
+    <p class="lead" id="lead">Read each section and confirm it. When every section is confirmed, sign for your organization. This starts your organization's Beta and makes you its first administrator.</p>
+    <div class="msg" id="pageError" role="alert"></div>
+
+    <section id="notReady" hidden>
+      <h2>Beta sign-up opens soon</h2>
+      <p class="muted">We're finishing the legal details of the agreement. You can read it below; signing opens once they're in place.</p>
+    </section>
+
+    <section id="already" hidden>
+      <h2 id="alreadyTitle"></h2>
+      <p class="muted" id="alreadyText"></p>
+      <div class="row"><a class="button" href="/org/setup.html">Continue setup</a><a id="copyLink" href="#" target="_blank" rel="noreferrer">View the signed copy</a></div>
+    </section>
+
+    <section id="reader" hidden>
+      <div class="agr-progress" id="progress" aria-hidden="true"></div>
+      <p class="muted" id="counter"></p>
+      <div class="agr-section">
+        <h2 id="secTitle"></h2>
+        <div class="agr-text" id="secText" tabindex="0"></div>
+        <p class="hint" id="scrollHint">Scroll to the end of this section to confirm it.</p>
+        <label class="agr-confirm disabled" id="confirmWrap"><input type="checkbox" id="confirm" disabled /> <span id="confirmText"></span></label>
+      </div>
+      <div class="row" style="margin-top:16px">
+        <button type="button" class="secondary" id="prev">Previous section</button>
+        <button type="button" id="next" disabled>Next section</button>
+      </div>
+    </section>
+
+    <section id="signBox" hidden>
+      <h2>Sign for your organization</h2>
+      <ul class="agr-list" id="ackList"></ul>
+      <div id="orgField"><label for="orgName">Your organization's legal name</label><input id="orgName" autocomplete="organization" /></div>
+      <div class="grid2">
+        <div><label for="signerName">Your full name (your signature)</label><input id="signerName" autocomplete="name" /></div>
+        <div><label for="signerTitle">Your job title</label><input id="signerTitle" autocomplete="organization-title" /></div>
+      </div>
+      <label class="check"><input type="checkbox" id="authority" /> I have authority to sign this agreement for the organization named above.</label>
+      <div class="row" style="margin-top:14px"><button type="button" id="sign">Sign and start the Beta</button></div>
+      <p class="hint">Your signature, the agreement's version and fingerprint, the time, your network address and country, and each section you confirmed are recorded. You can view and print the signed copy afterwards.</p>
+      <div class="msg" id="signMsg" role="status"></div>
+    </section>
+  </main>
+  <script src="/admin/ai-keys-form.js"></script>
+  <script>
+  (function () {
+    var A = window.AiPages, $ = function (id) { return document.getElementById(id); };
+    var agr = null, idx = 0, acks = {}, readToEnd = {}, membership = null, signable = true;
+    function el(t, c, x) { var e = document.createElement(t); if (c) e.className = c; if (x != null) e.textContent = x; return e; }
+    function progress() {
+      $("progress").innerHTML = "";
+      agr.sections.forEach(function (s, i) { var b = el("span", acks[s.id] ? "done" : i === idx ? "now" : ""); $("progress").appendChild(b); });
+      var done = agr.sections.filter(function (s) { return acks[s.id]; }).length;
+      $("counter").textContent = "Section " + (idx + 1) + " of " + agr.sections.length + " · " + done + " confirmed";
+    }
+    function checkScrolled() {
+      var t = $("secText"), s = agr.sections[idx];
+      if (t.scrollTop + t.clientHeight >= t.scrollHeight - 8) readToEnd[s.id] = true;
+      var ok = Boolean(readToEnd[s.id]) && signable;
+      $("confirm").disabled = !ok; $("confirmWrap").classList.toggle("disabled", !ok);
+      $("scrollHint").hidden = Boolean(readToEnd[s.id]);
+    }
+    function show() {
+      var s = agr.sections[idx];
+      $("secTitle").textContent = s.title;
+      $("secText").innerHTML = ""; s.body.forEach(function (p) { $("secText").appendChild(el("p", null, p)); });
+      $("secText").scrollTop = 0;
+      $("confirmText").textContent = s.confirm;
+      $("confirm").checked = Boolean(acks[s.id]);
+      $("prev").disabled = idx === 0;
+      $("next").textContent = idx === agr.sections.length - 1 ? "Review and sign" : "Next section";
+      $("next").disabled = !acks[s.id];
+      progress();
+      setTimeout(checkScrolled, 50);
+      $("secTitle").focus && $("secTitle").setAttribute("tabindex", "-1");
+    }
+    $("secText").addEventListener("scroll", checkScrolled);
+    $("confirm").addEventListener("change", function () {
+      var s = agr.sections[idx];
+      if (this.checked) acks[s.id] = new Date().toISOString(); else delete acks[s.id];
+      $("next").disabled = !acks[s.id]; progress();
+    });
+    $("prev").addEventListener("click", function () { if (idx > 0) { idx--; show(); } });
+    $("next").addEventListener("click", function () {
+      if (idx < agr.sections.length - 1) { idx++; show(); window.scrollTo({ top: 0, behavior: "smooth" }); return; }
+      $("reader").hidden = true; $("signBox").hidden = false;
+      $("ackList").innerHTML = "";
+      agr.sections.forEach(function (s) { var li = el("li"); li.appendChild(el("span", null, s.title)); li.appendChild(el("span", "badge", "Confirmed")); $("ackList").appendChild(li); });
+      $("orgField").hidden = Boolean(membership);
+      window.scrollTo({ top: 0, behavior: "smooth" });
+    });
+    $("sign").addEventListener("click", async function () {
+      A.clear($("signMsg"));
+      if (!$("authority").checked) return A.show($("signMsg"), "error", "Confirm you have authority to sign for your organization.");
+      this.disabled = true;
+      try {
+        var body = { version: agr.version, sha256: agr.sha256, acknowledgements: agr.sections.map(function (s) { return { id: s.id, at: acks[s.id] }; }), signerName: $("signerName").value, signerTitle: $("signerTitle").value, orgName: $("orgName").value };
+        var r = await A.call("/api/beta/sign", "POST", body);
+        location.replace("/org/setup.html?signed=" + encodeURIComponent(r.agreementId));
+      } catch (e) { A.show($("signMsg"), "error", e.message); this.disabled = false; }
+    });
+    async function load() {
+      try {
+        var res = await fetch("/public/beta-agreement.json", { cache: "no-store" }); var d = await res.json();
+        if (!d.ok) throw new Error(d.error || "The agreement couldn't be loaded.");
+        agr = d.agreement; $("title").textContent = agr.title;
+        signable = Boolean(agr.ready);
+        var me = await fetch("/api/org", { credentials: "include", cache: "no-store" });
+        if (me.status === 401) { location.replace("/login.html?next=" + encodeURIComponent("/beta/agreement.html")); return; }
+        var org = await me.json(); if (!org.ok) throw new Error(org.error || "Your account couldn't be loaded.");
+        membership = org.membership;
+        if (membership && org.agreementCurrent) {
+          $("already").hidden = false; $("alreadyTitle").textContent = "Your organization has signed this agreement";
+          $("alreadyText").textContent = membership.orgName + " signed version " + org.agreement.version + " on " + new Date(org.agreement.signedAt).toLocaleDateString() + ", signed by " + org.agreement.signerName + ".";
+          $("copyLink").href = "/api/beta/signed/" + encodeURIComponent(org.agreement.id);
+          return;
+        }
+        if (membership && membership.role !== "admin") { $("already").hidden = false; $("alreadyTitle").textContent = "An administrator needs to sign"; $("alreadyText").textContent = "Only an administrator of " + membership.orgName + " can sign the Beta agreement. Ask one of them to sign the current version."; $("copyLink").hidden = true; return; }
+        if (!membership && org.pendingInvitations && org.pendingInvitations.length) { location.replace("/org/setup.html"); return; }
+        $("notReady").hidden = signable;
+        if (membership) $("lead").textContent = "The Beta agreement has a new version. Read each section and confirm it, then sign again for " + membership.orgName + ".";
+        $("reader").hidden = false; show();
+      } catch (e) { A.show($("pageError"), "error", e.message); }
+    }
+    load();
+  })();
+  </script>
+</body>
+</html>

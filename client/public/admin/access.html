@@ -10,7 +10,7 @@
   <main>
     <p class="brand">Part 21 Assurance OS · Administration</p>
     <h1>Access policy &amp; plans</h1>
-    <p class="lead">Who may work on real records, and from where. Everyone signs in with two steps. Real records also need a plan that includes them and a verified identity.</p>
+    <p class="lead">Platform view: every customer organization, its plan, and the rules for who may work on real records and from where. Everyone signs in with two steps. Real records also need a plan that includes them and a verified identity.</p>
     <div class="msg" id="pageError" role="alert"></div>
 
     <section>
@@ -38,8 +38,9 @@
     </section>
 
     <section>
-      <h2>People</h2>
-      <div class="table-wrap"><table id="people"><thead><tr><th>Name</th><th>Email</th><th>Plan</th><th>Identity</th><th>ID country</th><th>Verified from</th><th>Sanctions screen</th><th></th></tr></thead><tbody></tbody></table></div>
+      <h2>Organizations</h2>
+      <p class="muted">Each customer's own space. Plans belong to the organization; its members inherit them.</p>
+      <div class="table-wrap"><table id="orgs"><thead><tr><th>Organization</th><th>Plan</th><th>Members</th><th>Agreement signed</th><th>Created</th><th></th></tr></thead><tbody></tbody></table></div>
       <div id="planBox" hidden style="margin-top:14px">
         <h2 id="planWho"></h2>
         <div class="grid2">
@@ -49,6 +50,11 @@
         <div class="row" style="margin-top:12px"><button id="planSave" type="button">Set plan</button><button id="planCancel" type="button" class="secondary">Cancel</button></div>
       </div>
       <div class="msg" id="peopleMsg" role="status"></div>
+    </section>
+
+    <section>
+      <h2>People</h2>
+      <div class="table-wrap"><table id="people"><thead><tr><th>Name</th><th>Email</th><th>Organization</th><th>Plan</th><th>Identity</th><th>ID country</th><th>Verified from</th><th>Sanctions screen</th></tr></thead><tbody></tbody></table></div>
     </section>
 
     <section>
@@ -69,18 +75,23 @@
       $("enforcement").value = p.enforcement; $("allowed").value = p.allowedCountries.join(", "); $("blocked").value = p.blockedCountries.join(", ");
       $("blockVpn").checked = p.blockVpn; $("onViolation").value = p.onViolation; $("reverify").value = p.reverifyMonths; $("sessionHours").value = p.sessionHours;
       $("providerNote").textContent = data.identityProviderConnected ? "Didit is connected: identity checks and VPN detection are available." : "Didit isn't connected yet, so identity checks can't run and enforcement can't be switched on. Add DIDIT_API_KEY and DIDIT_KYC_WORKFLOW_ID in Railway Variables.";
+      var ob = $("orgs").querySelector("tbody"); ob.innerHTML = "";
+      data.organizations.forEach(function (o) {
+        var tr = A.row(ob, [o.name + " (" + o.id + ")", planName[o.plan.plan] + (o.plan.plan === "beta" ? " (" + o.plan.betaDaysLeft + " days left)" : o.plan.betaEnded ? " (Beta ended)" : ""), o.members, o.lastSigned ? new Date(o.lastSigned).toLocaleDateString() : "Not signed", o.createdAt ? new Date(o.createdAt).toLocaleDateString() : "", ""]);
+        var b = document.createElement("button"); b.className = "secondary"; b.type = "button"; b.textContent = "Change plan";
+        b.addEventListener("click", function () { editing = o; $("planBox").hidden = false; $("planWho").textContent = "Plan for " + o.name; $("planPick").value = o.plan.plan; $("planNote").value = ""; $("planNote").focus(); });
+        tr.lastChild.appendChild(b);
+      });
+      if (!data.organizations.length) A.row(ob, ["No organizations yet. One is created when someone signs the Beta agreement.", "", "", "", "", ""]);
       var body = $("people").querySelector("tbody"); body.innerHTML = "";
       data.people.forEach(function (u) {
         names[u.principalId] = u.name || u.email;
-        var plan = planName[u.plan.plan] + (u.plan.plan === "beta" ? " (" + u.plan.betaDaysLeft + " days left)" : u.plan.betaEnded ? " (Beta ended)" : "");
+        var plan = planName[u.plan.plan] + (u.plan.plan === "beta" ? " (" + u.plan.betaDaysLeft + " days left)" : "");
         var id = u.identity;
-        var tr = A.row(body, [u.name || "", u.email || "", plan, id ? id.status : "Not started", id && id.documentCountry || "", id ? (id.ipCountry || "") + (id.vpnOrTor ? " (VPN)" : "") : "", id && id.amlStatus || "", ""]);
-        var b = document.createElement("button"); b.className = "secondary"; b.type = "button"; b.textContent = "Change plan";
-        b.addEventListener("click", function () { editing = u; $("planBox").hidden = false; $("planWho").textContent = "Plan for " + (u.name || u.email); $("planPick").value = u.plan.plan; $("planNote").value = ""; $("planNote").focus(); });
-        tr.lastChild.appendChild(b);
+        A.row(body, [u.name || "", u.email || "", u.organization ? u.organization.name + (u.organization.role === "admin" ? " (admin)" : "") : "None", plan, id ? id.status : "Not started", id && id.documentCountry || "", id ? (id.ipCountry || "") + (id.vpnOrTor ? " (VPN)" : "") : "", id && id.amlStatus || ""]);
       });
       var ev = $("events").querySelector("tbody"); ev.innerHTML = "";
-      data.events.forEach(function (e) { A.row(ev, [new Date(e.at).toLocaleString(), names[e.principalId] || e.principalId, e.kind.replace(/_/g, " "), e.country || "", e.detail || ""]); });
+      data.events.forEach(function (e) { A.row(ev, [new Date(e.at).toLocaleString(), names[e.principalId] || (e.principalId.indexOf("org:") === 0 ? "Organization " + e.principalId.slice(4) : e.principalId), e.kind.replace(/_/g, " "), e.country || "", e.detail || ""]); });
     }
     async function load() { try { data = await A.call("/api/admin/identity"); fill(); } catch (e) { A.show($("pageError"), "error", e.message); } }
     $("savePolicy").addEventListener("click", async function () {
@@ -93,7 +104,7 @@
     $("planCancel").addEventListener("click", function () { $("planBox").hidden = true; editing = null; });
     $("planSave").addEventListener("click", async function () {
       A.clear($("peopleMsg")); this.disabled = true;
-      try { await A.call("/api/admin/identity/plan", "POST", { principalId: editing.principalId, plan: $("planPick").value, note: $("planNote").value }); $("planBox").hidden = true; await load(); A.show($("peopleMsg"), "ok", "Plan updated."); }
+      try { await A.call("/api/admin/identity/plan", "POST", { orgId: editing.id, plan: $("planPick").value, note: $("planNote").value }); $("planBox").hidden = true; await load(); A.show($("peopleMsg"), "ok", "Plan updated."); }
       catch (e) { A.show($("peopleMsg"), "error", e.message); } finally { this.disabled = false; }
     });
     load();

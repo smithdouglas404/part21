@@ -322,8 +322,8 @@ function Plans() {
       <div className="lp-plan-grid">
         <div className="lp-plan lp-plan-beta">
           <h3>Beta</h3>
-          <p>Everything in Enterprise for {data.beta.days} days, free. Join with your email; verify your identity before your first real record.</p>
-          <a className="lp-plan-cta" href="#sign-in">Sign in to start Beta</a>
+          <p>Everything in Enterprise for {data.beta.days} days, free. An administrator signs the Beta agreement for your organization; everyone verifies their identity before their first real record.</p>
+          <a className="lp-plan-cta" href="/beta/agreement.html">Start the Beta</a>
         </div>
         {data.plans.map((plan: any) => (
           <div className="lp-plan" key={plan.id}>

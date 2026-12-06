@@ -19,6 +19,9 @@ export type AssurancePrincipal = {
   qualificationEvidenceId?: string;
   /** Set when the person's plan, identity check or location doesn't allow real (non-demo) changes. */
   writeBlockedReason?: string;
+  /** The person's organization (tenant) and their role in it, when they belong to one. */
+  orgId?: string;
+  orgRole?: "admin" | "member";
 };
 export type AuditAccessGrant = {
   id: string; principalId: string; auditId: string; roleIds: string[];
@@ -58,6 +61,11 @@ async function applyGrants(base: AssurancePrincipal): Promise<AssurancePrincipal
   // mutable profile text, so it can never confer audit scope. Connector tokens never gain
   // ownership: their scope must remain exactly the audit the token was minted for.
   const allAudits = base.id.startsWith("connector:") ? [] : await listDomainRecords<any>("audit");
+  // Tenancy: a person sees the audits of their own organization; an organization admin may change all of them.
+  // Audits of another organization are never in scope, even if an old grant names them.
+  const member = base.id.startsWith("connector:") ? null : await (await import("./tenancy")).membershipOf(base.id);
+  const foreign = new Set(allAudits.filter(audit => audit.orgId && audit.orgId !== member?.orgId).map(audit => String(audit.id)));
+  const orgAudits = member ? allAudits.filter(audit => audit.orgId === member.orgId).map(audit => String(audit.id)) : [];
   const owned = allAudits
     .filter(audit => audit.ownerPrincipalId === base.id || audit.ownerOpenId === base.id)
     .map(audit => String(audit.id));
@@ -66,11 +74,13 @@ async function applyGrants(base: AssurancePrincipal): Promise<AssurancePrincipal
   const scoped = [...new Set([...base.auditIds, ...owned])];
   const qualified = grants.filter(g => g.personId && g.qualificationEvidenceId && g.qualifiedUntil && Date.parse(g.qualifiedUntil) > Date.now());
   const personIds = [...new Set(qualified.map(g => g.personId))];
+  const notForeign = (id: string) => base.isAdmin || !foreign.has(id);
   return {
     ...base,
-    auditIds: [...new Set([...scoped, ...demo, ...grants.map(g => g.auditId)])],
+    ...(member ? { orgId: member.orgId, orgRole: member.role } : {}),
+    auditIds: [...new Set([...scoped, ...demo, ...orgAudits, ...grants.map(g => g.auditId)])].filter(notForeign),
     roleIds: [...new Set([...base.roleIds, ...grants.flatMap(g => g.roleIds)])],
-    auditWriteIds: base.access === "make_changes" ? [...new Set([...scoped, ...grants.filter(g => g.access === "make_changes").map(g => g.auditId)])] : [],
+    auditWriteIds: base.access === "make_changes" ? [...new Set([...scoped, ...(member?.role === "admin" ? orgAudits : []), ...grants.filter(g => g.access === "make_changes").map(g => g.auditId)])].filter(notForeign) : [],
     qualifiedAuditIds: qualified.map(g => g.auditId),
     // A read-only bearer token can never be upgraded by a database role grant.
     access: base.access,

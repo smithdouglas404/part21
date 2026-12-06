@@ -18,7 +18,7 @@ export type UserProfile = {
 };
 
 let ready: Promise<void> | null = null;
-function ensureProfileTable() {
+export function ensureProfileTable() {
   if (!ready) {
     ready = db()
       .query(`CREATE TABLE IF NOT EXISTS part21_user_profiles (

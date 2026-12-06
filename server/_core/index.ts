@@ -264,7 +264,8 @@ async function startServer() {
       // look-only principal may read the register but must not open a new engagement.
       if (principal.access !== "make_changes") throw new AssuranceAccessError("You do not have permission to create an audit at this time. Ask an administrator to review your role assignment.", 403);
       if (principal.writeBlockedReason) throw new AssuranceAccessError(principal.writeBlockedReason, 403);
-      await requireAreaPermission(principal, "audit", "create");
+      // An organization's administrators open audits for it whatever their work role; others need the audit-create permission.
+      if (principal.orgRole !== "admin") await requireAreaPermission(principal, "audit", "create");
       const raw = req.body ?? {};
       for (const field of ["title", "scope", "due", "profileId"] as const) {
         if (raw[field] !== undefined && typeof raw[field] !== "string") return res.status(400).json({ error: `${field} must be a string.` });
@@ -295,7 +296,7 @@ async function startServer() {
         const auditId = `AUD-${String(highest + attempt).padStart(3, "0")}`;
         const payload = {
           id: auditId, title, scope, standard, due: formattedDue, dueDate: due, industry: "nuclear", regulation: "10 CFR Part 21",
-          status: "Planned", owner: principal.actor, ownerPrincipalId: principal.id, progress: 0, findings: 0, evidence: "0 / 0 linked",
+          status: "Planned", owner: principal.actor, ownerPrincipalId: principal.id, ...(principal.orgId ? { orgId: principal.orgId } : {}), progress: 0, findings: 0, evidence: "0 / 0 linked",
           auditProfileId: profile.id, auditProfileVersion: profile.version, auditProfileTitle: profile.title,
           regulationSets: (profile as any).regulationSets ?? [], requiredProvisionIds: (profile as any).requiredProvisionIds ?? [],
           createdAt: new Date().toISOString(), createdBy: principal.actor,
@@ -1976,6 +1977,7 @@ async function startServer() {
 
   registerOAuthRoutes(app);
   registerNasikoRoutes(app);
+  (await import("../tenancy-routes")).registerTenancyRoutes(app);
   (await import("../identity-routes")).registerIdentityRoutes(app);
   // tRPC API
   app.use(

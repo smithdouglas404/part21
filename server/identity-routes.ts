@@ -1,9 +1,8 @@
 import express, { type Express } from "express";
 import { currentPrincipal, requireAdministrator } from "./access-control";
-import { getUserByOpenId } from "./ai-accounts";
 import {
-  BETA_DAYS, BETA_TERMS_VERSION, PLAN_CATALOG, TRUST_POINTS, clientIp, diditConfigured, effectivePlan, entitlementFor, getAccessPolicy, getIdentityCheck,
-  getSubscription, handleDiditWebhook, identityOverview, refreshIdentityCheck, saveAccessPolicy, setPlan, startBeta, startIdentityCheck,
+  BETA_DAYS, BETA_TERMS_VERSION, PLAN_CATALOG, TRUST_POINTS, clientIp, diditConfigured, entitlementFor, getAccessPolicy, getIdentityCheck,
+  handleDiditWebhook, identityOverview, refreshIdentityCheck, saveAccessPolicy, setOrganizationPlan, startIdentityCheck,
 } from "./identity";
 
 const fail = (res: any, error: any) => {
@@ -32,12 +31,11 @@ export function registerIdentityRoutes(app: Express) {
   app.get("/api/me/plan", async (req, res) => {
     try {
       const p = person();
-      const [sub, check, entitlement, policy] = await Promise.all([getSubscription(p.id), getIdentityCheck(p.id), entitlementFor(p.id, clientIp(req as any)), getAccessPolicy()]);
-      res.json({ ok: true, catalog: PLAN_CATALOG, trust: TRUST_POINTS, beta: { days: BETA_DAYS, termsVersion: BETA_TERMS_VERSION }, subscription: sub, effective: effectivePlan(sub), identity: check, entitlement, identityProviderConnected: diditConfigured(), policy: { enforcement: policy.enforcement, reverifyMonths: policy.reverifyMonths } });
+      const { membershipOf, organization } = await import("./tenancy");
+      const [check, entitlement, policy, member] = await Promise.all([getIdentityCheck(p.id), entitlementFor(p.id, clientIp(req as any)), getAccessPolicy(), membershipOf(p.id)]);
+      const org = member ? await organization(member.orgId) : null;
+      res.json({ ok: true, catalog: PLAN_CATALOG, trust: TRUST_POINTS, beta: { days: BETA_DAYS, termsVersion: BETA_TERMS_VERSION }, membership: member, organization: org, identity: check, entitlement, identityProviderConnected: diditConfigured(), policy: { enforcement: policy.enforcement, reverifyMonths: policy.reverifyMonths } });
     } catch (error) { fail(res, error); }
-  });
-  app.post("/api/me/beta", async (req, res) => {
-    try { const p = person(); res.json({ ok: true, subscription: await startBeta(p.id, req.body?.acceptedTerms) }); } catch (error) { fail(res, error); }
   });
   app.post("/api/me/identity/start", async (_req, res) => {
     try { const p = person(); res.json({ ok: true, ...(await startIdentityCheck(p.id)) }); } catch (error) { fail(res, error); }
@@ -55,9 +53,7 @@ export function registerIdentityRoutes(app: Express) {
   app.post("/api/admin/identity/plan", async (req, res) => {
     try {
       const p = currentPrincipal(); requireAdministrator(p);
-      const target = String(req.body?.principalId ?? "");
-      if (!(await getUserByOpenId(target))) return res.status(404).json({ ok: false, error: "No such person." });
-      res.json({ ok: true, subscription: await setPlan(target, req.body?.plan, req.body?.note, p.actor) });
+      res.json({ ok: true, organization: await setOrganizationPlan(String(req.body?.orgId ?? ""), req.body?.plan, req.body?.note, p.actor) });
     } catch (error) { fail(res, error); }
   });
 }

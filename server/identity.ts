@@ -24,45 +24,35 @@
 import fs from "node:fs";
 import { createRequire } from "node:module";
 import path from "node:path";
+import { fileURLToPath } from "node:url";
 import { Reader, type CountryResponse } from "maxmind";
 import { db, getSetting, setSetting } from "./ai-accounts";
 import { publicBaseUrl, SetupError } from "./_core/public-url";
 
 export type Plan = "free" | "beta" | "professional" | "enterprise";
-export const BETA_DAYS = 30;
-export const BETA_TERMS_VERSION = "beta-2026-12";
-export const PLAN_CATALOG = [
-  { id: "free", name: "Free", available: false, comingSoon: true, summary: "Learn the Part 21 method on the demonstration audits.", identity: "Verified email and two-step sign-in", features: ["Demonstration audits (read and explore)", "Part 21 reference, clocks and rules", "Regulation reader and advisor on the demo data"] },
-  { id: "professional", name: "Professional", available: false, comingSoon: true, summary: "For one person or a small supplier doing real Part 21 work.", identity: "Identity verification (photo ID and live selfie) and two-step sign-in", features: ["Real audits, cases, evidence and sign-offs", "Statutory clocks and NRC notice drafting", "Identity checks held in the U.S.", "Your own AI keys with per-call cost", "Rule-set versions per case"] },
-  { id: "enterprise", name: "Enterprise", available: false, comingSoon: true, summary: "For licensees and larger suppliers with many people.", identity: "Identity verification for every user, company verification, two-step sign-in, single sign-on", features: ["Everything in Professional", "Access policy: countries, VPN blocking, re-verification, session length", "Your own tenant: a dedicated deployment in the region you choose, or inside your own network", "Roles, separation of duties and qualified reviewers", "Governed skills hub, Nasiko and Dify packaging"] },
-] as const;
-
-/** Security and data-location commitments shown wherever people sign up. */
-export const TRUST_POINTS = [
-  { title: "Two-step sign-in for everyone", body: "Every sign-in needs a code from an authenticator app, on every plan." },
-  { title: "A verified person behind every decision", body: "Before anyone works on real Part 21 records, they verify their identity with a photo ID and a live selfie, and are screened against sanctions lists. A sign-off names a checked person, not just an email address." },
-  { title: "Identity data stays in the U.S.", body: "Identity checks run in a U.S. data region with our verification provider, kept apart from every other application. We keep only the result and the date; the ID images stay with the provider." },
-  { title: "Control where people work from", body: "Administrators can allow or block countries, block VPNs and hosting networks, set how often people re-verify and how long a sign-in lasts." },
-  { title: "Your own tenant when you need it", body: "Enterprise customers can run a dedicated deployment in their chosen region, with other regions added as customers need them, or run the packaged container inside their own network." },
-] as const;
-
-
-/** DATETIME columns hold UTC (written with UTC_TIMESTAMP()); mysql2 reads them as local time, so undo that. */
-export function utcIso(v: unknown): string | null {
-  if (v == null) return null;
-  if (v instanceof Date) return new Date(Date.UTC(v.getFullYear(), v.getMonth(), v.getDate(), v.getHours(), v.getMinutes(), v.getSeconds(), v.getMilliseconds())).toISOString();
-  const t = String(v); return new Date(/Z|[+-]\d\d:?\d\d$/.test(t) ? t : `${t.replace(" ", "T")}Z`).toISOString();
+// Plans, Beta terms and the trust points shown at sign-up live in content/plans.v1.json, not in code.
+type PlansFile = { version: string; beta: { days: number; termsVersion: string; deletionDaysAfterEnd: number; liabilityCap: string }; plans: { id: string; name: string; available: boolean; comingSoon: boolean; summary: string; identity: string; features: string[] }[]; trust: { title: string; body: string }[] };
+function loadPlansFile(): PlansFile {
+  const here = path.dirname(fileURLToPath(import.meta.url));
+  for (const candidate of [path.resolve(here, "../content/plans.v1.json"), path.resolve(process.cwd(), "content/plans.v1.json")]) {
+    if (fs.existsSync(candidate)) return JSON.parse(fs.readFileSync(candidate, "utf8"));
+  }
+  throw new Error("content/plans.v1.json is missing from this build.");
 }
+export const PLANS = loadPlansFile();
+export const BETA_DAYS = PLANS.beta.days;
+export const BETA_TERMS_VERSION = PLANS.beta.termsVersion;
+export const PLAN_CATALOG = PLANS.plans;
+export const TRUST_POINTS = PLANS.trust;
+
+
+export { utcIso } from "./utc";
+import { utcIso } from "./utc";
 
 // ── storage ──────────────────────────────────────────────────────────────────
 let ready: Promise<void> | null = null;
 export function ensureIdentityTables() {
   ready ??= (async () => {
-    await db().query(`CREATE TABLE IF NOT EXISTS part21_subscriptions (
-      principal_id VARCHAR(180) PRIMARY KEY, plan VARCHAR(20) NOT NULL,
-      beta_started_at DATETIME NULL, beta_ends_at DATETIME NULL, beta_terms_version VARCHAR(40) NULL,
-      set_by VARCHAR(180) NOT NULL, note VARCHAR(500) NULL,
-      updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP)`);
     await db().query(`CREATE TABLE IF NOT EXISTS part21_identity_checks (
       principal_id VARCHAR(180) PRIMARY KEY, provider VARCHAR(20) NOT NULL, session_id VARCHAR(120) NULL,
       status VARCHAR(30) NOT NULL, decided_at DATETIME NULL, expires_at DATETIME NULL,
@@ -250,13 +240,6 @@ export async function ipRisk(ip: string) {
 
 // ── plans and Beta ───────────────────────────────────────────────────────────
 export type Subscription = { plan: Plan; betaStartedAt: string | null; betaEndsAt: string | null; betaTermsVersion: string | null; setBy: string | null; note: string | null };
-export async function getSubscription(principalId: string): Promise<Subscription> {
-  await ensureIdentityTables();
-  const [rows] = await db().query<any[]>("SELECT * FROM part21_subscriptions WHERE principal_id = ?", [principalId]);
-  const r = rows[0];
-  if (!r) return { plan: "free", betaStartedAt: null, betaEndsAt: null, betaTermsVersion: null, setBy: null, note: null };
-  return { plan: r.plan, betaStartedAt: utcIso(r.beta_started_at), betaEndsAt: utcIso(r.beta_ends_at), betaTermsVersion: r.beta_terms_version, setBy: r.set_by, note: r.note };
-}
 export function effectivePlan(sub: Subscription, now = Date.now()): { plan: Plan; betaDaysLeft: number | null; betaEnded: boolean } {
   if (sub.plan === "beta") {
     const end = sub.betaEndsAt ? Date.parse(sub.betaEndsAt) : 0;
@@ -265,32 +248,19 @@ export function effectivePlan(sub: Subscription, now = Date.now()): { plan: Plan
   }
   return { plan: sub.plan, betaDaysLeft: null, betaEnded: false };
 }
-export async function startBeta(principalId: string, acceptedTerms: unknown) {
-  if (acceptedTerms !== BETA_TERMS_VERSION) throw Object.assign(new Error("Read and accept the Beta terms to start."), { status: 400 });
-  const sub = await getSubscription(principalId);
-  if (sub.betaStartedAt) throw Object.assign(new Error(sub.plan === "beta" && effectivePlan(sub).plan === "beta" ? "Your Beta is already running." : "Beta can be used once per account. Your Beta has ended; contact us to talk about Professional or Enterprise."), { status: 409 });
-  if (sub.plan === "professional" || sub.plan === "enterprise") throw Object.assign(new Error(`You already have ${sub.plan === "enterprise" ? "Enterprise" : "Professional"}.`), { status: 409 });
-  await db().query(`INSERT INTO part21_subscriptions (principal_id, plan, beta_started_at, beta_ends_at, beta_terms_version, set_by) VALUES (?, 'beta', UTC_TIMESTAMP(), DATE_ADD(UTC_TIMESTAMP(), INTERVAL ${BETA_DAYS} DAY), ?, 'self')
-    ON DUPLICATE KEY UPDATE plan = 'beta', beta_started_at = UTC_TIMESTAMP(), beta_ends_at = DATE_ADD(UTC_TIMESTAMP(), INTERVAL ${BETA_DAYS} DAY), beta_terms_version = VALUES(beta_terms_version), set_by = 'self'`, [principalId, BETA_TERMS_VERSION]);
-  await logAccess(principalId, "beta_started", null, `terms ${BETA_TERMS_VERSION}`);
-  entitlementCache.delete(principalId);
-  return getSubscription(principalId);
-}
-/** Administrator sets a plan directly (pilots, paying customers before checkout exists). */
-export async function setPlan(principalId: string, plan: unknown, note: unknown, actor: string) {
+/** Platform administrator sets an organization's plan directly (pilots, paying customers before checkout exists). */
+export async function setOrganizationPlan(orgId: string, plan: unknown, note: unknown, actor: string) {
   if (!["free", "professional", "enterprise", "beta"].includes(String(plan))) throw Object.assign(new Error("Plan must be free, beta, professional or enterprise."), { status: 400 });
   const why = String(note ?? "").trim();
   if (why.length < 5) throw Object.assign(new Error("Say why (a few words); it is kept with the change."), { status: 400 });
-  await ensureIdentityTables();
-  if (plan === "beta") {
-    await db().query(`INSERT INTO part21_subscriptions (principal_id, plan, beta_started_at, beta_ends_at, beta_terms_version, set_by, note) VALUES (?, 'beta', UTC_TIMESTAMP(), DATE_ADD(UTC_TIMESTAMP(), INTERVAL ${BETA_DAYS} DAY), NULL, ?, ?)
-      ON DUPLICATE KEY UPDATE plan='beta', beta_started_at=UTC_TIMESTAMP(), beta_ends_at=DATE_ADD(UTC_TIMESTAMP(), INTERVAL ${BETA_DAYS} DAY), set_by=VALUES(set_by), note=VALUES(note)`, [principalId, actor, why.slice(0, 500)]);
-  } else {
-    await db().query(`INSERT INTO part21_subscriptions (principal_id, plan, set_by, note) VALUES (?, ?, ?, ?) ON DUPLICATE KEY UPDATE plan = VALUES(plan), set_by = VALUES(set_by), note = VALUES(note)`, [principalId, plan, actor, why.slice(0, 500)]);
-  }
-  await logAccess(principalId, "plan_set", null, `${plan} by ${actor}: ${why.slice(0, 200)}`);
-  entitlementCache.delete(principalId);
-  return getSubscription(principalId);
+  const { ensureTenancyTables, organization } = await import("./tenancy");
+  await ensureTenancyTables();
+  if (!(await organization(orgId))) throw Object.assign(new Error("No such organization."), { status: 404 });
+  if (plan === "beta") await db().query(`UPDATE part21_organizations SET plan = 'beta', beta_started_at = UTC_TIMESTAMP(), beta_ends_at = DATE_ADD(UTC_TIMESTAMP(), INTERVAL ${BETA_DAYS} DAY) WHERE id = ?`, [orgId]);
+  else await db().query("UPDATE part21_organizations SET plan = ? WHERE id = ?", [plan, orgId]);
+  await logAccess(`org:${orgId}`, "plan_set", null, `${plan} by ${actor}: ${why.slice(0, 200)}`);
+  entitlementCache.clear();
+  return organization(orgId);
 }
 
 export async function logAccess(principalId: string, kind: string, country: string | null, detail: string | null) {
@@ -309,23 +279,34 @@ export type Entitlement = {
   reasons: string[];           // what stands in the way, in plain words, with the next step
 };
 const entitlementCache = new Map<string, { at: number; ip: string | null; value: Entitlement }>();
+/** Call after anything that changes a person's organization, plan or agreement. No id clears everyone. */
+export function forgetEntitlement(principalId?: string) { if (principalId) entitlementCache.delete(principalId); else entitlementCache.clear(); }
 const TTL = 15_000;
 
-export function decide(input: { plan: ReturnType<typeof effectivePlan>; check: IdentityCheck | null; policy: AccessPolicy; country: string | null }): Entitlement {
+export function decide(input: { plan: ReturnType<typeof effectivePlan>; check: IdentityCheck | null; policy: AccessPolicy; country: string | null; agreementCurrent?: boolean | null; orgRole?: "admin" | "member" | null; platformAdmin?: boolean }): Entitlement {
   const { plan, check, policy, country } = input;
   const verified = Boolean(check && check.status === "Approved" && (!check.expiresAt || Date.parse(check.expiresAt) > Date.now()));
   const location = countryAllowed(policy, country);
   const reasons: string[] = [];
   const paid = plan.plan !== "free";
-  if (!paid) reasons.push(plan.betaEnded ? "Your 30-day Beta has ended, so your account is on Free: demo audits only. Your real records are kept, read-only." : "You're on Free: demo audits only. Start Beta under Plan & identity to work on real records.");
-  if (paid && !verified) reasons.push(check?.status === "Approved" ? "Your identity check has expired. Verify again under Plan & identity." : check && ["In Review", "In Progress", "Not Started"].includes(check.status) ? `Your identity check is ${check.status.toLowerCase()}. You can work on real records once it is approved.` : check?.status === "Declined" ? "Your identity check was declined. Contact your administrator." : "Verify your identity under Plan & identity before working on real records. It takes about two minutes: a photo of your ID and a short selfie.");
+  if (!paid && !input.platformAdmin && (input.orgRole || plan.betaEnded)) reasons.push(plan.betaEnded ? `Your organization's ${BETA_DAYS}-day Beta has ended, so it is on Free: demo audits only. Your real records are kept, read-only, for ${PLANS.beta.deletionDaysAfterEnd} days to export.` : "Your organization is on Free: demo audits only.");
+  const policyOnEarly = policy.enforcement === "on";
+  if (policyOnEarly && paid && !verified) reasons.push(check?.status === "Approved" ? "Your identity check has expired. Verify again under Plan & identity." : check && ["In Review", "In Progress", "Not Started"].includes(check.status) ? `Your identity check is ${check.status.toLowerCase()}. You can work on real records once it is approved.` : check?.status === "Declined" ? "Your identity check was declined. Contact your administrator." : "Verify your identity under Plan & identity before working on real records. It takes about two minutes: a photo of your ID and a short selfie.");
   const policyOn = policy.enforcement === "on";
   if (policyOn && !location.ok && location.reason) reasons.push(location.reason);
+  // The signed Beta agreement is required before any real record, whether or not identity enforcement is on.
+  // The platform operator is exempt: they run the service and aren't a customer.
+  const inOrg = input.orgRole === "admin" || input.orgRole === "member";
+  const agreementOk = Boolean(input.platformAdmin) || (inOrg && input.agreementCurrent === true);
+  if (!input.platformAdmin) {
+    if (!inOrg) reasons.unshift("Before working on real records, start the Beta: read and sign the Beta agreement for your organization, or accept an invitation from your organization's administrator.");
+    else if (input.agreementCurrent !== true) reasons.unshift(input.orgRole === "admin" ? "The Beta agreement has a new version. Review and sign it to keep working on real records." : "The Beta agreement has a new version. An administrator of your organization must sign it before real records can be changed.");
+  }
   const blockedEntirely = policyOn && !location.ok && policy.onViolation === "block";
-  const realWork = !policyOn || (paid && verified && (location.ok || policy.onViolation === "flag"));
+  const realWork = agreementOk && (!policyOn || (paid && verified && (location.ok || policy.onViolation === "flag")));
   return {
     plan: plan.plan, betaDaysLeft: plan.betaDaysLeft, betaEnded: plan.betaEnded, enforcement: policy.enforcement,
-    identity: { verified, status: check?.status ?? "Not started", expiresAt: check?.expiresAt ?? null, needed: paid && !verified },
+    identity: { verified, status: check?.status ?? "Not started", expiresAt: check?.expiresAt ?? null, needed: policyOnEarly && paid && !verified },
     location: { country, allowed: location.ok, ...(location.reason ? { reason: location.reason } : {}) },
     realWork, blockedEntirely, reasons,
   };
@@ -334,19 +315,38 @@ export function decide(input: { plan: ReturnType<typeof effectivePlan>; check: I
 export async function entitlementFor(principalId: string, ip: string | null): Promise<Entitlement> {
   const hit = entitlementCache.get(principalId);
   if (hit && hit.ip === ip && Date.now() - hit.at < TTL) return hit.value;
-  const [sub, check, policy] = await Promise.all([getSubscription(principalId), getIdentityCheck(principalId), getAccessPolicy()]);
-  const value = decide({ plan: effectivePlan(sub), check, policy, country: countryOf(ip) });
+  const { membershipOf, organization, latestAgreement, currentAgreement } = await import("./tenancy");
+  const [check, policy, member] = await Promise.all([getIdentityCheck(principalId), getAccessPolicy(), membershipOf(principalId)]);
+  // The plan belongs to the organization. Someone not (yet) in an organization is on Free.
+  let planSource: Subscription = { plan: "free", betaStartedAt: null, betaEndsAt: null, betaTermsVersion: null, setBy: null, note: null };
+  let agreementCurrent: boolean | null = null;
+  if (member) {
+    const [org, signed] = await Promise.all([organization(member.orgId), latestAgreement(member.orgId)]);
+    if (org) planSource = { plan: org.plan as Plan, betaStartedAt: org.betaStartedAt, betaEndsAt: org.betaEndsAt, betaTermsVersion: signed?.version ?? null, setBy: org.createdBy, note: null };
+    agreementCurrent = Boolean(signed && signed.sha256 === currentAgreement().sha256);
+  }
+  const { getUserByOpenId } = await import("./ai-accounts");
+  const platformAdmin = (await getUserByOpenId(principalId))?.role === "admin";
+  const value = decide({ plan: effectivePlan(planSource), check, policy, country: countryOf(ip), agreementCurrent, orgRole: member?.role ?? null, platformAdmin });
   entitlementCache.set(principalId, { at: Date.now(), ip, value });
   return value;
 }
 
 export async function identityOverview() {
   await ensureIdentityTables();
-  const [rows] = await db().query<any[]>(`SELECT u.openId, u.name, u.email, s.plan, s.beta_ends_at, s.set_by, k.status AS kyc_status, k.decided_at, k.expires_at, k.document_country, k.ip_country, k.vpn_or_tor, k.aml_status
-    FROM users u LEFT JOIN part21_subscriptions s ON s.principal_id = u.openId LEFT JOIN part21_identity_checks k ON k.principal_id = u.openId ORDER BY u.name, u.email LIMIT 1000`);
+  const { ensureTenancyTables } = await import("./tenancy");
+  await ensureTenancyTables();
+  const [rows] = await db().query<any[]>(`SELECT u.openId, u.name, u.email, m.org_id, m.role AS org_role, o.name AS org_name, o.plan, o.beta_ends_at,
+      k.status AS kyc_status, k.decided_at, k.expires_at, k.document_country, k.ip_country, k.vpn_or_tor, k.aml_status
+    FROM users u LEFT JOIN part21_org_members m ON m.principal_id = u.openId LEFT JOIN part21_organizations o ON o.id = m.org_id
+    LEFT JOIN part21_identity_checks k ON k.principal_id = u.openId ORDER BY o.name, u.name, u.email LIMIT 1000`);
+  const [orgs] = await db().query<any[]>(`SELECT o.id, o.name, o.plan, o.beta_ends_at, o.created_at, (SELECT COUNT(*) FROM part21_org_members m WHERE m.org_id = o.id) AS members,
+      (SELECT MAX(signed_at) FROM part21_agreements a WHERE a.org_id = o.id) AS last_signed FROM part21_organizations o ORDER BY o.created_at DESC LIMIT 500`);
   const [events] = await db().query<any[]>("SELECT principal_id, at, kind, country, detail FROM part21_access_events ORDER BY id DESC LIMIT 100");
+  const plan = (p: string | null, ends: unknown) => effectivePlan({ plan: (p ?? "free") as Plan, betaStartedAt: null, betaEndsAt: utcIso(ends), betaTermsVersion: null, setBy: null, note: null });
   return {
-    people: rows.map(r => ({ principalId: r.openId, name: r.name, email: r.email, plan: effectivePlan({ plan: r.plan ?? "free", betaStartedAt: null, betaEndsAt: utcIso(r.beta_ends_at), betaTermsVersion: null, setBy: null, note: null }), planSetBy: r.set_by ?? null, identity: r.kyc_status ? { status: r.kyc_status, decidedAt: utcIso(r.decided_at), expiresAt: utcIso(r.expires_at), documentCountry: r.document_country, ipCountry: r.ip_country, vpnOrTor: r.vpn_or_tor == null ? null : Boolean(r.vpn_or_tor), amlStatus: r.aml_status } : null })),
+    organizations: orgs.map(o => ({ id: o.id, name: o.name, plan: plan(o.plan, o.beta_ends_at), createdAt: utcIso(o.created_at), members: Number(o.members), lastSigned: utcIso(o.last_signed) })),
+    people: rows.map(r => ({ principalId: r.openId, name: r.name, email: r.email, organization: r.org_id ? { id: r.org_id, name: r.org_name, role: r.org_role } : null, plan: plan(r.org_id ? r.plan : "free", r.beta_ends_at), identity: r.kyc_status ? { status: r.kyc_status, decidedAt: utcIso(r.decided_at), expiresAt: utcIso(r.expires_at), documentCountry: r.document_country, ipCountry: r.ip_country, vpnOrTor: r.vpn_or_tor == null ? null : Boolean(r.vpn_or_tor), amlStatus: r.aml_status } : null })),
     events: events.map(e => ({ principalId: e.principal_id, at: utcIso(e.at), kind: e.kind, country: e.country, detail: e.detail })),
   };
 }

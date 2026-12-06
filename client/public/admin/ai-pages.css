@@ -64,3 +64,23 @@ input[type="file"] { padding: 8px; }
 .status-line { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
 .badge.warn-badge { background: #3a2a10; color: #f5d18a; }
 .badge.bad-badge { background: #3a1620; color: #ffc2cc; }
+/* Agreement */
+.agr-progress { display: flex; gap: 4px; margin: 0 0 16px; }
+.agr-progress span { flex: 1; height: 6px; border-radius: 3px; background: #1f2f42; }
+.agr-progress span.done { background: #52d6e6; }
+.agr-progress span.now { background: #d9a441; }
+.agr-section h2 { font-size: 18px; }
+.agr-text { max-height: 46vh; overflow-y: auto; background: #09111b; border: 1px solid #1f2f42; border-radius: 10px; padding: 14px 16px; line-height: 1.6; }
+.agr-text p { margin: 0 0 10px; }
+.agr-confirm { display: flex; gap: 10px; align-items: flex-start; margin-top: 14px; font-size: 14px; color: #e6eef5; }
+.agr-confirm input { width: auto; margin-top: 3px; }
+.agr-confirm.disabled { opacity: .55; }
+.agr-list { list-style: none; padding: 0; margin: 0; }
+.agr-list li { padding: 8px 0; border-top: 1px solid #1f2f42; display: flex; justify-content: space-between; gap: 10px; font-size: 14px; }
+.agr-list li:first-child { border-top: 0; }
+.step { display: flex; gap: 12px; align-items: flex-start; padding: 12px 0; border-top: 1px solid #1f2f42; }
+.step:first-child { border-top: 0; }
+.step .tick { flex: 0 0 26px; height: 26px; border-radius: 50%; display: grid; place-items: center; font-weight: 700; font-size: 13px; background: #1f2f42; color: #a9bccd; }
+.step.done .tick { background: #12321f; color: #b9f3cc; }
+.step .what { flex: 1; min-width: 0; }
+.step .what strong { display: block; }

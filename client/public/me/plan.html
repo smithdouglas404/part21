@@ -17,7 +17,7 @@
       <h2>Where you stand</h2>
       <div class="stats" id="stats"></div>
       <div id="reasons"></div>
-      <p class="row" style="margin-top:12px"><a href="/">Back to the app</a></p>
+      <p class="row" style="margin-top:12px"><a href="/org/setup.html">My organization</a><a href="/">Back to the app</a></p>
     </section>
 
     <section id="identityBox" hidden>
@@ -60,6 +60,7 @@
       var s = state, e = s.entitlement;
       $("statusBox").hidden = false;
       $("stats").innerHTML = "";
+      if (s.organization) $("stats").appendChild(A.stat("Organization", s.organization.name));
       $("stats").appendChild(A.stat("Plan", planName[e.plan] + (e.plan === "beta" ? " · " + e.betaDaysLeft + " days left" : "")));
       $("stats").appendChild(A.stat("Identity", e.identity.verified ? "Verified" : e.identity.status));
       $("stats").appendChild(A.stat("Real records", e.realWork ? "Allowed" : "Not yet"));
@@ -74,7 +75,7 @@
       $("identityText").textContent = ok
         ? "Your identity is verified" + (e.identity.expiresAt ? " until " + new Date(e.identity.expiresAt).toLocaleDateString() + ". You'll be asked to verify again after that." : ".")
         : !s.identityProviderConnected ? "Identity verification isn't connected on this installation yet. An administrator needs to connect Didit."
-        : paid ? "Verify your identity before you work on real records." : "You'll verify your identity when you start Beta or another plan that includes real records.";
+        : paid ? "Verify your identity before you work on real records." : "You'll verify your identity once your organization is on Beta or another plan that includes real records.";
       $("identitySteps").hidden = ok || !paid || !s.identityProviderConnected;
       $("verifyBtn").hidden = ok || !paid || !s.identityProviderConnected;
       $("refreshBtn").hidden = ok || !s.identity || !s.identity.sessionId;
@@ -96,34 +97,22 @@
       var beta = el("div", "plan beta" + (e.plan === "beta" ? " current" : ""));
       beta.appendChild(el("h3", null, "Beta"));
       beta.appendChild(el("p", null, "Everything in Enterprise for " + s.beta.days + " days, free."));
-      beta.appendChild(el("p", "identity", "Join with your verified email and two-step sign-in. Verify your identity before your first real record."));
+      beta.appendChild(el("p", "identity", "An administrator signs the Beta agreement for the organization, section by section. Then everyone verifies their identity before their first real record."));
       var ul2 = el("ul");
       ["Real audits, cases, evidence and sign-offs", "All Enterprise features", "At the end your account moves to Free: real records stay, read-only"].forEach(function (f) { ul2.appendChild(el("li", null, f)); });
       beta.appendChild(ul2);
       var foot2 = el("div", "push");
       if (e.plan === "beta") foot2.appendChild(el("span", "badge", e.betaDaysLeft + " days left"));
-      else if (s.subscription.betaStartedAt) foot2.appendChild(el("span", "soon", "Beta used"));
+      else if (s.organization && s.organization.betaStartedAt) foot2.appendChild(el("span", "soon", "Beta used"));
       else if (e.plan === "professional" || e.plan === "enterprise") foot2.appendChild(el("span", "soon", "Not needed"));
-      else {
-        var lab = el("label", "check"); var cb = document.createElement("input"); cb.type = "checkbox"; cb.id = "betaTerms";
-        lab.appendChild(cb); lab.appendChild(document.createTextNode(" I accept the Beta terms: it's a pre-release service, AI output is a draft a qualified person must review, and after " + s.beta.days + " days the account moves to Free."));
-        foot2.appendChild(lab);
-        var b = el("button", null, "Start Beta"); b.type = "button"; b.style.marginTop = "10px";
-        b.addEventListener("click", startBeta); foot2.appendChild(b);
-      }
+      else if (s.membership && s.membership.role !== "admin") foot2.appendChild(el("span", "soon", "Your administrator starts it"));
+      else { var go = el("a", "button", "Start the Beta"); go.href = "/beta/agreement.html"; foot2.appendChild(go); }
       beta.appendChild(foot2);
       $("plans").insertBefore(beta, $("plans").firstChild);
     }
     async function load() {
       try { state = await A.call("/api/me/plan"); render(); }
       catch (e) { A.show($("pageError"), "error", e.message); }
-    }
-    async function startBeta(ev) {
-      A.clear($("betaMsg"));
-      if (!$("betaTerms").checked) return A.show($("betaMsg"), "error", "Tick the box to accept the Beta terms first.");
-      ev.target.disabled = true;
-      try { await A.call("/api/me/beta", "POST", { acceptedTerms: state.beta.termsVersion }); await load(); A.show($("betaMsg"), "ok", "Beta started. Next: verify your identity so you can work on real records."); $("identityBox").scrollIntoView({ behavior: "smooth" }); }
-      catch (e) { A.show($("betaMsg"), "error", e.message); ev.target.disabled = false; }
     }
     $("verifyBtn").addEventListener("click", async function () {
       A.clear($("identityMsg")); this.disabled = true;
