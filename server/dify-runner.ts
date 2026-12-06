@@ -20,6 +20,29 @@ async function refreshConfig() {
 }
 const base = () => cfg.url;
 const key = () => cfg.key;
+// Dify's API serves a limited number of connections at once, and a flow step holds one while the
+// stream runs. Every call goes through this gate (a few at a time) with a time limit, and a dropped
+// connection is retried a couple of times before the run is marked failed.
+const MAX_CONCURRENT = Math.max(1, Number(process.env.DIFY_MAX_CONCURRENT ?? 4));
+let active = 0;
+const waiters: (() => void)[] = [];
+async function gate<T>(work: () => Promise<T>): Promise<T> {
+  if (active >= MAX_CONCURRENT) await new Promise<void>(resolve => waiters.push(resolve));
+  active++;
+  try { return await work(); } finally { active--; waiters.shift()?.(); }
+}
+const TRANSIENT = /fetch failed|timed? ?out|aborted|ECONN|socket|EPIPE|network|terminated|UND_ERR/i;
+export const isTransient = (message?: string) => Boolean(message && TRANSIENT.test(message));
+async function difyFetch(path: string, init: RequestInit, timeoutMs: number): Promise<Response> {
+  let last: unknown;
+  for (let attempt = 0; attempt < 3; attempt++) {
+    try { return await fetch(`${base()}${path}`, { ...init, signal: AbortSignal.timeout(timeoutMs) }); }
+    catch (error) { last = error; if (!isTransient((error as Error).message) && (error as Error).name !== "TimeoutError") throw error; await new Promise(r => setTimeout(r, 1500 * (attempt + 1))); }
+  }
+  throw last;
+}
+const authJson = () => ({ authorization: `Bearer ${key()}`, "content-type": "application/json" });
+
 export async function difyConfiguredAsync() { await refreshConfig(); return Boolean(cfg.url && cfg.key); }
 export const difyConfigured = () => Boolean(cfg.url && cfg.key);
 
@@ -106,7 +129,9 @@ async function ensureDifyGrant(auditId: string) {
 const queues = new Map<string, Promise<unknown>>();
 function serial<T>(id: string, work: () => Promise<T>): Promise<T> {
   const next = (queues.get(id) ?? Promise.resolve()).catch(() => undefined).then(work);
-  queues.set(id, next.finally(() => { if (queues.get(id) === next) queues.delete(id); }));
+  // The stored copy is only for ordering; its rejection is handled by the caller of next.
+  const tracked: Promise<unknown> = next.catch(() => undefined).finally(() => { if (queues.get(id) === tracked) queues.delete(id); });
+  queues.set(id, tracked);
   return next;
 }
 
@@ -126,8 +151,10 @@ async function startUnlocked(auditId: string, ref: { caseId?: string; observatio
     const now = new Date().toISOString();
     const run: DifyRun = { id, auditId, caseId: ref.caseId, observationId: ref.observationId, status: "running", startedAt: now, updatedAt: now, log: [{ at: now, event: "start_requested", detail: reason }] };
     try {
-      const res = await fetch(`${base()}/v1/workflows/run`, { method: "POST", headers: { authorization: `Bearer ${key()}`, "content-type": "application/json" }, body: JSON.stringify({ inputs: { auditId, caseId: ref.caseId ?? "", observationId: ref.observationId ?? "" }, response_mode: "streaming", user: USER }) });
-      await readStream(res, run);
+      await gate(async () => {
+        const res = await difyFetch("/v1/workflows/run", { method: "POST", headers: authJson(), body: JSON.stringify({ inputs: { auditId, caseId: ref.caseId ?? "", observationId: ref.observationId ?? "" }, response_mode: "streaming", user: USER }) }, 180_000);
+        await readStream(res, run);
+      });
     } catch (error) { run.status = "failed"; run.error = (error as Error).message; }
     await saveRun(run, existing?.revision ?? 0, run.status === "waiting" ? "waiting" : run.status);
     if (run.status === "waiting" && run.caseId) await advanceUnlocked(auditId, id);
@@ -152,15 +179,18 @@ async function advanceUnlocked(auditId: string, caseId: string) {
     const envelope = await loadRun(auditId, caseId);
     if (!envelope) return null;
     const run = { ...envelope.payload };
-    if (run.status === "finished" && (run.restarts ?? 0) < 2 && (await currentGroup(auditId, caseId)) !== "done") {
+    const restartable = (run.restarts ?? 0) < 3 && ((run.status === "finished" && (await currentGroup(auditId, caseId)) !== "done") || (run.status === "failed" && isTransient(run.error)));
+    if (restartable) {
       // The flow ended on a branch that no longer fits the case (a decision changed later): run it again.
       const restarts = (run.restarts ?? 0) + 1;
       await saveRun({ ...run, status: "failed", error: "Restarted: the case changed after the flow chose its path." }, envelope.revision, "superseded");
       const fresh = await loadRun(auditId, caseId);
       const next: DifyRun = { id: caseId, auditId, caseId, status: "running", restarts, startedAt: new Date().toISOString(), updatedAt: new Date().toISOString(), log: [] };
       try {
-        const res = await fetch(`${base()}/v1/workflows/run`, { method: "POST", headers: { authorization: `Bearer ${key()}`, "content-type": "application/json" }, body: JSON.stringify({ inputs: { auditId, caseId, observationId: "" }, response_mode: "streaming", user: USER }) });
-        await readStream(res, next);
+        await gate(async () => {
+          const res = await difyFetch("/v1/workflows/run", { method: "POST", headers: authJson(), body: JSON.stringify({ inputs: { auditId, caseId, observationId: "" }, response_mode: "streaming", user: USER }) }, 180_000);
+          await readStream(res, next);
+        });
       } catch (error) { next.status = "failed"; next.error = (error as Error).message; }
       await saveRun(next, fresh!.revision, "restarted");
       continue;
@@ -168,14 +198,19 @@ async function advanceUnlocked(auditId: string, caseId: string) {
     if (run.status !== "waiting" || !run.formToken || !run.runId) return run;
     const group = await currentGroup(auditId, caseId);
     if (group === run.waitingFor) return run; // still that stage's turn
-    const submit = await fetch(`${base()}/v1/form/human_input/${encodeURIComponent(run.formToken)}`, { method: "POST", headers: { authorization: `Bearer ${key()}`, "content-type": "application/json" }, body: JSON.stringify({ action: "continue", inputs: {}, user: USER }) });
-    if (!submit.ok) { run.status = "failed"; run.error = `Resuming the flow failed: ${submit.status} ${(await submit.text().catch(() => "")).slice(0, 200)}`; await saveRun(run, envelope.revision, "failed"); return run; }
     const released = run.waitingFor;
-    run.status = "running";
     try {
-      const events = await fetch(`${base()}/v1/workflow/${encodeURIComponent(run.runId)}/events?user=${USER}&include_state_snapshot=false`, { headers: { authorization: `Bearer ${key()}` } });
-      await readStream(events, run);
-    } catch (error) { run.status = "failed"; run.error = (error as Error).message; }
+      await gate(async () => {
+        const submit = await difyFetch(`/v1/form/human_input/${encodeURIComponent(run.formToken!)}`, { method: "POST", headers: authJson(), body: JSON.stringify({ action: "continue", inputs: {}, user: USER }) }, 30_000);
+        if (!submit.ok) throw new Error(`Resuming the flow failed: ${submit.status} ${(await submit.text().catch(() => "")).slice(0, 200)}`);
+        run.status = "running";
+        const events = await difyFetch(`/v1/workflow/${encodeURIComponent(run.runId!)}/events?user=${USER}&include_state_snapshot=false`, { headers: { authorization: `Bearer ${key()}` } }, 180_000);
+        await readStream(events, run);
+      });
+    } catch (error) {
+      if ((run.status as string) !== "running") { run.error = (error as Error).message; if (isTransient(run.error)) return run; run.status = "failed"; await saveRun(run, envelope.revision, "failed"); return run; }
+      run.status = "failed"; run.error = (error as Error).message;
+    }
     await saveRun(run, envelope.revision, (run.status as string) === "waiting" ? `released_${released}` : run.status);
   }
   return null;
@@ -296,16 +331,26 @@ export async function sweepFlowsOnce(): Promise<{ checked: number; nudged: numbe
     for (const a of (await listAudits()) as any[]) {
       const auditId = a.auditId ?? a.id;
       if (!auditId) continue;
-      for (const r of await listDomainRecords<DifyRun>(RECORD, auditId)) {
-        if (!r.caseId || r.status === "running" || r.status === "failed") continue;
-        if (r.status === "finished" && (r.restarts ?? 0) >= 2) continue;
+      const runs = await listDomainRecords<DifyRun>(RECORD, auditId);
+      for (const r of runs) {
+        if (!r.caseId || r.status === "running") continue;
+        if ((r.restarts ?? 0) >= 3 && r.status !== "waiting") continue;
+        if (r.status === "failed" && !isTransient(r.error)) continue;
         checked++;
         const group = await currentGroup(auditId, r.caseId).catch(() => null);
         if (!group) continue;
-        const inStep = r.status === "finished" ? group === "done" : r.waitingFor === group;
+        const inStep = r.status === "finished" ? group === "done" : r.status === "waiting" ? r.waitingFor === group : false;
         if (inStep) continue;
         nudged++;
         await advanceCaseFlow(auditId, r.caseId);
+      }
+      // An open case with no flow at all (its start or link was lost): start one.
+      const { PART21_CASE_RECORD } = await import("./part21-case");
+      const withRun = new Set(runs.map(r => r.caseId).filter(Boolean));
+      for (const c of await listDomainRecords<any>(PART21_CASE_RECORD, auditId)) {
+        if (c.closure || withRun.has(c.caseId)) continue;
+        checked++; nudged++;
+        await startCaseFlow(auditId, { caseId: c.caseId }, "flow missing: started by the sweep");
       }
     }
   } finally { sweeping = false; }
