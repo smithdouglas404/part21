@@ -1,6 +1,8 @@
 import { describe, expect, it, vi } from "vitest";
 
-const db = vi.hoisted(() => ({ query: vi.fn() }));
+const db = vi.hoisted(() => { process.env.DATABASE_URL ??= "mysql://unit-test@localhost/unit"; return { query: vi.fn() }; });
+vi.mock("./runtime-settings", () => ({ getRuntimeSetting: async () => 2 }));
+
 vi.mock("mysql2/promise", () => ({ createPool: () => ({ query: db.query }) }));
 
 import { buildPrecedentPacket, precedentAuditScope } from "./precedent";

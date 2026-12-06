@@ -50,8 +50,9 @@ export async function getRuntimeSetting(key: RuntimeSettingKey): Promise<number>
   if (!def) throw new Error(`Unknown setting ${key}.`);
   const hit = cache.get(key);
   if (hit && Date.now() - hit.at < TTL_MS) return hit.value;
-  // Without a database (unit tests) there is nothing an administrator could have changed.
-  if (!process.env.DATABASE_URL) return def.initial;
+  // Unit tests run without a database, so nothing could have been changed there. Anywhere else a
+  // missing database is an error, not a reason to use the starting value.
+  if (!process.env.DATABASE_URL && process.env.VITEST) return def.initial;
   const stored = await getSetting<number>(PREFIX + key);
   const value = typeof stored === "number" && Number.isFinite(stored) ? stored : def.initial;
   cache.set(key, { value, at: Date.now() });

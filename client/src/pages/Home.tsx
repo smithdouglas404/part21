@@ -207,6 +207,7 @@ function AuthenticatedHome({
               My name &amp; role
             </button>
             <a role="menuitem" href="/org/setup.html">My organization</a>
+            <a role="menuitem" href="/why.html">What sets us apart</a>
             <a role="menuitem" href="/me/plan.html">Plan &amp; identity</a>
             <a role="menuitem" href="/me/ai-keys.html">My AI keys &amp; usage</a>
             <button

@@ -355,7 +355,7 @@ export async function identityOverview() {
 export async function signInGate(principalId: string, ip: string | null): Promise<{ ok: true; sessionMs: number | null } | { ok: false; reason: string }> {
   const policy = await getAccessPolicy();
   const country = countryOf(ip);
-  await logAccess(principalId, "sign_in", country, ip ? `ip ${ip.replace(/\d+$/, "x")}` : null).catch(() => undefined);
+  await logAccess(principalId, "sign_in", country, ip ? `ip ${ip.replace(/\d+$/, "x")}` : null);
   const sessionMs = policy.set ? policy.sessionHours * 3_600_000 : null;
   if (policy.enforcement !== "on") return { ok: true, sessionMs };
   const where = countryAllowed(policy, country);

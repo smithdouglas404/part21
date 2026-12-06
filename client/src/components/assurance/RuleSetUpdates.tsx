@@ -32,6 +32,17 @@ export function RuleSetUpdates() {
       {error && <ErrorNotice error={error} />}
       {data && (
         <div className="rs-body">
+          {data.watch?.alert && (
+            <div className="rs-alert" role="status">
+              <strong>New since the daily check on {new Date(data.watch.alert.raisedAt).toLocaleDateString()}:</strong>
+              <ul>
+                {data.watch.alert.newSections.map((s: any) => <li key={s.section + s.amendedOn}>{s.name}, amended {s.amendedOn}</li>)}
+                {data.watch.alert.newDocuments.map((d: any) => <li key={d.url}><a href={d.url} target="_blank" rel="noreferrer">{d.title}</a> ({d.type}, {d.published})</li>)}
+              </ul>
+              <button type="button" className="ghost-button" onClick={async () => { await request("/api/rulesets/watch/dismiss", {}); await check(); }}>Mark as reviewed</button>
+            </div>
+          )}
+          <p className="cw-muted">The app checks eCFR and the Federal Register every day{data.watch?.lastCheckedAt ? `; last checked ${new Date(data.watch.lastCheckedAt).toLocaleString()}` : ""}.{data.watch?.lastError ? ` Last problem: ${data.watch.lastError}` : ""}</p>
           <p>In force now: <strong>{data.current.id}</strong> (rule engine {data.current.engine}{data.current.regulation ? `, eCFR as of ${data.current.regulation.sourceAsOf}` : ", no eCFR snapshot ingested"}).</p>
           <h4>Regulation</h4>
           {up.regulation.error ? <p className="rs-warn">{up.regulation.error}</p> : up.regulation.changedSections.length ? (

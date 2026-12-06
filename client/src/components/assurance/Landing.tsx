@@ -374,6 +374,7 @@ export function Landing({
           <span>Part 21 Assurance OS</span>
         </a>
         <nav aria-label="Page sections">
+          <a href="/why.html">What sets us apart</a>
           <a href="#proof">What you can check</a>
           <a href="#plans">Plans</a>
           <a href="#why">Why it exists</a>
@@ -432,7 +433,7 @@ export function Landing({
 
         <section className="lp-proof" id="proof" aria-labelledby="lp-proof-title">
           <h2 id="lp-proof-title">What you can check for yourself</h2>
-          <p className="lp-proof-lede">Claims a quality manager or NRC inspector can verify in the app, not take on trust.</p>
+          <p className="lp-proof-lede">Claims a quality manager or NRC inspector can verify in the app, not take on trust. <a href="/why.html">See the full list of what sets us apart.</a></p>
           <ul>
             {PROOFS.map(item => (
               <li key={item.claim}>

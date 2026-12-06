@@ -562,15 +562,27 @@ async function startServer() {
       const options: any = {};
       if (typeof req.query.asOf === "string" && req.query.asOf) options.asOf = req.query.asOf;
       if (typeof req.query.effectiveAt === "string" && req.query.effectiveAt) options.effectiveAt = req.query.effectiveAt;
-      const projection: any = await listAuditGraphProjection(auditId, options);
-      const { graphToNTriples } = await import("../ontology-rdf");
-      const body = graphToNTriples(auditId, projection);
+      const { graphToNTriples, casesToNTriples } = await import("../ontology-rdf");
+      const { listPart21Cases, getPart21Case } = await import("../part21-case");
+      // Case triples come from the case records; graph triples from the approved knowledge graph.
+      const listed = await listPart21Cases(auditId, principal);
+      const cases: any[] = [], schedules = new Map<string, any[]>();
+      for (const row of listed) {
+        const view: any = await getPart21Case(auditId, row.caseId, principal);
+        cases.push(view.facts);
+        schedules.set(row.caseId, (view.branches ?? []).filter((b: any) => b.triggerAt).map((b: any) => ({ id: b.id, label: b.label, citation: b.citation, dueAt: b.dueAt, status: b.status })));
+      }
+      let graph = "";
+      try { graph = graphToNTriples(auditId, await listAuditGraphProjection(auditId, options) as any); }
+      catch (error) {
+        const message = (error as Error)?.message ?? "";
+        if (/^Unknown audit/i.test(message)) return res.status(404).json({ ok: false, error: message });
+        if (!/human-approved configuration revision/i.test(message)) throw error;
+        graph = `# The knowledge graph isn't included: the ontology in force has no recorded human approval. A qualified configuration reviewer approves an ontology revision under Admin → Configuration.\n`;
+      }
+      const body = graph + casesToNTriples(auditId, cases, schedules);
       res.type(req.query.format === "ttl" ? "text/turtle" : "application/n-triples").set("Content-Disposition", `inline; filename="part21-graph-${auditId}.${req.query.format === "ttl" ? "ttl" : "nt"}"`).send(body);
-    } catch (error) {
-      if (/^Unknown audit/i.test((error as Error)?.message ?? "")) return res.status(404).json({ ok: false, error: (error as Error).message });
-      if (/human-approved configuration revision/i.test((error as Error)?.message ?? "")) return res.status(409).json({ ok: false, error: "The knowledge graph can't be read until the ontology in force has a recorded human approval. To fix: a qualified configuration reviewer approves an ontology revision under Admin → Configuration (the 0.2.0 update is ready to propose under Ontology and RDF)." });
-      aiError(res, error);
-    }
+    } catch (error) { aiError(res, error); }
   });
   // Rule-set versions: what each case is judged under, what changed upstream, and moving open cases.
   app.get("/api/rulesets", async (_req, res) => {
@@ -578,6 +590,12 @@ async function startServer() {
   });
   app.get("/api/rulesets/updates", async (_req, res) => {
     try { const principal = currentPrincipal(); const { impactAnalysis } = await import("../ruleset"); res.json({ ok: true, ...(await impactAnalysis(principal)) }); } catch (error) { aiError(res, error); }
+  });
+  app.post("/api/rulesets/watch/dismiss", async (_req, res) => {
+    try { const principal = requireWritePrincipal(); requireAdministrator(principal); const { dismissRuleWatchAlert } = await import("../ruleset"); res.json({ ok: true, watch: await dismissRuleWatchAlert(principal.actor) }); } catch (error) { aiError(res, error); }
+  });
+  app.post("/api/rulesets/watch/run", async (_req, res) => {
+    try { const principal = requireWritePrincipal(); requireAdministrator(principal); const { runRuleWatch } = await import("../ruleset"); res.json({ ok: true, watch: await runRuleWatch(principal.actor) }); } catch (error) { aiError(res, error); }
   });
   app.post("/api/rulesets/move", async (req, res) => {
     try {
@@ -1979,6 +1997,7 @@ async function startServer() {
   registerNasikoRoutes(app);
   (await import("../tenancy-routes")).registerTenancyRoutes(app);
   (await import("../identity-routes")).registerIdentityRoutes(app);
+  (await import("../ruleset")).startRuleWatch();
   // tRPC API
   app.use(
     "/api/trpc",

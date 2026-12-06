@@ -143,3 +143,63 @@ export function graphToNTriples(auditId: string, projection: { nodes: Node[]; ed
   }
   return lines.join("\n") + "\n";
 }
+
+/**
+ * Part 21 cases as triples, typed by the ontology 0.2.0 classes: the case, its evaluation and
+ * determination, interim report, notifications, statutory deadlines (with their citations) and the
+ * rule sets it was opened, judged and closed under. Built from the case records themselves, so it
+ * works whether or not the knowledge graph has been populated.
+ */
+export function casesToNTriples(auditId: string, cases: any[], schedules: Map<string, { id: string; label: string; citation?: string; dueAt: string | null; status: string }[]>): string {
+  const base = `urn:part21-assurance:audit:${local(auditId)}:`;
+  const iri = (id: string) => `<${base}${local(id)}>`;
+  const P = (p: string) => `<${ONT}${p}>`;
+  const lines: string[] = [];
+  const t = (s: string, p: string, o: string) => lines.push(`${s} ${p} ${o} .`);
+  const lit = (v: unknown) => literal(v) ?? `"${esc(String(v))}"`;
+  const type = `<${RDF}type>`;
+  for (const c of cases) {
+    const cs = iri(`case/${c.caseId}`);
+    t(cs, type, P("Part21Case"));
+    t(cs, `<${RDFS}label>`, lit(c.title ?? c.caseId));
+    t(cs, P("prop_identifier"), lit(c.caseId));
+    if (c.discovery?.documentedAt) t(cs, P("prop_openedAt"), lit(c.discovery.documentedAt));
+    if (c.closure?.closedAt) t(cs, P("prop_closedAt"), lit(c.closure.closedAt));
+    t(cs, P("prop_status"), lit(c.closure ? "closed" : "open"));
+    if (c.findingId) t(cs, P("raisedFrom"), iri(c.findingId));
+    const dev = iri(`deviation/${c.caseId}`);
+    t(cs, P("concernsDeviation"), dev); t(dev, type, P("Deviation"));
+    if (c.discovery?.documentedAt) t(dev, P("prop_documentedAt"), lit(c.discovery.documentedAt));
+    if (c.evaluation) {
+      const ev = iri(`evaluation/${c.caseId}`);
+      t(cs, P("evaluatedIn"), ev); t(ev, type, P("Evaluation"));
+      if (c.evaluation.completedAt) t(ev, P("prop_completedAt"), lit(c.evaluation.completedAt));
+      if (c.evaluation.outcome) t(ev, P("prop_outcome"), lit(c.evaluation.outcome));
+      if (c.evaluation.decisionId) {
+        const d = iri(`determination/${c.evaluation.decisionId}`);
+        t(cs, P("decidedBy"), d); t(d, type, P("Determination")); t(d, P("prop_outcome"), lit(c.evaluation.outcome));
+        if (c.evaluation.reviewerPersonId) t(d, P("signedBy"), iri(`person/${c.evaluation.reviewerPersonId}`));
+        if (c.evaluation.outcome === "reportable") { const df = iri(`defect/${c.caseId}`); t(d, P("identifiesDefect"), df); t(df, type, P("Defect")); }
+      }
+    }
+    if (c.interim?.issuedAt) { const ir = iri(`interim/${c.caseId}`); t(cs, P("hasInterimReport"), ir); t(ir, type, P("InterimReport")); t(ir, P("prop_issuedAt"), lit(c.interim.issuedAt)); }
+    for (const [i, tr] of (c.transmissions ?? []).entries()) {
+      const n = iri(`notification/${c.caseId}/${i}`);
+      t(cs, P("reportedTo"), n); t(n, type, P("NrcNotification")); t(n, P("prop_notificationType"), lit(tr.branch)); t(n, P("prop_transmittedAt"), lit(tr.transmittedAt));
+    }
+    if (c.supplier?.notifiedAt) { const pn = iri(`purchaser-notice/${c.caseId}`); t(cs, P("notifiedPurchaser"), pn); t(pn, type, P("PurchaserNotification")); t(pn, P("prop_notifiedAt"), lit(c.supplier.notifiedAt)); }
+    for (const d of schedules.get(c.caseId) ?? []) {
+      const dl = iri(`deadline/${c.caseId}/${d.id}`);
+      t(cs, P("hasDeadline"), dl); t(dl, type, P("Deadline")); t(dl, `<${RDFS}label>`, lit(d.label)); t(dl, P("prop_status"), lit(d.status));
+      if (d.citation) t(dl, P("prop_citation"), lit(d.citation));
+      if (d.dueAt) t(dl, P("prop_dueAt"), lit(d.dueAt));
+    }
+    for (const [rel, ref] of [["openedUnder", c.ruleSet?.atOpen], ["judgedUnder", c.ruleSet?.inForce], ["closedUnder", c.ruleSet?.atClose]] as const) {
+      if (!ref?.id) continue;
+      const rs = `<urn:part21-assurance:ruleset:${local(ref.id)}>`;
+      t(cs, P(rel), rs); t(rs, type, P("RuleSetVersion")); t(rs, P("prop_sha256"), lit(ref.sha256)); t(rs, P("prop_engine"), lit(ref.engine));
+      if (ref.regulation?.snapshotId) { const sn = `<urn:part21-assurance:ecfr-snapshot:${local(ref.regulation.snapshotId)}>`; t(rs, P("includesSnapshot"), sn); t(sn, type, P("RegulatorySnapshot")); t(sn, P("prop_sourceAsOf"), lit(ref.regulation.sourceAsOf)); }
+    }
+  }
+  return lines.join("\n") + (lines.length ? "\n" : "");
+}

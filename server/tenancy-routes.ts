@@ -51,6 +51,14 @@ async function onboarding(p: AssurancePrincipal, orgId: string) {
 }
 
 export function registerTenancyRoutes(app: Express) {
+  app.get("/public/differentiators.json", async (_req, res) => {
+    try {
+      const fs = await import("node:fs"); const path = await import("node:path");
+      const file = [path.resolve(process.cwd(), "content/differentiators.v1.json")].find(f => fs.existsSync(f));
+      if (!file) throw new Error("content/differentiators.v1.json is missing from this build.");
+      res.set("Cache-Control", "no-store").type("application/json").send(fs.readFileSync(file, "utf8"));
+    } catch (error) { fail(res, error); }
+  });
   app.get("/public/beta-agreement.json", (_req, res) => {
     try { res.set("Cache-Control", "no-store").json({ ok: true, agreement: currentAgreement() }); } catch (error) { fail(res, error); }
   });

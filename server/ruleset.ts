@@ -57,7 +57,7 @@ function build(components: RuleSetComponent[], regulation: RuleSetRef["regulatio
 }
 
 async function latestPart21Snapshot() {
-  const snapshots = await listSourceSnapshots(PART21_SOURCE).catch(() => []);
+  const snapshots = await listSourceSnapshots(PART21_SOURCE);
   const latest = [...snapshots].sort((a, b) => String(b.sourceAsOf).localeCompare(String(a.sourceAsOf)))[0];
   return latest ? { snapshotId: latest.id, sourceAsOf: latest.sourceAsOf, latestAmendedOn: latest.latestAmendedOn ?? null } : null;
 }
@@ -191,7 +191,7 @@ export async function impactAnalysis(principal: AssurancePrincipal, target?: Rul
   const openCases: any[] = [], closedCases: any[] = [];
   const changedSections = new Set(upstream.regulation.changedSections.map(s => s.section));
   for (const auditId of auditIds) {
-    const rows = await listDomainRecords<any>("part21_case", auditId).catch(() => []);
+    const rows = await listDomainRecords<any>("part21_case", auditId);
     for (const row of rows) {
       const rs: CaseRuleSet | undefined = row.ruleSet;
       if (row.closure) { closedCases.push({ auditId, caseId: row.caseId, title: row.title, keeps: rs?.atClose?.id ?? "not recorded (closed before versioning)" }); continue; }
@@ -209,7 +209,9 @@ export async function impactAnalysis(principal: AssurancePrincipal, target?: Rul
       });
     }
   }
+  const watch = await ruleWatchState();
   return {
+    watch: { lastCheckedAt: watch.lastCheckedAt, alert: watch.alert, lastError: watch.lastError },
     current: { id: current.id, components: current.components, regulation: current.regulation, engine: current.engine },
     proposed: { id: proposed.ruleSet.id, components: proposed.ruleSet.components, pendingDrafts: proposed.drafts, sameAsCurrent: proposed.ruleSet.id === current.id },
     upstream,
@@ -243,4 +245,48 @@ export async function moveOpenCases(input: { auditId: string; caseIds: string[];
     results.push({ caseId, moved: true, detail: `Moved from ${from ?? "unrecorded"} to ${target.id}.` });
   }
   return { target: target.id, results };
+}
+
+// ── daily watch ──────────────────────────────────────────────────────────────
+// Once a day (and at start-up) the app checks eCFR and the Federal Register. Anything new since the
+// last check becomes an alert on Admin → Rule-set updates and in check_rule_updates. Nothing is applied.
+export type RuleWatchState = { lastCheckedAt: string | null; seenDocumentUrls: string[]; seenSections: string[]; alert: { raisedAt: string; newDocuments: UpstreamCheck["federalRegister"]["documents"]; newSections: UpstreamCheck["regulation"]["changedSections"] } | null; lastError: string | null };
+const WATCH_KEY = "ruleset.watch";
+export async function ruleWatchState(): Promise<RuleWatchState> {
+  const { getSetting } = await import("./ai-accounts");
+  return (await getSetting<RuleWatchState>(WATCH_KEY)) ?? { lastCheckedAt: null, seenDocumentUrls: [], seenSections: [], alert: null, lastError: null };
+}
+export async function runRuleWatch(actor = "system: daily rule watch") {
+  const { setSetting } = await import("./ai-accounts");
+  const state = await ruleWatchState();
+  const check = await checkUpstream();
+  const errors = [check.regulation.error, check.federalRegister.error].filter(Boolean) as string[];
+  const firstRun = state.lastCheckedAt === null;
+  const newDocuments = check.federalRegister.error ? [] : check.federalRegister.documents.filter(d => !state.seenDocumentUrls.includes(d.url));
+  const sectionKey = (s: { section: string; amendedOn: string }) => `${s.section}@${s.amendedOn}`;
+  const newSections = check.regulation.error ? [] : check.regulation.changedSections.filter(s => !state.seenSections.includes(sectionKey(s)));
+  const next: RuleWatchState = {
+    lastCheckedAt: check.checkedAt,
+    seenDocumentUrls: [...new Set([...state.seenDocumentUrls, ...check.federalRegister.documents.map(d => d.url)])].slice(-500),
+    seenSections: [...new Set([...state.seenSections, ...check.regulation.changedSections.map(sectionKey)])].slice(-500),
+    // The first run only learns what already exists; later runs raise what is new.
+    alert: !firstRun && (newDocuments.length || newSections.length) ? { raisedAt: check.checkedAt, newDocuments, newSections } : state.alert,
+    lastError: errors.length ? errors.join(" ") : null,
+  };
+  await setSetting(WATCH_KEY, next, actor);
+  return next;
+}
+export async function dismissRuleWatchAlert(actor: string) {
+  const { setSetting } = await import("./ai-accounts");
+  const state = await ruleWatchState();
+  await setSetting(WATCH_KEY, { ...state, alert: null }, actor);
+  return { ...state, alert: null };
+}
+let watchTimer: NodeJS.Timeout | null = null;
+export function startRuleWatch() {
+  if (watchTimer || !process.env.DATABASE_URL) return;
+  const run = () => runRuleWatch().then(s => { if (s.alert) console.log(`[rule-watch] new: ${s.alert.newDocuments.length} Federal Register document(s), ${s.alert.newSections.length} amended section(s)`); if (s.lastError) console.warn(`[rule-watch] ${s.lastError}`); }).catch(error => console.error("[rule-watch] check failed:", error instanceof Error ? error.message : error));
+  setTimeout(run, 60_000);
+  watchTimer = setInterval(run, 24 * 3_600_000);
+  watchTimer.unref();
 }

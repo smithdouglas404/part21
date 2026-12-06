@@ -1,0 +1,44 @@
+{
+  "version": "2026-12-06",
+  "title": "What sets Part 21 Assurance OS apart",
+  "lead": "Every capability below is in the product today and can be checked in the app. Together they answer the question an inspector asks: who decided this, on what evidence, under which rule, and what did they know at the time?",
+  "groups": [
+    {
+      "name": "Decisions you can defend",
+      "items": [
+        { "title": "Citations checked against the regulation's own text", "body": "Every 10 CFR citation in a draft is resolved against the eCFR text the app holds for that date. One that doesn't resolve is flagged before anyone relies on it.", "check": "Open a finding and follow a citation to the quoted paragraph and its eCFR date." },
+        { "title": "AI can't decide, approve or sign", "body": "Reportability calls, sign-offs and NRC notices are refused for any AI agent or integration in the server code. The person who proposes a determination can't also approve it.", "check": "Every decision record names the qualified person who made it." },
+        { "title": "Statutory clocks computed from facts", "body": "The 60-day, 2-day, 30-day and 5-working-day deadlines are computed by the case engine from recorded facts, each tied to its paragraph of 10 CFR 21.21, on the business calendar your organization approved. The AI never computes a deadline.", "check": "Each clock shows its trigger fact, its citation and the calendar it used." },
+        { "title": "A record of what was known, on any date", "body": "The knowledge graph keeps when each fact was true and when it was recorded, with append-only revisions, so you can show exactly what the team knew when a call was made.", "check": "Pick an earlier date on the knowledge graph." },
+        { "title": "Rules are versioned, and closed work keeps its version", "body": "Each case records the rule set it was opened under, the one it is judged under now and the one it closed under. Closed cases never change; open ones move only when a qualified person reviews the impact and chooses to move them.", "check": "Each case shows its rule set at opening, now and at closing." }
+      ]
+    },
+    {
+      "name": "Staying current",
+      "items": [
+        { "title": "Regulatory change watch", "body": "The app checks eCFR for amended Part 21 sections and the Federal Register for new rules and proposed rules, and shows what each pending change would mean for every case in progress. An agent can run the same check; only a person can apply it.", "check": "Admin → Rule-set updates → Check for updates." },
+        { "title": "A versioned Part 21 ontology", "body": "Deviation, defect, basic component, commercial-grade dedication, notifications, deadlines and rule-set versions are first-class concepts, approved by a qualified reviewer before they take effect, and exportable as OWL and RDF triples.", "check": "Admin → Ontology and RDF." }
+      ]
+    },
+    {
+      "name": "AI you control and can account for",
+      "items": [
+        { "title": "Your own AI keys, the cost of every call", "body": "People or the organization bring their own model keys. Every call records who made it, which model answered, the tokens used and what it cost.", "check": "My AI keys & usage." },
+        { "title": "Tunable cost and behaviour, with reasons", "body": "Token caps, prompt sizes and other engineering limits are settings an administrator changes with a reason, kept in a history. None of them decides compliance.", "check": "Admin → Engineering settings." },
+        { "title": "Every AI answer traced and checked", "body": "Answers are grounded in the pinned regulation, the knowledge base and the audit's own graph, checked for unsupported citations and numbers, recorded as traces and verified by a person with a Part 21 role.", "check": "Every AI answer shows its sources and verification status." },
+        { "title": "A governed library of reusable skills", "body": "Agent methods come from a skills hub where every version is scanned and approved by a person before use, reachable by any agent over MCP.", "check": "Each skill shows its version, who approved it and when." },
+        { "title": "Agents governed at the gateway", "body": "Agents reach the app's tools through a gateway that allows, asks or blocks each one, using a read-only credential, so an agent can look things up but can't change a record.", "check": "The agent's tool rules in Nasiko." }
+      ]
+    },
+    {
+      "name": "Who is in, and where your data lives",
+      "items": [
+        { "title": "Two-step sign-in for everyone", "body": "Every sign-in needs a code from an authenticator app, on every plan. Recovery codes work once; administrators can reset a lost phone.", "check": "Sign in." },
+        { "title": "A verified person behind every decision", "body": "Before working on real records, each person verifies their identity with a photo ID and a live selfie and is screened against sanctions lists. Only the result is kept.", "check": "Plan & identity." },
+        { "title": "Control where people work from", "body": "Administrators allow or block countries, block VPNs and hosting networks, set how often people re-verify and how long a sign-in lasts.", "check": "Access policy & plans." },
+        { "title": "Your organization's own space", "body": "Each organization has its own audits, cases, evidence and slice of the knowledge graph, its own administrators and people, on shared infrastructure. Members never see another organization's data. Enterprise customers can also run a dedicated deployment in their region or inside their own network.", "check": "My organization." },
+        { "title": "A Beta agreement that is actually read", "body": "The agreement is shown one section at a time; each must be read to the end and confirmed before signing. The signature, the text's fingerprint, the time and place are recorded.", "check": "My organization → Beta agreement → signed copy." }
+      ]
+    }
+  ]
+}

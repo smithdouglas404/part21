@@ -1,4 +1,7 @@
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
+// No connector tokens are stored and no Studio bridge is configured, so an unknown bearer token is refused (401),
+// rather than failing for want of a database (503).
+vi.mock("./domain-store", async (original) => ({ ...(await original<typeof import("./domain-store")>()), listDomainRecords: vi.fn(async () => []) }));
 import express from "express";
 import { createServer, request as httpRequest, type Server } from "node:http";
 import type { AddressInfo } from "node:net";

@@ -1,6 +1,6 @@
 ---
 name: part21-rule-update-validator
-description: Check for changes to 10 CFR Part 21 and to the Part 21 Assurance OS rule set, validate them, and brief a qualified person on the impact to open assessments before anyone applies them. Use when asked whether Part 21 changed, whether there are updates to apply, or on a scheduled weekly check.
+description: Check for changes to 10 CFR Part 21 and to the Part 21 Assurance OS rule set, validate them, and brief a qualified person on the impact to open assessments before anyone applies them. Use when asked whether Part 21 changed, whether there are updates to apply, or when the app's daily watch raises an alert (watch.alert in the result).
 ---
 
 # Part 21 rule-update validator

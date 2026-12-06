@@ -10,12 +10,9 @@ RUN apt-get update && apt-get install -y --no-install-recommends curl ca-certifi
 RUN curl -sL https://temporal.download/cli.sh | bash && cp /root/.temporalio/bin/temporal /usr/local/bin/temporal && chmod +x /usr/local/bin/temporal
 ENV NODE_ENV=production
 ENV PORT=3000
-# Sidecar mode is additive: Socra remains the upstream system and Part 21 routes
-# are exposed by this service without changing Socra's deployment or database.
-ENV STUDIO_GATEWAY_MODE=merged
-ENV STUDIO_UPSTREAM_BASE_URL=https://studio.innume.com
-ENV STUDIO_UPSTREAM_OPENAPI_URL=https://studio.innume.com/api/v1/openapi.json
-ENV STUDIO_BRIDGE_ACCESS=make_changes
+# Socra Studio sidecar settings (STUDIO_GATEWAY_MODE, STUDIO_UPSTREAM_BASE_URL,
+# STUDIO_UPSTREAM_OPENAPI_URL, STUDIO_BRIDGE_ACCESS) are deployment variables, set in
+# Railway, so a fork or a customer installation never calls another company's service.
 ENV TEMPORAL_NAMESPACE=default
 ENV TEMPORAL_TASK_QUEUE=part21-clocks
 ENV TEMPORAL_TLS=false

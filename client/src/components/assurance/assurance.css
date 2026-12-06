@@ -3321,3 +3321,6 @@
 .plan-banner.warn { background: #3a2a10; color: #f5d18a; }
 .plan-banner.info { background: #10283a; color: #bfe3f5; }
 .plan-banner a { color: inherit; font-weight: 600; text-decoration: underline; }
+
+.rs-alert { border: 1px solid #d9a441; background: rgba(217,164,65,.12); border-radius: 8px; padding: .75rem 1rem; margin: .75rem 0; }
+.rs-alert ul { margin: .4rem 0 .6rem; }

@@ -1,0 +1,41 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>What sets us apart · Part 21 Assurance OS</title>
+  <link rel="stylesheet" href="/admin/ai-pages.css" />
+  <style>
+    .why-group h2 { font-size: 19px; }
+    .why-item { padding: 14px 0; border-top: 1px solid #1f2f42; }
+    .why-item:first-of-type { border-top: 0; }
+    .why-item strong { font-size: 16px; }
+    .why-item p { margin: 6px 0 0; color: #c9d6e1; max-width: 72ch; }
+    .why-item .how { color: #8aa1b5; font-size: 13px; padding-left: 10px; border-left: 3px solid #d9a441; margin-top: 8px; }
+  </style>
+</head>
+<body>
+  <main>
+    <p class="brand">Part 21 Assurance OS</p>
+    <h1 id="title">What sets us apart</h1>
+    <p class="lead" id="lead"></p>
+    <div class="msg" id="pageError" role="alert"></div>
+    <div id="groups"></div>
+    <p class="row"><a class="button" href="/beta/agreement.html">Start the Beta</a><a href="/">Back</a></p>
+  </main>
+  <script>
+  (function () {
+    var $ = function (id) { return document.getElementById(id); };
+    function el(t, c, x) { var e = document.createElement(t); if (c) e.className = c; if (x != null) e.textContent = x; return e; }
+    fetch("/public/differentiators.json", { cache: "no-store" }).then(function (r) { return r.json(); }).then(function (d) {
+      $("title").textContent = d.title; $("lead").textContent = d.lead;
+      d.groups.forEach(function (g) {
+        var s = el("section", "why-group"); s.appendChild(el("h2", null, g.name));
+        g.items.forEach(function (i) { var w = el("div", "why-item"); w.appendChild(el("strong", null, i.title)); w.appendChild(el("p", null, i.body)); w.appendChild(el("p", "how", "How to check: " + i.check)); s.appendChild(w); });
+        $("groups").appendChild(s);
+      });
+    }).catch(function () { var e = $("pageError"); e.className = "msg error"; e.textContent = "This page couldn't load. Refresh to try again."; });
+  })();
+  </script>
+</body>
+</html>

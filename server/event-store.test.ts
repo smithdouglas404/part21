@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 
-const db = vi.hoisted(() => ({ query: vi.fn() }));
+const db = vi.hoisted(() => { process.env.DATABASE_URL ??= "mysql://unit-test@localhost/unit"; return { query: vi.fn() }; });
+
 vi.mock("mysql2/promise", () => ({ createPool: () => ({ query: db.query }) }));
 
 import { DEFAULT_EVENT_PAGE_SIZE, MAX_EVENT_OFFSET, MAX_EVENT_PAGE_SIZE, eventPageWindow, listAssuranceEvents } from "./event-store";
