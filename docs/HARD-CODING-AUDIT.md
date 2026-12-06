@@ -22,6 +22,28 @@ The question asked: is there any hard-coded data, any hard-coded parameter, any 
 | Case-tool directions fell back to the production URL | `server/part21-case-tools.ts` | Same risk: directions to another environment's address | Without the setting the directions name the screen only |
 | Muse app-wide sharing assumed a vendor address | `server/muse-settings.ts` | A missing setting silently pointed at a third-party service | Requires `MUSE_ADMIN_BASE_URL` explicitly (not set in production, so no change in behaviour) |
 
+## Update, 6 December 2026 (later the same day)
+
+**Settings that were missing now say what to do next.** A missing setting returns `code: SETUP_REQUIRED`, names the setting and lists the steps to fix it (where in Railway, what value, redeploy). The app's own address now comes from `PART21_PUBLIC_URL` when an administrator sets it (needed only for a custom domain), otherwise from `RAILWAY_PUBLIC_DOMAIN`, which Railway sets for each environment. A fork therefore always points at itself, never at production, and no address is written in the code.
+
+**The numbers that are not from Part 21 are now administrator settings** (Admin → Audit access, rule sets & settings → Engineering settings). Each shows its starting value, its allowed range, why it exists and where it belongs. A change needs a reason and is kept in a history (who, when, old value, new value, why).
+
+| Setting | Starting value | Belongs in |
+|---|---|---|
+| Longest AI answer | 1,200 tokens | App, per call. Nasiko's FinOps view tracks the resulting spend per agent. |
+| Ask again when an answer is shorter than | 120 words (0 turns it off) | App |
+| Longest voice-advisor answer | 700 tokens | App |
+| Regulation excerpts per question / length of each | 4 / 700 characters | App |
+| Similarity needed to show an earlier finding | 2 points | App |
+| Evidence: largest file, per audit, per person per day (MB and files) | 10 MB, 250 MB, 50 MB, 100 files | App, per tenant |
+| Restarts of a stuck Dify flow / stuck after | 5 / 10 minutes | App's Dify runner (Dify doesn't restart flows itself) |
+
+Why not Nasiko or Dify: Nasiko governs which tools and models an agent may use and tracks spend; it has a coarse per-person budget level but no per-call token cap, so the cap stays with the caller. Dify runs the case flow; the restart and stuck-flow rules are enforced by the app's runner around Dify, so they can't live inside Dify.
+
+Kept as code: workbook parser limits (25 MB, 600 rows), model-call retries (4, 30 s), the 12-character password minimum and the self-heal schedule choices. These are safety and security limits, not tuning.
+
+**New finding: a vendor address in the Dockerfile.** `STUDIO_UPSTREAM_BASE_URL` and `STUDIO_UPSTREAM_OPENAPI_URL` are set to `studio.innume.com` in the Dockerfile for the Socra Studio sidecar. They should move to Railway variables so a fork or a customer install doesn't call that service. Not changed today because the sidecar depends on them.
+
 ## Thresholds that come from 10 CFR Part 21 (kept)
 
 | Clock or gate | Value | Citation | Where |

@@ -118,6 +118,18 @@ It imports from public libraries:
 
 It sells premium items through Clerk Billing, and it is itself an MCP server, so Claude Code, Nasiko and Dify can search it and install from it. It lists 421 items today. Full documentation: `ai-exchange/docs/AI-EXCHANGE.md`.
 
+## 2a. Added on 6 December 2026
+
+**Two-step sign-in for everyone.** Password sign-in now needs a 6-digit code from an authenticator app every time. People set it up at their next sign-in (scan a QR code, enter a code, save 8 one-time recovery codes). A code can't be reused. An administrator can reset a lost phone under People. Sign-in through Clerk (Google, email code) requires an authenticator app as well, set in Clerk, and the app refuses a Clerk session that skipped the second step. For enterprises, single sign-on through their own identity provider (SAML or OIDC through Clerk) puts MFA under their existing policy.
+
+**Versioned rule sets, pinned to each case.** A rule set is the approved configuration revisions (method, policy, business calendar, regulatory baseline, ontology, authorization policy, audit profiles), the eCFR snapshot of Part 21 and the rule-engine version. Its id is a hash of those parts. Every case records the rule set it was opened under, the one it is judged under now and, at closure, the one it closed under. Closed cases never change. Deadlines are computed with the business calendar of the case's own rule set, so a new holiday calendar can't move a closed case's dates.
+
+**Update check with impact analysis.** Admin → Rule-set updates checks eCFR for Part 21 sections amended since the snapshot, lists the newest Federal Register rules and proposed rules touching Part 21, and lists configuration revisions waiting for approval. For each open case it shows what would change and which decided gates a reviewer should re-confirm. An administrator, QA lead or responsible officer then moves chosen open cases to the version in force, with a reason kept on each case. The same check is an MCP tool, `check_rule_updates`, that the Nasiko agent can call (read only), with a new skill, `part21-rule-update-validator`, telling it how to validate and brief. Agents can't approve a revision or move a case. Code updates still ship as reviewed releases through Railway: a validated application doesn't rewrite its own code.
+
+**Ontology 0.2.0.** Adds the Part 21 concepts the app now records (24 classes, 32 relationships): the case, deviation, failure to comply, defect, substantial safety hazard, basic component, commercial grade item, dedication, dedicating entity, procurement document, evaluation, interim report, determination, NRC and purchaser notifications, deadlines, sign-offs, eCFR snapshot and provision, rule-set version, governed skill and organizations. Nothing is removed, so the current graph stays valid. The four definitions the NRC's proposed rule revises carry a definition version. It is proposed as a draft and takes effect only when a qualified reviewer approves it. The ontology downloads as OWL/Turtle, and each audit's graph as RDF triples in which every relationship also carries its valid time and recorded time where they are known, so the temporal record survives export.
+
+**Temporal graph.** Yes: the knowledge graph is bitemporal. Each fact has the time it was true (valid time) and the time it was recorded (transaction time), with append-only revisions, so the graph can be read as it stood on any date. Separately, Temporal (the workflow engine) runs the statutory clocks.
+
 ## 3. Business value
 
 | For | Value | How the product delivers it |
