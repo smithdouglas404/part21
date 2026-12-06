@@ -7,6 +7,7 @@
  * restore one: it imports the copy over the same Dify app and publishes it.
  */
 import crypto from "node:crypto";
+import zlib from "node:zlib";
 import { decryptSecret, encryptSecret, getSetting, setSetting } from "./ai-accounts";
 // @ts-ignore: plain ES module shared with the browser sync script
 import { buildCaseFlow } from "../scripts/dify/case-flow.mjs";
@@ -80,11 +81,39 @@ async function consoleCall(method: string, path: string, body?: unknown): Promis
 export async function listBackups(): Promise<Backup[]> { return (await getSetting<Backup[]>(BACKUPS).catch(() => null)) ?? []; }
 const sha = (s: string) => crypto.createHash("sha256").update(s).digest("hex");
 
+/** Reads one file out of a zip (Dify 1.20 exports an app package: app.yaml plus a manifest). */
+export function readZipEntry(zip: Buffer, name: string): string | null {
+  let eocd = -1;
+  for (let i = zip.length - 22; i >= Math.max(0, zip.length - 65_557); i--) if (zip.readUInt32LE(i) === 0x06054b50) { eocd = i; break; }
+  if (eocd < 0) throw new Error("Dify's export isn't a readable zip.");
+  const count = zip.readUInt16LE(eocd + 10);
+  let at = zip.readUInt32LE(eocd + 16);
+  for (let n = 0; n < count; n++) {
+    if (zip.readUInt32LE(at) !== 0x02014b50) break;
+    const method = zip.readUInt16LE(at + 10), size = zip.readUInt32LE(at + 20);
+    const nameLen = zip.readUInt16LE(at + 28), extraLen = zip.readUInt16LE(at + 30), commentLen = zip.readUInt16LE(at + 32);
+    const local = zip.readUInt32LE(at + 42);
+    const entry = zip.subarray(at + 46, at + 46 + nameLen).toString("utf8");
+    if (entry === name || entry.endsWith(`/${name}`)) {
+      const start = local + 30 + zip.readUInt16LE(local + 26) + zip.readUInt16LE(local + 28);
+      const data = zip.subarray(start, start + size);
+      return (method === 8 ? zlib.inflateRawSync(data) : data).toString("utf8");
+    }
+    at += 46 + nameLen + extraLen + commentLen;
+  }
+  return null;
+}
+
 async function exportYaml(): Promise<string> {
   if (!appId()) throw new Error("DIFY_FLOW_APP_ID isn't set.");
-  const out = await consoleCall("GET", `/console/api/apps/${appId()}/export?include_secret=false`);
-  const yaml = typeof out === "string" ? out : out?.data;
-  if (!yaml || typeof yaml !== "string") throw new Error("Dify returned no export.");
+  if (!session || Date.now() - session.at > 30 * 60_000) await login();
+  const res = await fetch(`${await base()}/console/api/apps/${appId()}/export?include_secret=false`, { headers: { cookie: session!.cookie, "X-CSRF-Token": session!.csrf }, signal: AbortSignal.timeout(30_000) });
+  if (!res.ok) throw new Error(`Dify export: ${res.status} ${(await res.text()).slice(0, 200)}`);
+  const buf = Buffer.from(await res.arrayBuffer());
+  let yaml: string | null;
+  if ((res.headers.get("content-type") ?? "").includes("json")) yaml = JSON.parse(buf.toString("utf8"))?.data ?? null;
+  else yaml = readZipEntry(buf, "app.yaml");
+  if (!yaml) throw new Error("Dify's export had no app.yaml.");
   return yaml;
 }
 
