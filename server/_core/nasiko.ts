@@ -528,7 +528,7 @@ async function runRouterCall(requestId: string, traceparent: string | undefined)
 export function registerNasikoRoutes(app: Express) {
   connectInBackground();
   // Public by design: AI Exchange seals this server's service key to it.
-  app.get("/api/integrations/public-key", async (_req, res) => { res.json({ publicKey: await integrationPublicKey(), aiExchange: nasikoAiExchangeStatus() }); });
+  app.get("/.well-known/integration-public-key.json", async (_req, res) => { res.json({ publicKey: await integrationPublicKey(), aiExchange: nasikoAiExchangeStatus() }); });
 
   const card = async (_req: unknown, res: any) => {
     const url = publicUrl();
