@@ -7,6 +7,7 @@ export interface McpToolDefinition {
 }
 
 export const mcpTools: McpToolDefinition[] = [
+  { name: "check_rule_updates", group: "Rule-set versions", description: "Read only. Check eCFR and the Federal Register for Part 21 changes, list pending configuration revisions, and analyse their impact on each open case in your scope (closed cases keep their version). It cannot approve a revision or move a case: a qualified person does that in the app.", example: "{}" },
   { name: "search_entities", group: "Explore", description: "Search requirements, products, suppliers, people, evidence, changes, and findings with provenance-aware filters.", example: "{ query: 'NSS-4820', types: ['product', 'evidence'] }" },
   { name: "ontology_resolve", group: "Semantics", description: "Resolve a source record into the Part 21 assurance ontology class, properties, and valid relationships.", example: "{ sourceId: 'FIND-2026-04' }" },
   { name: "temporal_findings_query", group: "Temporal", description: "Query bitemporal finding history using valid time and transaction time to reconstruct what was known when.", example: "{ findingId: 'FIND-2026-04', asOf: '2026-04-15' }" },

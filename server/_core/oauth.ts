@@ -18,6 +18,8 @@ import * as db from "../db";
 import { getSessionCookieOptions } from "./cookies";
 import { consumeInvite } from "../ai-accounts";
 import { sdk } from "./sdk";
+import { publicBaseUrl } from "./public-url";
+import { beginEnrolment, completeEnrolment, mfaEnabled, readChallenge, signChallenge, verifySignInCode } from "./mfa";
 
 const scrypt = promisify(scryptCb) as (pw: string, salt: Buffer, len: number) => Promise<Buffer>;
 const MIN_PASSWORD = 12;
@@ -110,9 +112,22 @@ async function verifyClerkToken(token: string) {
   if (!fapi) throw new Error("Clerk is not configured.");
   clerkJwks ??= createRemoteJWKSet(new URL(`https://${fapi}/.well-known/jwks.json`));
   const { payload } = await jwtVerify(token, clerkJwks, { issuer: `https://${fapi}` });
-  const allowed = (process.env.PART21_PUBLIC_URL ?? "").replace(/\/$/, "");
+  const allowed = publicBaseUrl() ?? "";
   if (payload.azp && allowed && payload.azp !== allowed) throw new Error("Token was issued for a different site.");
   return payload as { email?: string; name?: string; email_verified?: boolean | string };
+}
+
+
+// Two-step verification is required for every password sign-in. The password alone never issues a session.
+async function secondStep(user: { id: number; email: string | null }) {
+  if (await mfaEnabled(user.id)) return { ok: true, mfa: "verify", challenge: await signChallenge(user.id, "verify") };
+  const setup = await beginEnrolment(user.id, user.email ?? `user-${user.id}`);
+  return { ok: true, mfa: "enroll", challenge: await signChallenge(user.id, "enroll"), secret: setup.secret, otpauthUrl: setup.otpauthUrl, qrSvg: setup.qrSvg };
+}
+async function userById(id: number) {
+  const conn = await db.getDb();
+  const rows = await conn.select().from(users).where(sql`${users.id} = ${id}`).limit(1);
+  return rows[0];
 }
 
 export function registerOAuthRoutes(app: Express) {
@@ -129,8 +144,7 @@ export function registerOAuthRoutes(app: Express) {
       if (!user || !hash || !(await verifyPassword(password, hash))) {
         return res.status(401).json({ ok: false, error: "Email or password is incorrect, or no password has been set for this account." });
       }
-      await issueSession(req, res, user);
-      return res.json({ ok: true });
+      return res.json(await secondStep(user));
     } catch (error) {
       console.error("[Auth] login failed", error instanceof Error ? error.message : error);
       return res.status(500).json({ ok: false, error: "Sign-in failed." });
@@ -146,6 +160,9 @@ export function registerOAuthRoutes(app: Express) {
       const claims = await verifyClerkToken(token).catch(error => { throw Object.assign(new Error(`Sign-in could not be verified: ${error instanceof Error ? error.message : error}`), { status: 401 }); });
       const email = String(claims.email ?? "").trim().toLowerCase();
       if (!email || String(claims.email_verified) !== "true") return res.status(403).json({ ok: false, error: "Your email address must be verified before you can sign in." });
+      // Clerk requires an authenticator app for this instance. Refuse a session that skipped the second factor.
+      const fva = (claims as any).fva;
+      if (Array.isArray(fva) && Number(fva[1]) < 0) return res.status(403).json({ ok: false, error: "Two-step verification is required. Sign out, sign in again and set up an authenticator app when Clerk asks." });
       await ensureCredentialTable();
       const conn = await db.getDb();
       let user = await findUserByEmail(email);
@@ -208,12 +225,43 @@ export function registerOAuthRoutes(app: Express) {
       if (!user) return res.status(500).json({ ok: false, error: "Account could not be created." });
       const hash = await hashPassword(password);
       await conn.execute(sql`INSERT INTO user_credentials (userId, passwordHash) VALUES (${user.id}, ${hash}) ON DUPLICATE KEY UPDATE passwordHash = VALUES(passwordHash)`);
-      await issueSession(req, res, user);
-      return res.json({ ok: true });
+      return res.json(await secondStep(user));
     } catch (error) {
       console.error("[Auth] setup failed", error instanceof Error ? error.message : error);
       return res.status(500).json({ ok: false, error: "Password setup failed." });
     }
   });
-}
 
+  app.post("/api/auth/mfa/verify", json, async (req, res) => {
+    try {
+      if (throttled(req)) return res.status(429).json({ ok: false, error: "Too many attempts. Try again in 15 minutes." });
+      const challenge = await readChallenge(req.body?.challenge);
+      if (!challenge || challenge.stage !== "verify") return res.status(401).json({ ok: false, error: "Your sign-in timed out. Enter your email and password again." });
+      if (!(await verifySignInCode(challenge.userId, String(req.body?.code ?? "")))) return res.status(401).json({ ok: false, error: "That code didn't work. Enter the newest 6-digit code from your authenticator app, or one of your recovery codes." });
+      const user = await userById(challenge.userId);
+      if (!user) return res.status(401).json({ ok: false, error: "Account not found." });
+      await issueSession(req, res, user);
+      return res.json({ ok: true });
+    } catch (error) {
+      console.error("[Auth] MFA verify failed", error instanceof Error ? error.message : error);
+      return res.status(500).json({ ok: false, error: "Sign-in failed." });
+    }
+  });
+
+  app.post("/api/auth/mfa/enroll", json, async (req, res) => {
+    try {
+      if (throttled(req)) return res.status(429).json({ ok: false, error: "Too many attempts. Try again in 15 minutes." });
+      const challenge = await readChallenge(req.body?.challenge);
+      if (!challenge || challenge.stage !== "enroll") return res.status(401).json({ ok: false, error: "Setup timed out. Enter your email and password again to get a new code." });
+      const { recoveryCodes } = await completeEnrolment(challenge.userId, String(req.body?.code ?? ""));
+      const user = await userById(challenge.userId);
+      if (!user) return res.status(401).json({ ok: false, error: "Account not found." });
+      await issueSession(req, res, user);
+      return res.json({ ok: true, recoveryCodes });
+    } catch (error) {
+      const status = (error as any)?.status ?? 500;
+      if (status === 500) console.error("[Auth] MFA enrol failed", error instanceof Error ? error.message : error);
+      return res.status(status).json({ ok: false, error: status === 500 ? "Two-step setup failed." : (error as Error).message });
+    }
+  });
+}

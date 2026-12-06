@@ -256,6 +256,16 @@
 .lp-timeline p { margin: 4px 0 0; font-size: 14.5px; color: #b5c3ca; line-height: 1.45; }
 .lp-footnote { margin-top: 24px; font-size: 14px; color: #8fa1aa; }
 
+/* What you can check for yourself */
+.lp-proof { max-width: 1200px; margin: 0 auto; padding: 88px 32px 0; }
+.lp-proof h2 { font-size: clamp(28px, 3.2vw, 40px); line-height: 1.1; }
+.lp-proof-lede { margin: 10px 0 0; color: var(--steel); font-size: 17px; max-width: 60ch; }
+.lp-proof ul { list-style: none; margin: 32px 0 0; padding: 0; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); column-gap: 48px; border-top: 2px solid var(--ink); }
+.lp-proof li { padding: 22px 0 24px; border-bottom: 1px solid var(--rule); }
+.lp-proof strong { font-size: 19px; display: block; }
+.lp-proof li p { margin: 8px 0 0; color: #3a4955; font-size: 16px; max-width: 60ch; }
+.lp-proof .lp-proof-check { font-size: 14.5px; color: var(--steel); padding-left: 12px; border-left: 3px solid var(--amber); }
+
 /* Why */
 .lp-why,
 .lp-features,
@@ -366,6 +376,7 @@
   .lp-hero h1 { max-width: 18ch; }
   .lp-clock-head,
   .lp-why { grid-template-columns: 1fr; gap: 20px; }
+  .lp-proof ul { grid-template-columns: minmax(0, 1fr); }
   .lp-features dl { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .lp-features dl > div:not(:nth-child(3n + 1)) { padding-left: 0; border-left: 0; }
   .lp-features dl > div:nth-child(even) { padding-left: 24px; border-left: 1px solid var(--rule); }
@@ -378,6 +389,7 @@
   .lp-nav nav a:not(.lp-nav-cta) { display: none; }
   .lp-hero,
   .lp-why,
+  .lp-proof,
   .lp-features,
   .lp-steps,
   .lp-roles { padding-left: 20px; padding-right: 20px; }

@@ -76,6 +76,9 @@ import { activateConfigurationVersion, getConfigurationDiff, proposeConfiguratio
 
 import { createContext } from "./context";
 import { serveStatic, setupVite } from "./vite";
+import { publicBaseUrl } from "./public-url";
+import { mfaEnabledUserIds, resetMfa } from "./mfa";
+import { listRuntimeSettings, updateRuntimeSetting } from "../runtime-settings";
 
 async function respondToConnectedTool(req: Request, res: Response, tool: string) {
   try {
@@ -500,17 +503,99 @@ async function startServer() {
   app.post("/api/admin/ai-company-key/:id/default", async (req, res) => {
     try { requireAdministrator(requireWritePrincipal()); res.json({ ok: true, ...(await makeCompanyDefault(req.params.id)) }); } catch (error) { aiError(res, error); }
   });
+  // Ontology as OWL/Turtle and the audit graph as RDF triples (bitemporal assertions included).
+  app.get("/api/ontology.ttl", async (req, res) => {
+    try {
+      currentPrincipal();
+      const { getControlledOntology } = await import("../ontology-store");
+      const { ontologyToTurtle } = await import("../ontology-rdf");
+      const version = typeof req.query.version === "string" && req.query.version ? req.query.version : undefined;
+      const ontology = await getControlledOntology(process.env.PART21_ONTOLOGY_CONFIG_ID ?? "part21-assurance-ontology", version);
+      res.type("text/turtle").set("Content-Disposition", `inline; filename="part21-ontology-${ontology.version}.ttl"`).send(ontologyToTurtle(ontology.payload as any));
+    } catch (error) { aiError(res, error); }
+  });
+  app.get("/api/ontology/proposed.ttl", async (_req, res) => {
+    try {
+      currentPrincipal();
+      const { getControlledOntology } = await import("../ontology-store");
+      const { mergeOntology, ontologyToTurtle } = await import("../ontology-rdf");
+      const active = await getControlledOntology(process.env.PART21_ONTOLOGY_CONFIG_ID ?? "part21-assurance-ontology");
+      res.type("text/turtle").send(ontologyToTurtle(mergeOntology(active.payload as any)));
+    } catch (error) { aiError(res, error); }
+  });
+  app.get("/api/ontology/update", async (_req, res) => {
+    try {
+      currentPrincipal();
+      const { getControlledOntology, validateOntologyDefinition } = await import("../ontology-store");
+      const { mergeOntology, loadOntologyAdditions } = await import("../ontology-rdf");
+      const configId = process.env.PART21_ONTOLOGY_CONFIG_ID ?? "part21-assurance-ontology";
+      const active = await getControlledOntology(configId);
+      const additions = loadOntologyAdditions();
+      const merged = mergeOntology(active.payload as any, additions);
+      validateOntologyDefinition(merged);
+      const known = (await listControlledConfigurations("ontology" as any)).filter((r: any) => r.configId === configId);
+      res.json({ ok: true, active: { version: active.version, classes: active.payload.classes.length, relations: active.payload.relations.length }, proposed: { version: additions.version, classes: merged.classes.length, relations: merged.relations.length, addedClasses: merged.classes.length - active.payload.classes.length, addedRelations: merged.relations.length - active.payload.relations.length, summary: additions.summary }, existing: known.find((r: any) => r.version === additions.version) ?? null });
+    } catch (error) { aiError(res, error); }
+  });
+  app.post("/api/admin/ontology/propose-update", async (_req, res) => {
+    try {
+      const principal = requireWritePrincipal(); requireAdministrator(principal);
+      const { getControlledOntology, validateOntologyDefinition } = await import("../ontology-store");
+      const { mergeOntology } = await import("../ontology-rdf");
+      const configId = process.env.PART21_ONTOLOGY_CONFIG_ID ?? "part21-assurance-ontology";
+      const merged = mergeOntology((await getControlledOntology(configId)).payload as any);
+      validateOntologyDefinition(merged);
+      const draft = await proposeConfigurationVersion(principal as any, { kind: "ontology", configId, version: String(merged.version), payload: merged });
+      res.json({ ok: true, draft: { configId, version: draft.version, sourceSha256: draft.sourceSha256, status: draft.status }, next: "A qualified configuration reviewer approves and activates it under Configuration. Until then the current ontology stays in force." });
+    } catch (error) { aiError(res, error); }
+  });
+  app.get("/api/graph/triples", async (req, res) => {
+    try {
+      const principal = currentPrincipal();
+      const auditId = String(req.query.auditId ?? "").trim();
+      if (!auditId) return res.status(400).json({ ok: false, error: "auditId is required." });
+      assertAuditPermission(principal, auditId, false);
+      const options: any = {};
+      if (typeof req.query.asOf === "string" && req.query.asOf) options.asOf = req.query.asOf;
+      if (typeof req.query.effectiveAt === "string" && req.query.effectiveAt) options.effectiveAt = req.query.effectiveAt;
+      const projection: any = await listAuditGraphProjection(auditId, options);
+      const { graphToNTriples } = await import("../ontology-rdf");
+      const body = graphToNTriples(auditId, projection);
+      res.type(req.query.format === "ttl" ? "text/turtle" : "application/n-triples").set("Content-Disposition", `inline; filename="part21-graph-${auditId}.${req.query.format === "ttl" ? "ttl" : "nt"}"`).send(body);
+    } catch (error) { aiError(res, error); }
+  });
+  // Rule-set versions: what each case is judged under, what changed upstream, and moving open cases.
+  app.get("/api/rulesets", async (_req, res) => {
+    try { currentPrincipal(); const { currentRuleSet, listRuleSets } = await import("../ruleset"); res.json({ ok: true, current: await currentRuleSet(), known: await listRuleSets() }); } catch (error) { aiError(res, error); }
+  });
+  app.get("/api/rulesets/updates", async (_req, res) => {
+    try { const principal = currentPrincipal(); const { impactAnalysis } = await import("../ruleset"); res.json({ ok: true, ...(await impactAnalysis(principal)) }); } catch (error) { aiError(res, error); }
+  });
+  app.post("/api/rulesets/move", async (req, res) => {
+    try {
+      const principal = requireWritePrincipal();
+      const { moveOpenCases } = await import("../ruleset");
+      res.json({ ok: true, ...(await moveOpenCases({ auditId: String(req.body?.auditId ?? ""), caseIds: Array.isArray(req.body?.caseIds) ? req.body.caseIds.map(String) : [], reason: String(req.body?.reason ?? "") }, principal)) });
+    } catch (error) { aiError(res, error); }
+  });
+  // Engineering settings that are not from Part 21 (TokenOps, precedent, evidence storage, orchestration).
+  app.get("/api/admin/runtime-settings", async (_req, res) => {
+    try { requireAdministrator(currentPrincipal()); res.json({ ok: true, ...(await listRuntimeSettings()) }); } catch (error) { aiError(res, error); }
+  });
+  app.post("/api/admin/runtime-settings/:key", async (req, res) => {
+    try { const principal = requireWritePrincipal(); requireAdministrator(principal); res.json({ ok: true, ...(await updateRuntimeSetting(String(req.params.key), req.body?.value, req.body?.reason, principal.actor)) }); } catch (error) { aiError(res, error); }
+  });
   app.post("/api/admin/ai-company-key-fallback", async (req, res) => {
     try { const principal = requireWritePrincipal(); requireAdministrator(principal); await setCompanyFallback(req.body?.enabled === true, principal.actor); res.json({ ok: true, ...(await companyKeys()) }); } catch (error) { aiError(res, error); }
   });
 
   const usersWithProfiles = async () => {
-    const [list, profiles, roster] = await Promise.all([listAppUsers(), listProfiles(), roleRoster()]);
+    const [list, profiles, roster, mfaOn] = await Promise.all([listAppUsers(), listProfiles(), roleRoster(), mfaEnabledUserIds()]);
     const byUser = new Map(profiles.map(p => [p.userId, p]));
     const roleName = new Map(roster.map(r => [r.id, r.name]));
     return list.map(u => {
       const p = byUser.get(u.id) ?? null;
-      return { ...u, profile: p && { ...p, requestedRoleName: p.requestedRoleId ? roleName.get(p.requestedRoleId) ?? p.requestedRoleId : null, approvedRoleName: p.approvedRoleId ? roleName.get(p.approvedRoleId) ?? p.approvedRoleId : null } };
+      return { ...u, mfaEnabled: mfaOn.has(u.id), profile: p && { ...p, requestedRoleName: p.requestedRoleId ? roleName.get(p.requestedRoleId) ?? p.requestedRoleId : null, approvedRoleName: p.approvedRoleId ? roleName.get(p.approvedRoleId) ?? p.approvedRoleId : null } };
     });
   };
   app.get("/api/public/roles", async (_req, res) => {
@@ -740,7 +825,7 @@ async function startServer() {
   app.get("/api/admin/users", async (_req, res) => {
     try { requireAdministrator(currentPrincipal()); res.json({ ok: true, users: await usersWithProfiles(), roles: await roleRoster() }); } catch (error) { aiError(res, error); }
   });
-  const inviteLink = (req: any, token: string, email: string) => `${(process.env.PART21_PUBLIC_URL || `${req.protocol}://${req.get("host")}`).replace(/\/$/, "")}/login.html?invite=${encodeURIComponent(token)}&email=${encodeURIComponent(email)}`;
+  const inviteLink = (req: any, token: string, email: string) => `${publicBaseUrl() ?? `${req.protocol}://${req.get("host")}`}/login.html?invite=${encodeURIComponent(token)}&email=${encodeURIComponent(email)}`;
   app.post("/api/admin/users", async (req, res) => {
     try {
       const principal = requireWritePrincipal(); requireAdministrator(principal);
@@ -755,6 +840,17 @@ async function startServer() {
     try {
       requireAdministrator(requireWritePrincipal());
       await updateAppUser(Number(req.params.id), { name: typeof req.body?.name === "string" ? req.body.name : undefined, role: req.body?.role });
+      res.json({ ok: true, users: await usersWithProfiles() });
+    } catch (error) { aiError(res, error); }
+  });
+  // Lost phone: clears the person's authenticator so they set it up again at next password sign-in.
+  app.post("/api/admin/users/:id/reset-mfa", async (req, res) => {
+    try {
+      const principal = requireWritePrincipal(); requireAdministrator(principal);
+      const user = (await listAppUsers()).find(u => String(u.id) === req.params.id);
+      if (!user) return res.status(404).json({ ok: false, error: "No such person." });
+      await resetMfa(user.id);
+      console.info(`[Auth] two-step verification reset for user ${user.id} by ${principal.actor}`);
       res.json({ ok: true, users: await usersWithProfiles() });
     } catch (error) { aiError(res, error); }
   });
@@ -1888,6 +1984,7 @@ async function startServer() {
     const message = parseFailure ? "Malformed JSON request body" : error instanceof Error ? error.message : "Unexpected server error";
     const status = parseFailure ? 400 : typeof error?.status === "number" ? error.status : 500;
     if (status >= 500) console.error(`[api] ${req.method} ${req.originalUrl} failed: ${message}`);
+    if (error?.code === "SETUP_REQUIRED" && typeof error.toJSON === "function") return res.status(status).json(error.toJSON());
     res.status(status).json({ ok: false, error: message });
   });
   // An unknown API path must never fall through to the SPA shell, in development or production.

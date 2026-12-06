@@ -1,3 +1,4 @@
+import { getRuntimeSetting } from "./runtime-settings";
 import "./mysql-datetime-compat";
 import "dotenv/config";
 import { createPool, type Pool } from "mysql2/promise";
@@ -181,6 +182,7 @@ export async function buildPrecedentPacket(input: { auditId?: string | null; fin
   const terms = precedentTerms(current?.title, input.question);
   const termSet = new Set(terms);
 
+  const minScore = await getRuntimeSetting("precedent.min_score");
   const comparable: PrecedentFinding[] = [];
   for (const finding of findings) {
     if (finding.auditId === auditId) continue; // precedent means a different audit
@@ -193,7 +195,7 @@ export async function buildPrecedentPacket(input: { auditId?: string | null; fin
     }
     if (current?.severity && finding.severity === current.severity) { matchedOn.push(`same severity ${finding.severity}`); score += 1; }
     if (current?.owner && finding.owner && finding.owner === current.owner) { matchedOn.push(`same owner ${finding.owner}`); score += 1; }
-    if (score < 2) continue;
+    if (score < minScore) continue;
     comparable.push({ ...finding, auditTitle: auditTitles.get(finding.auditId) ?? null, matchedOn, score });
   }
   comparable.sort((a, b) => b.score - a.score || a.findingId.localeCompare(b.findingId));

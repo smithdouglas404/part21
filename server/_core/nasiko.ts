@@ -21,9 +21,10 @@ import type { Express } from "express";
 import { SignJWT } from "jose";
 import { getAiAccount, getCompanyFallback, getSetting, markAgentGranted, recordUsage, saveAiAccount, setSetting } from "../ai-accounts";
 import { createConnectToken } from "../connect-api";
+import { publicBaseUrl } from "./public-url";
 
 const baseUrl = () => (process.env.NASIKO_URL ?? "").replace(/\/$/, "");
-const publicUrl = () => (process.env.PART21_PUBLIC_URL ?? "").replace(/\/$/, "");
+const publicUrl = () => publicBaseUrl() ?? "";
 const a2aCredential = () => process.env.NASIKO_A2A_CREDENTIAL ?? "";
 
 export function nasikoConfigured() {
@@ -108,7 +109,7 @@ async function ensureIdentity(): Promise<Identity> {
 const MCP_CONNECTOR_NAME = "part21-assurance-os";
 const MCP_TOOL_RULES: { pattern: string; stance: "allow" | "ask" | "block" }[] = [
   { pattern: "*", stance: "ask" },
-  ...["get_*", "search_entities", "traverse_regulatory_tree", "trace_product_genealogy", "temporal_findings_query", "compare_temporal_versions", "detect_control_gaps", "check_audit_readiness", "evaluate_supplier_risk", "assess_remediation_impact", "recommend_*", "policy_evaluate", "policy_coverage", "policy_graph", "ontology_resolve", "excel_list_workbooks", "excel_read_range", "excel_describe_workbook", "excel_compare_revision", "field_kanban_list", "part21_*"].map(pattern => ({ pattern, stance: "allow" as const })),
+  ...["get_*", "search_entities", "traverse_regulatory_tree", "trace_product_genealogy", "temporal_findings_query", "compare_temporal_versions", "detect_control_gaps", "check_audit_readiness", "evaluate_supplier_risk", "assess_remediation_impact", "recommend_*", "policy_evaluate", "policy_coverage", "policy_graph", "ontology_resolve", "excel_list_workbooks", "excel_read_range", "excel_describe_workbook", "excel_compare_revision", "field_kanban_list", "part21_*", "check_rule_updates"].map(pattern => ({ pattern, stance: "allow" as const })),
   ...["create_finding", "field_kanban_create", "field_kanban_move", "field_kanban_attach", "policy_compile", "excel_import_*", "excel_approve_import", "run_weekly_source_sync", "agent_intake"].map(pattern => ({ pattern, stance: "block" as const })),
 ];
 
@@ -569,6 +570,7 @@ export function registerNasikoRoutes(app: Express) {
         { id: "grounded-assurance-assistant", name: "Grounded assurance assistant", description: "Answers questions over Part 21 records with citations, grounded in the audit knowledge graph and ontology; every answer is traced and goes to human verification.", tags: ["part21", "nuclear", "compliance"] },
         { id: "regulation-reader", name: "Regulation reader", description: "Reads 10 CFR Part 21 back word for word for a typed or spoken section (part21_read_regulation).", tags: ["part21", "regulation", "voice"] },
         { id: "grounding-check", name: "Grounding check", description: "Checks a draft answer's citations and numbers against the quoted regulation before it is given (part21_grounding_check).", tags: ["part21", "traceability"] },
+        { id: "rule-update-validator", name: "Rule-update validator", description: "Checks eCFR and the Federal Register for Part 21 changes, lists configuration revisions waiting for approval, and analyses the impact on each open case (check_rule_updates). Closed cases keep their version. Read only: a qualified person approves revisions and moves cases in the app.", tags: ["part21", "versioning", "change-control"] },
         { id: "prep-and-roles", name: "Pre-audit prep, role matrix and Part 21 rules", description: "The 11-item pre-audit checklist, who may do what in a Part 21 case, and the rules pulled from 10 CFR Part 21 that the app enforces, with rule ids and retention minimums (part21_prep_checklist, part21_role_matrix, part21_rules).", tags: ["part21", "rbac", "rules"] },
         ...governed,
       ],

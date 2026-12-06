@@ -22,6 +22,12 @@
     .switch a { color: #52d6e6; cursor: pointer; text-decoration: underline; }
     .hint { font-size: 13px; color: #8aa1b5; margin: 0 0 4px; }
     [hidden] { display: none !important; }
+    .qr { background: #fff; border-radius: 8px; padding: 10px; width: 200px; margin: 12px auto; }
+    .qr svg { display: block; width: 100%; height: auto; }
+    .secret { font: 13px ui-monospace, Menlo, monospace; word-break: break-all; background: #09111b; border: 1px solid #2a3d53; border-radius: 6px; padding: 8px; }
+    .codes { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; font: 14px ui-monospace, Menlo, monospace; margin: 12px 0; padding: 0; list-style: none; }
+    .codes li { background: #09111b; border: 1px solid #2a3d53; border-radius: 6px; padding: 6px; text-align: center; }
+    ol.steps { padding-left: 20px; color: #a9bccd; font-size: 14px; }
   </style>
 </head>
 <body>
@@ -56,6 +62,32 @@
       <div class="error" id="error" role="alert"></div>
     </form>
     <p class="switch" id="switchWrap"><a id="switch">Set or reset your password</a></p>
+    </div>
+    <div id="mfaArea" hidden>
+      <h1 id="mfaTitle">Two-step verification</h1>
+      <div id="enrollBox" hidden>
+        <p class="hint">Part 21 requires a second step at every sign-in. Set it up once:</p>
+        <ol class="steps">
+          <li>Open an authenticator app on your phone (Microsoft Authenticator, Google Authenticator, 1Password or similar).</li>
+          <li>Scan this code, or type the key below.</li>
+          <li>Enter the 6-digit code the app shows.</li>
+        </ol>
+        <div class="qr" id="qr" aria-label="QR code for your authenticator app"></div>
+        <p class="hint">Can't scan? Enter this key:</p>
+        <p class="secret" id="secret"></p>
+      </div>
+      <p class="hint" id="verifyHint" hidden>Enter the 6-digit code from your authenticator app. Lost your phone? Use one of your recovery codes.</p>
+      <form id="mfaForm" novalidate>
+        <label for="mfaCode">Code</label>
+        <input id="mfaCode" inputmode="text" autocomplete="one-time-code" maxlength="11" required />
+        <button id="mfaSubmit" type="submit">Verify</button>
+        <div class="error" id="mfaError" role="alert"></div>
+      </form>
+      <div id="recoveryBox" hidden>
+        <p class="hint">Two-step verification is on. Save these recovery codes somewhere safe. Each works once if you lose your phone. They won't be shown again.</p>
+        <ul class="codes" id="codes"></ul>
+        <button type="button" id="recoveryDone">I've saved them. Continue</button>
+      </div>
     </div>
   </main>
   <script src="/api/platform/config.js"></script>
@@ -104,12 +136,43 @@
             headers: { "content-type": "application/json" }, body: JSON.stringify(body)
           });
           var data = await res.json().catch(function () { return {}; });
+          if (res.ok && data.ok && data.mfa) { startMfa(data); return; }
           if (res.ok && data.ok) { location.replace(next); return; }
           showError(data.error || "Sign-in failed.");
         } catch (e) {
           showError("Could not reach the server. Check your connection and try again.");
         } finally { $("submit").disabled = false; }
       });
+
+      var challenge = "", stage = "";
+      function startMfa(data) {
+        challenge = data.challenge; stage = data.mfa;
+        $("passwordArea").hidden = true; $("mfaArea").hidden = false;
+        $("enrollBox").hidden = stage !== "enroll"; $("verifyHint").hidden = stage !== "verify";
+        $("mfaTitle").textContent = stage === "enroll" ? "Set up two-step verification" : "Two-step verification";
+        if (stage === "enroll") { $("qr").innerHTML = data.qrSvg || ""; $("secret").textContent = (data.secret || "").replace(/(.{4})/g, "$1 ").trim(); }
+        $("mfaCode").value = ""; $("mfaCode").focus();
+      }
+      function mfaError(msg) { var e = $("mfaError"); e.textContent = msg; e.style.display = msg ? "block" : "none"; }
+      $("mfaForm").addEventListener("submit", async function (ev) {
+        ev.preventDefault();
+        var code = $("mfaCode").value.trim();
+        if (!code) return mfaError("Enter the code.");
+        $("mfaSubmit").disabled = true; mfaError("");
+        try {
+          var res = await fetch(stage === "enroll" ? "/api/auth/mfa/enroll" : "/api/auth/mfa/verify", { method: "POST", credentials: "include", headers: { "content-type": "application/json" }, body: JSON.stringify({ challenge: challenge, code: code }) });
+          var data = await res.json().catch(function () { return {}; });
+          if (res.ok && data.ok && data.recoveryCodes) {
+            $("mfaForm").hidden = true; $("enrollBox").hidden = true; $("recoveryBox").hidden = false;
+            $("codes").innerHTML = ""; data.recoveryCodes.forEach(function (c) { var li = document.createElement("li"); li.textContent = c; $("codes").appendChild(li); });
+            return;
+          }
+          if (res.ok && data.ok) { location.replace(next); return; }
+          mfaError(data.error || "Verification failed.");
+        } catch (e) { mfaError("Could not reach the server. Check your connection and try again."); }
+        finally { $("mfaSubmit").disabled = false; }
+      });
+      $("recoveryDone").addEventListener("click", function () { location.replace(next); });
       if (params.get("setup") === "1" || invite) setup = true;
       if (params.get("email")) $("email").value = params.get("email");
       render();

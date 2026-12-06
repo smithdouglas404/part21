@@ -1,3 +1,4 @@
+import { getRuntimeSetting } from "./runtime-settings";
 // Runs Part 21 case flows in Dify. Dify holds the visual flow (which stage comes next, which skill or
 // agent runs, who is waited for); the app holds the records and enforces every Part 21 rule.
 // People only work in the app: when a case changes, the app tells the waiting Dify run that the stage
@@ -34,9 +35,9 @@ async function gate<T>(work: () => Promise<T>): Promise<T> {
 const TRANSIENT = /fetch failed|timed? ?out|aborted|ECONN|socket|EPIPE|network|terminated|UND_ERR/i;
 export const isTransient = (message?: string) => Boolean(message && TRANSIENT.test(message));
 /** A flow is repaired at most this many times; after that it waits for a person (shown on the flows pages). */
-const MAX_RESTARTS = 5;
 /** A run left "running" for 10 minutes was cut off (a restart or a lost connection). */
-const isStale = (r: { status: string; updatedAt: string }) => r.status === "running" && Date.now() - Date.parse(r.updatedAt) > 10 * 60_000;
+// Restart count and the stuck-flow time are administrator settings (Admin → Engineering settings).
+const isStale = (r: { status: string; updatedAt: string }, staleMinutes: number) => r.status === "running" && Date.now() - Date.parse(r.updatedAt) > staleMinutes * 60_000;
 async function difyFetch(path: string, init: RequestInit, timeoutMs: number): Promise<Response> {
   let last: unknown;
   for (let attempt = 0; attempt < 3; attempt++) {
@@ -183,7 +184,8 @@ async function advanceUnlocked(auditId: string, caseId: string) {
     const envelope = await loadRun(auditId, caseId);
     if (!envelope) return null;
     const run = { ...envelope.payload };
-    const restartable = (run.restarts ?? 0) < MAX_RESTARTS && ((run.status === "finished" && (await currentGroup(auditId, caseId)) !== "done") || run.status === "failed" || isStale(run));
+    const [maxRestarts, staleMinutes] = await Promise.all([getRuntimeSetting("orchestration.max_restarts"), getRuntimeSetting("orchestration.stale_minutes")]);
+    const restartable = (run.restarts ?? 0) < maxRestarts && ((run.status === "finished" && (await currentGroup(auditId, caseId)) !== "done") || run.status === "failed" || isStale(run, staleMinutes));
     if (restartable) {
       // The flow ended on a branch that no longer fits the case (a decision changed later): run it again.
       const restarts = (run.restarts ?? 0) + 1;
@@ -337,13 +339,14 @@ export async function sweepFlowsOnce(): Promise<{ checked: number; nudged: numbe
   const work: (() => Promise<unknown>)[] = [];
   try {
     const { listAudits } = await import("./domain-store");
+    const [maxRestarts, staleMinutes] = await Promise.all([getRuntimeSetting("orchestration.max_restarts"), getRuntimeSetting("orchestration.stale_minutes")]);
     for (const a of (await listAudits()) as any[]) {
       const auditId = a.auditId ?? a.id;
       if (!auditId) continue;
       const runs = await listDomainRecords<DifyRun>(RECORD, auditId);
       for (const r of runs) {
-        if (!r.caseId || (r.status === "running" && !isStale(r))) continue;
-        if ((r.restarts ?? 0) >= MAX_RESTARTS && r.status !== "waiting") continue;
+        if (!r.caseId || (r.status === "running" && !isStale(r, staleMinutes))) continue;
+        if ((r.restarts ?? 0) >= maxRestarts && r.status !== "waiting") continue;
         checked++;
         const group = await currentGroup(auditId, r.caseId).catch(() => null);
         if (!group) continue;

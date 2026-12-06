@@ -1,3 +1,4 @@
+import { getRuntimeSetting } from "./runtime-settings";
 // The Part 21 Advisor: a conversational helper that explains Part 21 and the open audit.
 // It answers from (1) verbatim regulation text from the pinned eCFR snapshot, (2) the
 // checked plain-English knowledge base, (3) the live records of the audit the person has open
@@ -108,7 +109,7 @@ export async function advisorReply(input: { messages: ChatTurn[]; auditId?: stri
       { role: "system", content: `${RULES}\n\nMaterial you may rely on (JSON):\n${JSON.stringify(grounding).slice(0, 24000)}` },
       ...history.map(turn => ({ role: turn.role, content: turn.content })),
     ],
-    maxTokens: 700,
+    maxTokens: await getRuntimeSetting("tokenops.advisor_max_tokens"),
     feature: "advisor",
   } as any);
   const content = result?.choices?.[0]?.message?.content;

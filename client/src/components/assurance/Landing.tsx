@@ -277,6 +277,40 @@ const FEATURES = [
   },
 ];
 
+
+const PROOFS = [
+  {
+    claim: "Every citation is checked against the regulation's own text",
+    detail: "When a draft cites 10 CFR 21.21(d)(3)(i), the app looks that paragraph up in the eCFR text it has on file for that date. A citation that doesn't resolve is flagged, not passed along.",
+    check: "Open any finding and follow a citation to the quoted paragraph and its eCFR date.",
+  },
+  {
+    claim: "The AI can't decide, approve or sign",
+    detail: "Reportability calls, sign-offs and NRC notices are refused for any AI agent or integration in the server code, not just hidden in the screens. The person who proposes a determination can't also approve it.",
+    check: "Every decision record names the qualified person who made it.",
+  },
+  {
+    claim: "A record of what was known, on any date",
+    detail: "Evidence, findings and relationships are kept with both the date they were true and the date they were recorded, so you can show exactly what the team knew when a call was made.",
+    check: "Pick an earlier date on the knowledge graph to see the record as it stood then.",
+  },
+  {
+    claim: "Your own AI keys, and the cost of every call",
+    detail: "Each person or your company brings its own model keys. Every AI call records who made it, which model answered, the tokens used and what it cost.",
+    check: "Open My AI keys & usage to see each call, its tokens and its cost.",
+  },
+  {
+    claim: "A governed library of reusable skills",
+    detail: "The methods agents use, such as screening an observation or drafting a 21.21(d)(4) report, come from a library where each version is scanned and approved by a person before anyone can use it.",
+    check: "Each skill shows its version, who approved it and when.",
+  },
+  {
+    claim: "Rules are versioned, and closed work keeps its version",
+    detail: "Each assessment records the rule set it was opened under and the one it was completed under. When Part 21 changes, open work can move to the new version after a person reviews the impact; closed work stays as it was decided.",
+    check: "Each assessment shows its rule-set version at opening and at completion.",
+  },
+];
+
 export function Landing({
   checking,
   serviceError,
@@ -302,6 +336,7 @@ export function Landing({
           <span>Part 21 Assurance OS</span>
         </a>
         <nav aria-label="Page sections">
+          <a href="#proof">What you can check</a>
           <a href="#why">Why it exists</a>
           <a href="#features">What it does</a>
           <a href="#roles">Roles</a>
@@ -323,6 +358,7 @@ export function Landing({
               <li>Audits, findings and evidence in one register</li>
               <li>Deadlines computed from facts, watched continuously</li>
               <li>Human sign-off on every regulatory decision</li>
+              <li>Two-step sign-in for everyone</li>
             </ul>
           </div>
           <SignInCard checking={checking} serviceError={serviceError} onSignedIn={onSignedIn} />
@@ -353,6 +389,20 @@ export function Landing({
             define "working days"; the application uses the business calendar your
             organization approves.
           </p>
+        </section>
+
+        <section className="lp-proof" id="proof" aria-labelledby="lp-proof-title">
+          <h2 id="lp-proof-title">What you can check for yourself</h2>
+          <p className="lp-proof-lede">Claims a quality manager or NRC inspector can verify in the app, not take on trust.</p>
+          <ul>
+            {PROOFS.map(item => (
+              <li key={item.claim}>
+                <strong>{item.claim}</strong>
+                <p>{item.detail}</p>
+                <p className="lp-proof-check">How to check: {item.check}</p>
+              </li>
+            ))}
+          </ul>
         </section>
 
         <section className="lp-why" id="why" aria-labelledby="lp-why-title">
@@ -401,7 +451,7 @@ export function Landing({
           <ol>
             <li>
               <strong>Sign in</strong>
-              <p>Use Google, a work email code, or the password your administrator set up.</p>
+              <p>Use Google, a work email code, or the password your administrator set up. Every sign-in also asks for a code from an authenticator app on your phone; you set it up the first time.</p>
             </li>
             <li>
               <strong>Tell us who you are</strong>

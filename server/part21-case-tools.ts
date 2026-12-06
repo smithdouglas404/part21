@@ -1,3 +1,4 @@
+import { publicBaseUrl } from "./_core/public-url";
 // Case-work MCP tools for orchestrators (Dify, Nasiko agents). They read case state, tell the flow
 // whose turn it is, and let an agent capture, check and draft. Every write goes through the same
 // functions as the web API, so every Part 21 rule and role check applies; decisions (discovery,
@@ -30,8 +31,8 @@ export const CASE_TOOL_SCHEMAS: Record<string, unknown> = {
   part21_case_action: { type: "object", properties: { auditId: { type: "string" }, caseId: { type: "string" }, action: { type: "string", enum: ["propose", "coapprove", "approve", "recommend_reportable", "route_reportable", "sign_reportable", "close", "close_referred", "notice_prepare", "notice_sign", "notice_sent"] }, noticeId: { type: "string" }, note: { type: "string" } }, required: ["auditId", "caseId", "action"] },
 };
 
-// Where people do the step. Without PART21_PUBLIC_URL the directions name the screen only, never another environment's address.
-const appUrl = () => (process.env.PART21_PUBLIC_URL ?? "").replace(/\/$/, "") || "the Part 21 app";
+// Where people do the step: this environment's own address (see publicBaseUrl), never another environment's.
+const appUrl = () => publicBaseUrl() ?? "the Part 21 app (its web address isn't configured: an administrator adds PART21_PUBLIC_URL in Railway Variables)";
 type Step = { stage: string; role: "shop_floor" | "engineering" | "qa_lead" | "responsible_officer" | "none"; action: string; rule?: string };
 
 /** The next step for a case, from its recorded facts only. */

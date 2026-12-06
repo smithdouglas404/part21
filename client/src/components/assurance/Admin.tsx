@@ -3,6 +3,8 @@ import { FileUp, RefreshCw } from "lucide-react";
 import { Configuration } from "./Controlled";
 import { AuditWorkbookPanel } from "./AuditWorkbook";
 import { ServiceHealthBoard } from "./ServiceHealth";
+import { EngineeringSettings } from "./EngineeringSettings";
+import { OntologyUpdate, RuleSetUpdates } from "./RuleSetUpdates";
 import {
   Badge,
   Empty,
@@ -582,6 +584,9 @@ export function Admin({
       <ServiceHealthBoard auditId={auditId} />
       <AccessSetup principal={principal} />
       <Configuration isAdmin />
+      <RuleSetUpdates />
+      <OntologyUpdate auditId={auditId} />
+      <EngineeringSettings />
       <EndpointPanel
         title="Nuclear integration readiness"
         path={

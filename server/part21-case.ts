@@ -5,7 +5,8 @@ import { getDomainRecordScoped, listDomainRecords, upsertDomainRecord, writeDoma
 import { appendAssuranceEvent } from "./event-store";
 import { assertAuditPermission, requireQualifiedReviewer, AssuranceAccessError, type AssurancePrincipal } from "./access-control";
 import { computeDueAt, DEFAULT_WORKING_WEEKDAYS, type DeclaredCalendar } from "./part21-calendar";
-import { getLatestControlledConfiguration } from "./config-store";
+import { getControlledConfiguration, getLatestControlledConfiguration } from "./config-store";
+import { currentRuleSet, freezeAtClose, pinnedClockPolicyVersion, ruleSetForNewCase, type CaseRuleSet } from "./ruleset";
 import { can, denial, part21RolesOf, type Part21Action } from "../shared/part21-roles";
 import { futureDateIssue, completionChronologyIssue, retentionIssue } from "../shared/part21-rules";
 import { PART21_BRANCHES, PART21_GATES, PART21_SEPARATION_NOTE, part21Gate, type Part21GateId } from "../shared/part21-process";
@@ -26,6 +27,8 @@ export type Part21CaseFacts = {
   transmissions: { branch: string; transmittedAt: string; method: string; recipients: string[]; artifact: EvidenceRef; receipt?: EvidenceRef; recordedBy: string }[];
   records?: { retentionBasis: string; recordClass: string; retrievalVerified: boolean; evidence: EvidenceRef[] };
   closure?: { closedAt: string; disposition: string; decisionId: string; reviewerPersonId: string };
+  /** Rule-set version at opening, now, and at closure (see server/ruleset.ts). */
+  ruleSet?: CaseRuleSet;
   holds: { reason: string; recordedAt: string; recordedBy: string }[];
   createdBy: string; createdAt: string; updatedAt: string;
 };
@@ -103,11 +106,14 @@ export function defaultCalendar(overrides: Partial<DeclaredCalendar> = {}): Decl
  * Reads the declared business calendar from the controlled clock policy. A draft policy is
  * returned as not approved for reliance; the application never upgrades it silently.
  */
-export async function loadCalendarPolicy(): Promise<{
+export async function loadCalendarPolicy(version?: string): Promise<{
   calendar: DeclaredCalendar;
   policy: { configId: string; version: string; status: string; approvedBy: string | null; approvedAt: string | null; sourceSha256: string } | null;
 }> {
-  const pack = await getLatestControlledConfiguration<{ calendar?: Partial<DeclaredCalendar>; holidays?: string[]; timezone?: string }>("clock_policy", "part21-business-calendar").catch(() => null);
+  // A case pinned to a rule set reads the calendar revision of that rule set, so a closed case keeps its version.
+  const pack = version
+    ? await getControlledConfiguration<{ calendar?: Partial<DeclaredCalendar>; holidays?: string[]; timezone?: string }>("clock_policy", "part21-business-calendar", version).catch(() => { throw new Error(`The business-calendar revision ${version} this case is pinned to can't be read. An administrator should check Configuration for part21-business-calendar/${version}; it must not be deleted while cases use it.`); })
+    : await getLatestControlledConfiguration<{ calendar?: Partial<DeclaredCalendar>; holidays?: string[]; timezone?: string }>("clock_policy", "part21-business-calendar").catch(() => null);
   if (!pack) return { calendar: defaultCalendar(), policy: null };
   const declared = pack.payload.calendar ?? pack.payload;
   const approved = pack.status === "active" && Boolean(pack.approvedBy) && Boolean(pack.approvedAt);
@@ -251,10 +257,11 @@ export function computeGateStates(facts: Part21CaseFacts): Part21GateRow[] {
 export async function listPart21Cases(auditId: string, principal: AssurancePrincipal) {
   assertAuditPermission(principal, auditId, false);
   const rows = await listDomainRecords<Part21CaseFacts>(PART21_CASE_RECORD, auditId);
-  const { calendar } = await loadCalendarPolicy();
+  const calendars = new Map<string, DeclaredCalendar>();
+  for (const row of rows) { const v = pinnedClockPolicyVersion(row.ruleSet) ?? ""; if (!calendars.has(v)) calendars.set(v, (await loadCalendarPolicy(v || undefined)).calendar); }
   const asOf = new Date().toISOString();
   return rows.map(row => {
-    const schedule = computePart21Schedule(row, calendar, asOf);
+    const schedule = computePart21Schedule(row, calendars.get(pinnedClockPolicyVersion(row.ruleSet) ?? "")!, asOf);
     const gates = computeGateStates(row);
     const active = schedule.filter(branch => branch.triggerAt);
     const overdue = active.filter(branch => branch.status === "overdue" || branch.status === "missed" || branch.status === "satisfied_late" || branch.status === "unknown");
@@ -276,6 +283,7 @@ export async function listPart21Cases(auditId: string, principal: AssurancePrinc
       title: row.title,
       findingId: row.findingId ?? null,
       closed: Boolean(row.closure),
+      ruleSet: { atOpen: row.ruleSet?.atOpen?.id ?? null, inForce: row.ruleSet?.inForce?.id ?? null, atClose: row.ruleSet?.atClose?.id ?? null },
       createdAt: row.createdAt,
       updatedAt: row.updatedAt,
       clockStatus,
@@ -301,10 +309,11 @@ export async function getPart21Case(auditId: string, caseId: string, principal: 
   assertAuditPermission(principal, auditId, false);
   const facts = await getDomainRecordScoped<Part21CaseFacts>(PART21_CASE_RECORD, required(caseId, "caseId"), auditId);
   if (!facts) throw new Error("Part 21 case not found in this audit.");
-  const resolved = calendar && hasCalendarOverride(calendar) ? defaultCalendar(calendar) : (await loadCalendarPolicy()).calendar;
+  const resolved = calendar && hasCalendarOverride(calendar) ? defaultCalendar(calendar) : (await loadCalendarPolicy(pinnedClockPolicyVersion(facts.ruleSet))).calendar;
   const asOf = new Date().toISOString();
   return {
     source: "mysql-database",
+    ruleSet: facts.ruleSet ?? null,
     auditId,
     caseId: facts.caseId,
     title: facts.title,
@@ -341,6 +350,7 @@ export async function createPart21CaseRecord(input: { auditId: string; caseId?: 
     caseId, auditId, title: required(input.title, "title"), findingId: input.findingId, productId: input.productId,
     discovery: { documentedAt: pastInstant(input.documentedAt, "The discovery date"), basis: required(input.basis, "basis"), decisionId: `P21D-${crypto.randomUUID()}`, reviewerPersonId: String(reviewer.id ?? input.reviewerPersonId), evidence, recordedById: principal.id, recordedBy: principal.actor, recordedByRoles: part21RolesOf(principal.roleIds), recordedAt: new Date().toISOString() } as any,
     transmissions: [], holds: [], createdBy: principal.actor, createdAt: now, updatedAt: now,
+    ruleSet: await ruleSetForNewCase(principal.actor),
   };
   await upsertDomainRecord({ recordType: PART21_CASE_RECORD, recordId: caseId, auditId, payload: facts as unknown as Record<string, unknown> }, { expectedRevision: 0, actor: principal.id, createOnly: true });
   await appendAssuranceEvent({ type: "part21_case_opened", actor: principal.actor, auditId, entityId: caseId, payload: { documentedAt: facts.discovery!.documentedAt, reviewerPersonId: facts.discovery!.reviewerPersonId, evidenceIds: evidence.map(ref => ref.id), clockBasis: "discovery fact recorded; audit start does not start the clock" } });
@@ -422,6 +432,7 @@ export async function recordPart21Fact(input: { auditId: string; caseId: string;
       }
     }
       facts.closure = { closedAt: pastInstant(data.closedAt ?? new Date().toISOString(), "closedAt"), disposition: required(data.disposition, "disposition"), decisionId: `P21D-${crypto.randomUUID()}`, reviewerPersonId: required(data.reviewerPersonId, "reviewerPersonId") };
+      facts.ruleSet = freezeAtClose(facts.ruleSet, await currentRuleSet(), principal.actor);
       break;
     case "discovery":
       throw new Error("Discovery is recorded when the case is opened; it cannot be rewritten to restart the clock.");
@@ -431,7 +442,7 @@ export async function recordPart21Fact(input: { auditId: string; caseId: string;
   const result = await writeDomainRecord({ recordType: PART21_CASE_RECORD, recordId: caseId, auditId, payload: facts as unknown as Record<string, unknown> }, { expectedRevision: input.expectedRevision ?? envelope.revision, actor: principal.actor });
   await appendAssuranceEvent({ type: `part21_gate_${gate.id}_recorded`, actor: principal.actor, auditId, entityId: caseId, payload: { gate: gate.id, citation: gate.citation, decisionId: (facts as any)[gate.id]?.decisionId ?? null, evidenceIds: computeGateStates(facts).find(row => row.id === gate.id)?.evidenceIds ?? [], clockReset: false, graphWrite: "not_performed" } });
   void import("./dify-runner").then(m => m.advanceCaseFlow(auditId, caseId)).catch(() => undefined);
-  return { ok: true, caseId, gate: gate.id, revision: result.revision, facts, schedule: computePart21Schedule(facts, (await loadCalendarPolicy()).calendar) };
+  return { ok: true, caseId, gate: gate.id, revision: result.revision, facts, schedule: computePart21Schedule(facts, (await loadCalendarPolicy(pinnedClockPolicyVersion(facts.ruleSet))).calendar) };
 }
 
 export async function part21ProcessReference(calendar?: Partial<DeclaredCalendar>) {

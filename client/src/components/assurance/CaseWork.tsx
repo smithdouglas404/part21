@@ -291,6 +291,11 @@ function CaseDetail({ auditId, caseId, canWrite }: { auditId: string; caseId: st
         <div>
           <h3>{v.title}</h3>
           <p className="cw-muted">{v.caseId} · record revision {v.revision} · your roles: {v.you.roles.join(", ") || "none for Part 21"}</p>
+          <p className="cw-muted" title="The rule set is the approved configuration, eCFR snapshot and rule-engine version a case is judged under. Closed cases keep the version they closed under.">
+            Rule set: opened under {v.facts?.ruleSet?.atOpen?.id ?? "not recorded (opened before versioning)"}
+            {v.facts?.ruleSet?.inForce && v.facts.ruleSet.inForce.id !== v.facts.ruleSet.atOpen?.id ? `, now judged under ${v.facts.ruleSet.inForce.id}` : ""}
+            {v.facts?.ruleSet?.atClose ? `, closed under ${v.facts.ruleSet.atClose.id}` : v.closed ? ", closed before versioning" : ""}
+          </p>
         </div>
         {may("export.package") && (
           <div className="cw-row">

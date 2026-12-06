@@ -1,3 +1,4 @@
+import { getRuntimeSetting } from "./runtime-settings";
 /**
  * Supplies regulation text to the conversational agent.
  *
@@ -23,16 +24,16 @@ export type RegulatoryExcerpt = {
   reason?: string;
 };
 
-const MAX_EXCERPT_CHARS = 700;
-const MAX_EXCERPTS = 4;
-
-function truncate(text: string, max = MAX_EXCERPT_CHARS) {
+// Excerpt count and length are TokenOps settings (server/runtime-settings.ts).
+function truncate(text: string, max: number) {
   const clean = String(text ?? "").replace(/\s+/g, " ").trim();
   if (clean.length <= max) return { text: clean, truncated: false };
   return { text: `${clean.slice(0, max)}…`, truncated: true };
 }
 
-export async function regulatoryExcerptsFor(citations: string[], limit = MAX_EXCERPTS, maxChars = MAX_EXCERPT_CHARS): Promise<RegulatoryExcerpt[]> {
+export async function regulatoryExcerptsFor(citations: string[], limitArg?: number, maxCharsArg?: number): Promise<RegulatoryExcerpt[]> {
+  const limit = limitArg ?? await getRuntimeSetting("tokenops.regulation_excerpts");
+  const maxChars = maxCharsArg ?? await getRuntimeSetting("tokenops.regulation_excerpt_chars");
   const wanted = [...new Set((citations ?? []).map(citation => String(citation ?? "").trim()).filter(Boolean))];
   if (!wanted.length) return [];
 

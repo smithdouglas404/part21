@@ -56,6 +56,10 @@ export async function callMcpTool(name: string, args: Record<string, unknown> = 
   if (KNOWLEDGE_TOOL_NAMES.has(name)) return callKnowledgeTool(name, args);
   if (CASE_TOOL_NAMES.has(name)) return (await import("./part21-case-tools")).callCaseTool(name, args);
   switch (name) {
+    case "check_rule_updates": {
+      const { impactAnalysis } = await import("./ruleset");
+      return impactAnalysis(principal!);
+    }
     case "search_entities": {
       const query = String(args.query ?? "").toLowerCase();
       const types = Array.isArray(args.types) ? args.types.map(String) : undefined;

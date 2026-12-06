@@ -1,3 +1,4 @@
+import { requirePublicBaseUrl } from "./_core/public-url";
 // The connection between the app and Dify. Two credentials, both handled only by an administrator:
 //  - the token Dify presents to the app's MCP server (created here, shown once, pasted into Dify);
 //  - the API key of the Dify case flow (created in Dify, pasted here, stored encrypted).
@@ -26,9 +27,7 @@ export async function difyTokenPrincipalId() {
 export function privateMcpUrl() {
   const host = process.env.RAILWAY_PRIVATE_DOMAIN;
   if (host) return `http://${host}:${process.env.PORT ?? "3000"}/mcp`;
-  const pub = process.env.PART21_PUBLIC_URL;
-  if (!pub) throw new Error("Set PART21_PUBLIC_URL (or run on Railway's private network) so Dify knows where the MCP server is.");
-  return `${pub.replace(/\/$/, "")}/mcp`;
+  return `${requirePublicBaseUrl("to tell Dify where this app's MCP server is")}/mcp`;
 }
 
 export async function difyStatus() {

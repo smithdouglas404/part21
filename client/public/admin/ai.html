@@ -307,6 +307,16 @@
             });
             tr.lastChild.appendChild(btn);
           }
+          if (u.mfaEnabled) {
+            var mfa = document.createElement("button"); mfa.className = "secondary"; mfa.type = "button"; mfa.textContent = "Reset two-step"; mfa.style.marginLeft = "6px";
+            mfa.title = "For a lost phone: they set up their authenticator app again at their next password sign-in.";
+            mfa.addEventListener("click", async function () {
+              mfa.disabled = true;
+              try { var d = await A.call("/api/admin/users/" + u.id + "/reset-mfa", "POST", {}); renderAll(d.users); A.show($("peopleMsg"), "ok", "Two-step verification reset for " + (u.email || u.name) + ". They set it up again next time they sign in with a password."); }
+              catch (e) { A.show($("peopleMsg"), "error", e.message); mfa.disabled = false; }
+            });
+            tr.lastChild.appendChild(mfa);
+          }
         });
       }
       function openEdit(u) {

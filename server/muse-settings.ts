@@ -152,7 +152,7 @@ export async function resolveMuseConnector(principalId: string): Promise<Resolve
   if (settings.appWideEnabled && adminToken && process.env.MUSE_ADMIN_BASE_URL) {
     return { source: "admin-shared", baseUrl: process.env.MUSE_ADMIN_BASE_URL, token: adminToken, reason: "App-wide sharing is enabled by the administrator." };
   }
-  return { source: "none", baseUrl: null, token: null, reason: settings.appWideEnabled ? "App-wide sharing is enabled but the administrator connector isn't fully configured (MUSE_ADMIN_TOKEN and MUSE_ADMIN_BASE_URL)." : "No personal connector and app-wide sharing is off; the built-in grounded agent is used." };
+  return { source: "none", baseUrl: null, token: null, reason: settings.appWideEnabled ? `App-wide sharing is on, but the shared Muse connector is missing ${[!adminToken && "MUSE_ADMIN_TOKEN", !process.env.MUSE_ADMIN_BASE_URL && "MUSE_ADMIN_BASE_URL"].filter(Boolean).join(" and ")}. To fix: in Railway, open the part21-app service → Variables, add MUSE_ADMIN_BASE_URL (your Muse server's address, e.g. https://muse.yourcompany.com) and MUSE_ADMIN_TOKEN (the admin token from Muse), then redeploy. Until then the built-in grounded agent is used.` : "No personal connector and app-wide sharing is off; the built-in grounded agent is used." };
 }
 
 export async function museReadiness(principalId: string) {

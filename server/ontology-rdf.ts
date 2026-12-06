@@ -1,0 +1,145 @@
+/**
+ * The ontology and the knowledge graph as RDF.
+ *
+ * - The ontology is written as OWL in Turtle: classes (with rdfs:subClassOf), object properties
+ *   (domain, range, whether they are temporal) and datatype properties.
+ * - An audit's graph is written as triples (N-Triples or Turtle). Every relationship appears twice:
+ *   as a plain triple (subject, predicate, object) for ordinary queries, and as an assertion record
+ *   carrying its valid time and recorded time, so the bitemporal history survives the export.
+ *   The export takes the same asOf / effectiveAt arguments as the graph screen.
+ *
+ * IRIs are URNs (urn:part21-assurance:...), not web addresses, so they never point at a particular
+ * installation and stay stable when the app moves.
+ */
+import fs from "node:fs";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+import type { OntologyDefinition } from "./ontology-store";
+
+export const ONT = "urn:part21-assurance:ontology#";
+const RDF = "http://www.w3.org/1999/02/22-rdf-syntax-ns#";
+const RDFS = "http://www.w3.org/2000/01/rdf-schema#";
+const OWL = "http://www.w3.org/2002/07/owl#";
+const XSD = "http://www.w3.org/2001/XMLSchema#";
+
+type ClassDef = { id: string; label?: string; description?: string; subClassOf?: string; properties?: { name: string; type: string; required?: boolean }[] };
+type RelDef = { id: string; from: string; to: string; label?: string; temporal?: boolean; inverse?: string };
+export type FullOntology = OntologyDefinition & { classes: ClassDef[]; relations: RelDef[]; source?: string; summary?: string };
+
+export function loadOntologyAdditions(): { version: string; summary: string; classes: ClassDef[]; relations: RelDef[] } {
+  const here = path.dirname(fileURLToPath(import.meta.url));
+  for (const candidate of [path.resolve(here, "../content/part21-ontology-additions.v0.2.0.json"), path.resolve(here, "content/part21-ontology-additions.v0.2.0.json"), path.resolve(process.cwd(), "content/part21-ontology-additions.v0.2.0.json")]) {
+    if (fs.existsSync(candidate)) return JSON.parse(fs.readFileSync(candidate, "utf8"));
+  }
+  throw new Error("The ontology update file content/part21-ontology-additions.v0.2.0.json is missing from this build.");
+}
+
+/** The proposed revision: everything in the active ontology, plus the additions. Nothing is removed, so the current graph stays valid. */
+export function mergeOntology(active: FullOntology, additions = loadOntologyAdditions()): FullOntology {
+  const classIds = new Set(active.classes.map(c => c.id.toLowerCase()));
+  const relationIds = new Set(active.relations.map(r => r.id));
+  return {
+    ...active,
+    version: additions.version,
+    summary: additions.summary,
+    classes: [...active.classes, ...additions.classes.filter(c => !classIds.has(c.id.toLowerCase()))],
+    relations: [...active.relations, ...additions.relations.filter(r => !relationIds.has(r.id))],
+  };
+}
+
+const esc = (s: string) => s.replace(/\\/g, "\\\\").replace(/"/g, '\\"').replace(/\n/g, "\\n").replace(/\r/g, "\\r");
+const local = (s: string) => encodeURIComponent(s).replace(/[!'()*.~-]/g, c => `%${c.charCodeAt(0).toString(16).toUpperCase()}`);
+const xsdFor = (t: string) => t === "date" ? `${XSD}dateTime` : t === "number" ? `${XSD}decimal` : t === "boolean" ? `${XSD}boolean` : `${XSD}string`;
+
+export function ontologyToTurtle(o: FullOntology): string {
+  const out: string[] = [
+    `@prefix p21: <${ONT}> .`, `@prefix rdf: <${RDF}> .`, `@prefix rdfs: <${RDFS}> .`, `@prefix owl: <${OWL}> .`, `@prefix xsd: <${XSD}> .`, "",
+    `<urn:part21-assurance:ontology> a owl:Ontology ;`,
+    `  owl:versionInfo "${esc(String(o.version ?? ""))}" ;`,
+    `  rdfs:comment "${esc(String((o as any).summary ?? (o as any).source ?? "Part 21 assurance ontology"))}" .`, "",
+    `p21:temporal a owl:AnnotationProperty ; rdfs:comment "true when the relationship has valid-time history (bitemporal graph)" .`,
+    `p21:validFrom a owl:DatatypeProperty ; rdfs:range xsd:dateTime .`,
+    `p21:validTo a owl:DatatypeProperty ; rdfs:range xsd:dateTime .`,
+    `p21:recordedAt a owl:DatatypeProperty ; rdfs:range xsd:dateTime .`,
+    `p21:Assertion a owl:Class ; rdfs:comment "A relationship with its valid time and recorded time." .`, "",
+  ];
+  const datatypeProps = new Map<string, Set<string>>();
+  for (const c of o.classes) {
+    const lines = [`p21:${local(c.id)} a owl:Class`];
+    if (c.label) lines.push(`rdfs:label "${esc(c.label)}"`);
+    if (c.description) lines.push(`rdfs:comment "${esc(c.description)}"`);
+    if (c.subClassOf) lines.push(`rdfs:subClassOf p21:${local(c.subClassOf)}`);
+    out.push(`${lines.join(" ;\n  ")} .`);
+    for (const p of c.properties ?? []) {
+      if (!datatypeProps.has(p.name)) datatypeProps.set(p.name, new Set());
+      datatypeProps.get(p.name)!.add(`${c.id}|${p.type}`);
+    }
+  }
+  out.push("");
+  for (const r of o.relations) {
+    out.push(`p21:${local(r.id)} a owl:ObjectProperty ;\n  rdfs:label "${esc(r.label ?? r.id)}" ;\n  rdfs:domain p21:${local(r.from)} ;\n  rdfs:range p21:${local(r.to)} ;\n  p21:temporal ${r.temporal ? "true" : "false"}${r.inverse ? ` ;\n  owl:inverseOf p21:${local(r.inverse)}` : ""} .`);
+  }
+  out.push("");
+  for (const [name, uses] of datatypeProps) {
+    const types = [...new Set([...uses].map(u => u.split("|")[1]))];
+    out.push(`p21:prop_${local(name)} a owl:DatatypeProperty ; rdfs:label "${esc(name)}"${types.length === 1 ? ` ; rdfs:range <${xsdFor(types[0])}>` : ""} .`);
+  }
+  return out.join("\n") + "\n";
+}
+
+type Node = { id: string; type: string; label?: string; payload?: Record<string, unknown> };
+type Edge = { id: string; from: string; to: string; relation: string; payload?: Record<string, unknown> };
+type Event = { id: string; entityId: string; validFrom: string; validTo: string | null; recordedAt: string; operation?: string };
+
+function literal(value: unknown): string | null {
+  if (value === null || value === undefined) return null;
+  if (typeof value === "boolean") return `"${value}"^^<${XSD}boolean>`;
+  if (typeof value === "number" && Number.isFinite(value)) return `"${value}"^^<${XSD}decimal>`;
+  if (typeof value === "string") return /^\d{4}-\d{2}-\d{2}T[\d:.]+Z$/.test(value) ? `"${value}"^^<${XSD}dateTime>` : `"${esc(value)}"`;
+  return null;
+}
+
+/** N-Triples lines for an audit's graph projection (already scoped and time-filtered by the graph store). */
+export function graphToNTriples(auditId: string, projection: { nodes: Node[]; edges: Edge[]; temporalEvents?: Event[]; asOf: string; effectiveAt: string; ontologyVersion?: string }): string {
+  const base = `urn:part21-assurance:audit:${local(auditId)}:`;
+  const iri = (id: string) => `<${base}${local(id)}>`;
+  const lines: string[] = [];
+  const t = (s: string, p: string, o: string) => lines.push(`${s} <${p}> ${o} .`);
+  const graphIri = `<${base}graph>`;
+  t(graphIri, `${RDF}type`, `<${ONT}GraphExport>`);
+  t(graphIri, `${ONT}asOf`, `"${projection.asOf}"^^<${XSD}dateTime>`);
+  t(graphIri, `${ONT}effectiveAt`, `"${projection.effectiveAt}"^^<${XSD}dateTime>`);
+  if (projection.ontologyVersion) t(graphIri, `${ONT}ontologyVersion`, `"${esc(projection.ontologyVersion)}"`);
+  for (const n of projection.nodes) {
+    const s = iri(n.id);
+    t(s, `${RDF}type`, `<${ONT}${local(n.type)}>`);
+    if (n.label) t(s, `${RDFS}label`, `"${esc(n.label)}"`);
+    for (const [k, v] of Object.entries(n.payload ?? {})) { const lit = literal(v); if (lit && k.length < 60) t(s, `${ONT}prop_${local(k)}`, lit); }
+  }
+  const eventsBy = new Map<string, Event[]>();
+  for (const e of projection.temporalEvents ?? []) eventsBy.set(e.entityId, [...(eventsBy.get(e.entityId) ?? []), e]);
+  for (const e of projection.edges) {
+    t(iri(e.from), `${ONT}${local(e.relation)}`, iri(e.to));
+    const a = iri(`assertion/${e.id}`);
+    t(a, `${RDF}type`, `<${ONT}Assertion>`);
+    t(a, `${RDF}subject`, iri(e.from)); t(a, `${RDF}predicate`, `<${ONT}${local(e.relation)}>`); t(a, `${RDF}object`, iri(e.to));
+    const p = e.payload ?? {};
+    const ev = (eventsBy.get(e.id) ?? [])[0];
+    const validFrom = (p.validFrom ?? p.effectiveFrom ?? ev?.validFrom) as string | undefined;
+    const validTo = (p.validTo ?? p.effectiveTo ?? ev?.validTo) as string | undefined | null;
+    const recordedAt = (ev?.recordedAt ?? p.recordedAt) as string | undefined;
+    if (validFrom) t(a, `${ONT}validFrom`, `"${esc(String(validFrom))}"^^<${XSD}dateTime>`);
+    if (validTo) t(a, `${ONT}validTo`, `"${esc(String(validTo))}"^^<${XSD}dateTime>`);
+    if (recordedAt) t(a, `${ONT}recordedAt`, `"${esc(String(recordedAt))}"^^<${XSD}dateTime>`);
+  }
+  for (const ev of projection.temporalEvents ?? []) {
+    const s = iri(`event/${ev.id}`);
+    t(s, `${RDF}type`, `<${ONT}TemporalEvent>`);
+    t(s, `${ONT}eventAbout`, iri(ev.entityId));
+    if (ev.operation) t(s, `${ONT}operation`, `"${esc(ev.operation)}"`);
+    t(s, `${ONT}validFrom`, `"${ev.validFrom}"^^<${XSD}dateTime>`);
+    if (ev.validTo) t(s, `${ONT}validTo`, `"${ev.validTo}"^^<${XSD}dateTime>`);
+    t(s, `${ONT}recordedAt`, `"${ev.recordedAt}"^^<${XSD}dateTime>`);
+  }
+  return lines.join("\n") + "\n";
+}
