@@ -33,6 +33,10 @@ async function gate<T>(work: () => Promise<T>): Promise<T> {
 }
 const TRANSIENT = /fetch failed|timed? ?out|aborted|ECONN|socket|EPIPE|network|terminated|UND_ERR/i;
 export const isTransient = (message?: string) => Boolean(message && TRANSIENT.test(message));
+/** A flow is repaired at most this many times; after that it waits for a person (shown on the flows pages). */
+const MAX_RESTARTS = 5;
+/** A run left "running" for 10 minutes was cut off (a restart or a lost connection). */
+const isStale = (r: { status: string; updatedAt: string }) => r.status === "running" && Date.now() - Date.parse(r.updatedAt) > 10 * 60_000;
 async function difyFetch(path: string, init: RequestInit, timeoutMs: number): Promise<Response> {
   let last: unknown;
   for (let attempt = 0; attempt < 3; attempt++) {
@@ -179,7 +183,7 @@ async function advanceUnlocked(auditId: string, caseId: string) {
     const envelope = await loadRun(auditId, caseId);
     if (!envelope) return null;
     const run = { ...envelope.payload };
-    const restartable = (run.restarts ?? 0) < 3 && ((run.status === "finished" && (await currentGroup(auditId, caseId)) !== "done") || (run.status === "failed" && isTransient(run.error)));
+    const restartable = (run.restarts ?? 0) < MAX_RESTARTS && ((run.status === "finished" && (await currentGroup(auditId, caseId)) !== "done") || run.status === "failed" || isStale(run));
     if (restartable) {
       // The flow ended on a branch that no longer fits the case (a decision changed later): run it again.
       const restarts = (run.restarts ?? 0) + 1;
@@ -338,9 +342,8 @@ export async function sweepFlowsOnce(): Promise<{ checked: number; nudged: numbe
       if (!auditId) continue;
       const runs = await listDomainRecords<DifyRun>(RECORD, auditId);
       for (const r of runs) {
-        if (!r.caseId || r.status === "running") continue;
-        if ((r.restarts ?? 0) >= 3 && r.status !== "waiting") continue;
-        if (r.status === "failed" && !isTransient(r.error)) continue;
+        if (!r.caseId || (r.status === "running" && !isStale(r))) continue;
+        if ((r.restarts ?? 0) >= MAX_RESTARTS && r.status !== "waiting") continue;
         checked++;
         const group = await currentGroup(auditId, r.caseId).catch(() => null);
         if (!group) continue;
