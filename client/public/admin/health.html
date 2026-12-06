@@ -48,7 +48,7 @@
     <section>
       <h2>Scheduled self-heal</h2>
       <p class="muted">When self-heal is on, a Claude scheduled task (named "Part 21 self-heal") reads the latest check and fixes routine problems itself, such as restarting a stuck service. For a code problem it prepares a fix for your approval, and nothing reaches live until you approve it. It never changes case records or regulatory decisions, and it reports to you what it found and did. Each run uses some Claude usage; the 10-minute checks above are the app's own code and use none.</p>
-      <p class="muted">The scheduled task itself lives in Claude, not in this app. While self-heal is off it is switched off in Claude too, so it never runs. When you switch self-heal on here, also switch on "Part 21 self-heal" in Claude's scheduled tasks (or ask Claude to). It wakes about 1 AM, 7 AM, 1 PM and 7 PM Eastern and acts only as often as you choose below.</p>
+      <p class="muted">The scheduled task itself lives in Claude, not in this app, and this switch can't turn it off there. It wakes about 1 AM, 7 AM, 1 PM and 7 PM Eastern; while self-heal is off here it sees that and stops straight away, using very little. For no Claude usage at all, also switch off "Part 21 self-heal" in Claude's scheduled tasks, and switch it back on there when you turn self-heal on here.</p>
       <div class="check-row"><input type="checkbox" id="enabled" /><label for="enabled" style="margin:0"><b>Self-heal is on</b> (off by default; the 10-minute checks above run either way and use no Claude usage)</label></div>
       <div class="sched" id="schedBox">
         <div><label for="every">How often it may act</label>
