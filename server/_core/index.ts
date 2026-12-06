@@ -591,6 +591,39 @@ async function startServer() {
     const m = await import("../dify-runner");
     return { ok: true, configured: await m.difyConfiguredAsync(), map: m.FLOW_MAP, links: m.difyLinks(), at: new Date().toISOString(), flows: await m.listCaseFlows([auditId]) };
   }));
+  // Integrations health and the self-heal schedule (administrators).
+  app.get("/api/admin/health", hitlRoute(async () => {
+    requireAdministrator(currentPrincipal());
+    const h = await import("../integration-health");
+    return { ok: true, report: await h.latestHealth(), schedule: await h.selfHealSchedule(), choices: h.SELF_HEAL_CHOICES };
+  }));
+  app.post("/api/admin/health/run", hitlRoute(async () => {
+    requireAdministrator(currentPrincipal());
+    return { ok: true, report: await (await import("../integration-health")).runHealthCheck("run by an administrator") };
+  }));
+  app.post("/api/admin/selfheal", hitlRoute(async req => {
+    const principal = currentPrincipal(); requireAdministrator(principal);
+    const h = await import("../integration-health");
+    const schedule = await h.saveSelfHealSchedule(req.body ?? {}, principal.actor);
+    return { ok: true, schedule: { ...schedule, dueThisHour: h.dueThisHour(schedule) } };
+  }));
+  // Dify case flow backups (administrators).
+  app.get("/api/admin/dify/backups", hitlRoute(async () => {
+    requireAdministrator(currentPrincipal());
+    return { ok: true, ...(await (await import("../dify-backups")).backupStatus()) };
+  }));
+  app.post("/api/admin/dify/backups/account", hitlRoute(async req => {
+    const principal = currentPrincipal(); requireAdministrator(principal);
+    return { ok: true, ...(await (await import("../dify-backups")).saveBackupAccount(req.body ?? {}, principal.actor)) };
+  }));
+  app.post("/api/admin/dify/backups/run", hitlRoute(async () => {
+    const principal = currentPrincipal(); requireAdministrator(principal);
+    return { ok: true, ...(await (await import("../dify-backups")).backupNow("backed up by an administrator", principal.actor, true)) };
+  }));
+  app.post("/api/admin/dify/backups/:id/restore", hitlRoute(async req => {
+    const principal = currentPrincipal(); requireAdministrator(principal);
+    return { ok: true, ...(await (await import("../dify-backups")).restoreBackup(String(req.params.id), principal.actor)) };
+  }));
   app.get("/api/admin/flows", hitlRoute(async () => {
     requireAdministrator(currentPrincipal());
     const m = await import("../dify-runner");
@@ -1885,6 +1918,8 @@ async function startServer() {
   server.listen(port, "::", () => {
     console.log(`Server listening on port ${port}`);
     void import("../dify-runner").then(m => m.startFlowSweeper()).catch(error => console.warn("[dify] sweeper not started", error instanceof Error ? error.message : error));
+    void import("../integration-health").then(m => m.startHealthMonitor()).catch(error => console.warn("[health] monitor not started", error instanceof Error ? error.message : error));
+    void import("../dify-backups").then(m => m.startBackupSchedule()).catch(error => console.warn("[dify-backup] schedule not started", error instanceof Error ? error.message : error));
     const reconcile = () => reconcilePart21Supervision()
       .then(result => { if (result.checked) console.log(`[Part21] supervision reconciliation: ${result.rebound} rebound of ${result.checked} checked`); })
       .catch(error => console.error("[Part21] supervision reconciliation failed:", error instanceof Error ? error.message : error));

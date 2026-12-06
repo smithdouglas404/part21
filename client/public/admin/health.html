@@ -1,0 +1,105 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Health &amp; self-healing · Part 21 Assurance OS</title>
+  <link rel="stylesheet" href="/admin/ai-pages.css" />
+  <link rel="stylesheet" href="/admin/flows.css" />
+  <style>
+    .checks { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; }
+    .checks li { border: 1px solid #1f2f42; border-radius: 10px; background: #09111b; padding: 12px 14px; display: grid; grid-template-columns: 22px 1fr; gap: 4px 10px; }
+    .checks li.bad { border-color: #7a3242; }
+    .checks .mark { width: 14px; height: 14px; border-radius: 50%; margin-top: 3px; background: #3b5269; }
+    .checks li.good .mark { background: #3ddc84; }
+    .checks li.bad .mark { background: #ff6b81; }
+    .checks h3 { margin: 0; font-size: 15px; }
+    .checks p { margin: 0; grid-column: 2; font-size: 13px; color: #a9bccd; }
+    .checks p.fixed { color: #9cc9ff; }
+    .overall { font-size: 15px; margin: 0 0 12px; }
+    .overall.good { color: #b9f3cc; } .overall.bad { color: #ffc2cc; }
+    .sched { display: grid; grid-template-columns: 220px 1fr; gap: 0 14px; align-items: end; }
+    @media (max-width: 720px) { .sched { grid-template-columns: 1fr; } }
+    .check-row { display: flex; gap: 8px; align-items: center; margin: 6px 0 14px; font-size: 14px; }
+    .check-row input { width: auto; }
+  </style>
+</head>
+<body>
+  <main class="wide">
+    <p class="brand">Part 21 Assurance OS · Administration</p>
+    <h1>Health &amp; self-healing</h1>
+    <p class="lead">The app is the source of truth. Nasiko and Dify keep copies of what they need from it, and this page checks they still match. Simple fixes happen automatically, like refreshing a tool list or putting a flow back in step. Anything else is listed here for the scheduled self-heal run and for you. Checks run every 10 minutes.</p>
+    <nav class="tabs" aria-label="Pages">
+      <a href="/admin/ai.html">People &amp; AI</a>
+      <a href="/admin/flows.html">Case flows</a>
+      <a href="/admin/health.html" class="active" aria-current="page">Health</a>
+      <a href="/">Back to the app</a>
+    </nav>
+    <div class="msg" id="pageError" role="alert"></div>
+
+    <section>
+      <div class="live-row"><h2>Integrations</h2><p class="live" id="when"></p></div>
+      <p class="overall" id="overall">Loading…</p>
+      <ol class="checks" id="checks"></ol>
+      <div class="row" style="margin-top:14px"><button id="runBtn" type="button">Check now</button></div>
+      <div class="msg" id="runMsg" role="status"></div>
+    </section>
+
+    <section>
+      <h2>Scheduled self-heal</h2>
+      <p class="muted">A Claude scheduled task looks at the latest check every hour and acts only in the hours you choose here. It fixes routine problems itself, such as restarting a stuck service, refreshing a tool list or putting flows back in step. For a code problem it prepares a fix for your approval; nothing reaches live until you approve it. It never changes case records or regulatory decisions, and it sends you a report of what it found and did.</p>
+      <div class="sched">
+        <div><label for="every">Run the self-heal</label>
+          <select id="every"></select></div>
+        <div class="check-row"><input type="checkbox" id="paused" /><label for="paused" style="margin:0">Paused (checks still run; nothing is repaired by the scheduled task)</label></div>
+      </div>
+      <p class="muted" id="schedState"></p>
+      <div class="row"><button id="saveSched" type="button">Save schedule</button></div>
+      <div class="msg" id="schedMsg" role="status"></div>
+    </section>
+  </main>
+  <script src="/admin/ai-keys-form.js"></script>
+  <script>
+    (function () {
+      var A = window.AiPages, $ = function (id) { return document.getElementById(id); };
+      function ago(iso) { var s = Math.round((Date.now() - Date.parse(iso)) / 1000); return s < 90 ? s + " seconds ago" : Math.round(s / 60) + " minutes ago"; }
+      function showReport(r) {
+        var list = $("checks"); list.innerHTML = "";
+        if (!r) { $("overall").textContent = "No check has run yet. The first runs a minute after the app starts; or click Check now."; $("overall").className = "overall"; return; }
+        $("when").textContent = "Last checked " + ago(r.at) + " (" + new Date(r.at).toLocaleString() + ")";
+        $("overall").textContent = r.ok ? "Everything is in step." : r.problems.length + (r.problems.length === 1 ? " problem needs attention." : " problems need attention.");
+        $("overall").className = "overall " + (r.ok ? "good" : "bad");
+        r.checks.forEach(function (c) {
+          var li = document.createElement("li"); li.className = c.ok === true ? "good" : c.ok === false ? "bad" : "";
+          var m = document.createElement("span"); m.className = "mark"; m.setAttribute("aria-hidden", "true"); li.appendChild(m);
+          var h = document.createElement("h3"); h.textContent = c.label + (c.ok === true ? "" : c.ok === false ? " (needs attention)" : " (not set up)"); li.appendChild(h);
+          var p = document.createElement("p"); p.textContent = c.detail; li.appendChild(p);
+          if (c.repaired) { var f = document.createElement("p"); f.className = "fixed"; f.textContent = "Fixed automatically: " + c.repaired; li.appendChild(f); }
+          list.appendChild(li);
+        });
+      }
+      function showSchedule(s, choices) {
+        var sel = $("every");
+        if (!sel.options.length) (choices || [1, 2, 4, 6, 12, 24]).forEach(function (h) { var o = document.createElement("option"); o.value = h; o.textContent = h === 1 ? "Every hour" : h === 24 ? "Once a day" : "Every " + h + " hours"; sel.appendChild(o); });
+        sel.value = String(s.everyHours); $("paused").checked = Boolean(s.paused);
+        $("schedState").textContent = s.paused ? "Paused." : "Runs " + (s.everyHours === 1 ? "every hour" : s.everyHours === 24 ? "once a day (midnight UTC)" : "every " + s.everyHours + " hours (UTC)") + "." + (s.updatedAt ? " Last changed " + new Date(s.updatedAt).toLocaleString() + " by " + s.updatedBy + "." : "");
+      }
+      async function load() {
+        try { var d = await A.call("/api/admin/health"); showReport(d.report); showSchedule(d.schedule, d.choices); }
+        catch (e) { A.show($("pageError"), "error", e.message); }
+      }
+      $("runBtn").addEventListener("click", async function () {
+        var b = this; b.disabled = true; A.show($("runMsg"), "info", "Checking Nasiko, Dify and every case flow… this can take a minute.");
+        try { var d = await A.call("/api/admin/health/run", "POST", {}); showReport(d.report); A.show($("runMsg"), "ok", "Checked."); }
+        catch (e) { A.show($("runMsg"), "error", e.message); } finally { b.disabled = false; }
+      });
+      $("saveSched").addEventListener("click", async function () {
+        var b = this; b.disabled = true;
+        try { var d = await A.call("/api/admin/selfheal", "POST", { everyHours: Number($("every").value), paused: $("paused").checked }); showSchedule(d.schedule); A.show($("schedMsg"), "ok", "Schedule saved."); }
+        catch (e) { A.show($("schedMsg"), "error", e.message); } finally { b.disabled = false; }
+      });
+      load(); setInterval(load, 60000);
+    })();
+  </script>
+</body>
+</html>

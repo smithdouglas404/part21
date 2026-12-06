@@ -20,6 +20,7 @@
       <a href="#nasiko" data-tab="nasiko">Nasiko</a>
       <a href="#dify" data-tab="dify">Dify</a>
       <a href="/admin/flows.html">Case flows</a>
+      <a href="/admin/health.html">Health</a>
       <a href="/">Back to the app</a>
     </nav>
     <p class="consoles" id="consoles" hidden>Open the consoles: <a id="lnDify" target="_blank" rel="noopener">Dify (case flows)</a> · <a id="lnNasiko" target="_blank" rel="noopener">Nasiko (agents, flows, LLM router)</a></p>
@@ -139,6 +140,20 @@
         </form>
         <div class="msg" id="dfMsg" role="status"></div>
       </section>
+      <section>
+        <h2>Backups of the case flow</h2>
+        <p class="muted">The app backs up the Dify case flow every day and whenever it changes in Dify, and keeps the last 5. If someone changes the flow by mistake, choose a backup and restore it: the app puts that version back in Dify and publishes it, after backing up what is there now. Dify only allows this through a signed-in account, so give the app its own Dify account: in Dify, invite a member (for example part21-backup@your-domain) with the Editor role, then enter its email and password here. The password is stored encrypted and never shown again.</p>
+        <p id="bkState" class="muted">Checking…</p>
+        <form id="bkForm" autocomplete="off">
+          <label for="bkEmail">Dify account email</label>
+          <input id="bkEmail" type="email" autocomplete="off" placeholder="part21-backup@…" />
+          <label for="bkPassword">Password</label>
+          <input id="bkPassword" type="password" autocomplete="new-password" />
+          <div class="row" style="margin-top:14px"><button id="bkSaveBtn" type="submit">Save account</button><button class="secondary" id="bkRunBtn" type="button">Back up now</button></div>
+        </form>
+        <div class="msg" id="bkMsg" role="status"></div>
+        <div class="table-wrap" style="margin-top:14px"><table><thead><tr><th>Taken</th><th>Why</th><th>Size</th><th></th></tr></thead><tbody id="bkRows"><tr><td colspan="4" class="muted">No backups yet.</td></tr></tbody></table></div>
+      </section>
     </div>
 
     <div id="tab-approvals" hidden>
@@ -223,7 +238,7 @@
         if (["people", "company", "usage", "voice", "approvals", "nasiko", "dify"].indexOf(tab) < 0) tab = "people";
         ["people", "company", "usage", "voice", "approvals", "nasiko", "dify"].forEach(function (t) { $("tab-" + t).hidden = t !== tab; });
         document.querySelectorAll("nav.tabs a[data-tab]").forEach(function (a) { a.classList.toggle("active", a.dataset.tab === tab); });
-        if (!loaded[tab]) { loaded[tab] = true; ({ people: loadPeople, company: loadCompany, usage: loadUsage, voice: loadVoice, approvals: loadApprovals, nasiko: loadNasiko, dify: loadDify })[tab](); }
+        if (!loaded[tab]) { loaded[tab] = true; ({ people: loadPeople, company: loadCompany, usage: loadUsage, voice: loadVoice, approvals: loadApprovals, nasiko: loadNasiko, dify: function () { loadDify(); loadBackups(); } })[tab](); }
       }
       window.addEventListener("hashchange", selectTab);
 
@@ -418,9 +433,45 @@
         $("dfState").textContent = parts.join(" ");
       }
       async function loadDify() { try { showDify(await A.call("/api/admin/dify")); } catch (e) { A.show($("dfMsg"), "error", e.message); } }
-      $("dfTokenBtn").addEventListener("click", async function () {
-        if (!confirm("Create a new token for Dify? Any earlier Dify token stops working.")) return;
-        try { var d = await A.call("/api/admin/dify/token", "POST", {}); $("dfToken").value = d.token; $("dfTokenBox").hidden = false; A.show($("dfMsg"), "ok", "Token created. Paste it into Dify's MCP server headers as: Bearer <token>."); loadDify(); } catch (e) { A.show($("dfMsg"), "error", e.message); }
+      // Two clicks instead of a browser dialog (some browsers block dialogs silently).
+      function confirmClick(btn, question, run) {
+        var label = btn.textContent, armed = false, timer = null;
+        btn.addEventListener("click", function () {
+          if (!armed) { armed = true; btn.textContent = question; timer = setTimeout(function () { armed = false; btn.textContent = label; }, 6000); return; }
+          clearTimeout(timer); armed = false; btn.textContent = label; run();
+        });
+      }
+      confirmClick($("dfTokenBtn"), "Click again: the old Dify token stops working", async function () {
+        try { var d = await A.call("/api/admin/dify/token", "POST", {}); $("dfToken").value = d.token; $("dfTokenBox").hidden = false; A.show($("dfMsg"), "ok", "Token created. Paste it into Dify's MCP server header Authorization."); loadDify(); } catch (e) { A.show($("dfMsg"), "error", e.message); }
+      });
+      // Backups
+      function showBackups(d) {
+        var a = d.account;
+        $("bkState").textContent = a ? ("Backups use the Dify account " + a.email + (a.lastLoginOk === true ? " (signed in " + new Date(a.lastLoginAt).toLocaleString() + ")." : a.lastLoginOk === false ? " — Dify refused it: " + (a.lastError || "") : ".")) : "No Dify account saved yet, so there are no backups.";
+        $("bkRunBtn").disabled = !a;
+        var body = $("bkRows"); body.innerHTML = "";
+        if (!d.backups.length) { body.innerHTML = '<tr><td colspan="4" class="muted">No backups yet.</td></tr>'; return; }
+        d.backups.forEach(function (b, i) {
+          var tr = document.createElement("tr");
+          [new Date(b.at).toLocaleString() + (i === 0 ? " (latest)" : ""), b.reason + " · " + b.by, Math.round(b.bytes / 1024) + " KB"].forEach(function (t) { var td = document.createElement("td"); td.textContent = t; tr.appendChild(td); });
+          var td = document.createElement("td"); var btn = document.createElement("button"); btn.type = "button"; btn.className = "secondary"; btn.textContent = "Restore";
+          confirmClick(btn, "Click again to restore this version", async function () {
+            btn.disabled = true; A.show($("bkMsg"), "info", "Restoring and publishing in Dify…");
+            try { await A.call("/api/admin/dify/backups/" + encodeURIComponent(b.id) + "/restore", "POST", {}); A.show($("bkMsg"), "ok", "Restored the version from " + new Date(b.at).toLocaleString() + " and published it. What was there before is in the list as a backup."); loadBackups(); }
+            catch (e) { A.show($("bkMsg"), "error", e.message); } finally { btn.disabled = false; }
+          });
+          td.appendChild(btn); tr.appendChild(td); body.appendChild(tr);
+        });
+      }
+      async function loadBackups() { try { showBackups(await A.call("/api/admin/dify/backups")); } catch (e) { A.show($("bkMsg"), "error", e.message); } }
+      $("bkForm").addEventListener("submit", async function (ev) {
+        ev.preventDefault(); var b = $("bkSaveBtn"); b.disabled = true; A.show($("bkMsg"), "info", "Signing in to Dify with this account…");
+        try { await A.call("/api/admin/dify/backups/account", "POST", { email: $("bkEmail").value, password: $("bkPassword").value }); $("bkPassword").value = ""; A.show($("bkMsg"), "ok", "Saved, and Dify accepted it. Taking the first backup…"); await A.call("/api/admin/dify/backups/run", "POST", {}); A.show($("bkMsg"), "ok", "Saved, and the first backup is taken."); loadBackups(); }
+        catch (e) { A.show($("bkMsg"), "error", e.message); } finally { b.disabled = false; }
+      });
+      $("bkRunBtn").addEventListener("click", async function () {
+        var b = this; b.disabled = true; A.show($("bkMsg"), "info", "Backing up…");
+        try { await A.call("/api/admin/dify/backups/run", "POST", {}); A.show($("bkMsg"), "ok", "Backed up."); loadBackups(); } catch (e) { A.show($("bkMsg"), "error", e.message); } finally { b.disabled = false; }
       });
       $("dfCopyBtn").addEventListener("click", function () { navigator.clipboard.writeText($("dfToken").value).then(function () { A.show($("dfMsg"), "ok", "Copied."); }); });
       $("dfForm").addEventListener("submit", async function (ev) {
