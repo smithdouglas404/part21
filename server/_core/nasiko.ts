@@ -123,6 +123,62 @@ async function findPart21Connector(session: any) {
   return connectors.find(c => c?.name === MCP_CONNECTOR_NAME || c?.slug === MCP_CONNECTOR_NAME);
 }
 
+// ── AI Exchange (the skills hub) in Nasiko's MCP gateway ──────────────────
+// AI Exchange issues a service key sealed to this server's public key (POST /api/admin/service-keys);
+// it arrives as AI_EXCHANGE_SEALED_KEY, so the plain key is never seen by a person or an agent.
+// The four AI Exchange tools are read-only, so all of them are allowed.
+const AIX_CONNECTOR_NAME = "ai-exchange";
+const aiExchangeUrl = () => (process.env.AI_EXCHANGE_MCP_URL ?? "").replace(/\/$/, "");
+let integrationKey: { privateKey: crypto.KeyObject; publicDer: string } | null = null;
+export async function integrationPublicKey() {
+  if (integrationKey) return integrationKey.publicDer;
+  let stored = await getSetting<{ privatePem: string; publicDer: string }>("integration.keypair");
+  if (!stored) {
+    const pair = crypto.generateKeyPairSync("rsa", { modulusLength: 3072, publicExponent: 0x10001 });
+    stored = { privatePem: pair.privateKey.export({ type: "pkcs8", format: "pem" }).toString(), publicDer: pair.publicKey.export({ type: "spki", format: "der" }).toString("base64") };
+    await setSetting("integration.keypair", stored, "system:integrations");
+  }
+  integrationKey = { privateKey: crypto.createPrivateKey(stored.privatePem), publicDer: stored.publicDer };
+  return integrationKey.publicDer;
+}
+async function aiExchangeKey(): Promise<string | null> {
+  const sealed = process.env.AI_EXCHANGE_SEALED_KEY;
+  if (!sealed) return null;
+  await integrationPublicKey();
+  try { return crypto.privateDecrypt({ key: integrationKey!.privateKey, padding: crypto.constants.RSA_PKCS1_OAEP_PADDING, oaepHash: "sha256" }, Buffer.from(sealed.trim(), "base64url")).toString("utf8"); }
+  catch (error: any) { console.warn("[Nasiko] AI_EXCHANGE_SEALED_KEY doesn't open with this server's key:", error.message); return null; }
+}
+async function findConnector(session: any, name: string) {
+  const listed = await api(session, "/api/mcp/connectors");
+  const data = listed?.data;
+  const connectors: any[] = Array.isArray(data) ? data : (Object.values(data ?? {}).flatMap(v => (Array.isArray(v) ? v : [])) as any[]);
+  return connectors.find(c => c?.name === name || c?.slug === name);
+}
+let aiExchangeStatus: { at: string; connected: boolean; connectorId?: string; tools?: number; note: string } | null = null;
+export function nasikoAiExchangeStatus() { return aiExchangeStatus; }
+/** Creates (or reuses) the AI Exchange connector and enables it for the agent. Returns its id, or null when not set up. */
+async function wireAiExchange(session: any, agentId: string): Promise<string | null> {
+  if (!aiExchangeUrl()) { aiExchangeStatus = { at: new Date().toISOString(), connected: false, note: "AI_EXCHANGE_MCP_URL isn't set." }; return null; }
+  const key = await aiExchangeKey();
+  let connector = await findConnector(session, AIX_CONNECTOR_NAME);
+  if (!connector) {
+    const created = await api(session, "/api/mcp/connectors", { method: "POST", body: { name: AIX_CONNECTOR_NAME, display_name: "AI Exchange", description: "The skills hub: search approved skills, agents, MCP servers and reference documents, and fetch their files.", url: aiExchangeUrl(), transport: "streamable_http", auth_type: key ? "bearer" : "none" } });
+    connector = created?.data?.connector ?? created?.data;
+  }
+  const connectorId = String(connector?.connector_id ?? connector?.id ?? "");
+  if (!connectorId) throw new Error("Nasiko did not return the AI Exchange connector id.");
+  if (key) {
+    const fingerprint = crypto.createHash("sha256").update(key).digest("hex").slice(0, 16);
+    const saved = await getSetting<{ fingerprint: string }>(`nasiko.aix_credential.${connectorId}`);
+    if (saved?.fingerprint !== fingerprint) {
+      await api(session, `/api/mcp/connectors/${connectorId}/credential`, { method: "POST", body: { value: key } });
+      await setSetting(`nasiko.aix_credential.${connectorId}`, { fingerprint }, "system:nasiko");
+    }
+  }
+  await api(session, `/api/mcp/agents/${agentId}/connectors/${connectorId}`, { method: "PUT", body: { enabled: true } });
+  return connectorId;
+}
+
 /** Creates (or reuses) the Part 21 connector, gives it a read-only credential, enables it for the agent with the tool rules. */
 async function wireConnector(session: any, agentId: string, connector: any) {
   if (!connector) {
@@ -138,7 +194,18 @@ async function wireConnector(session: any, agentId: string, connector: any) {
     await setSetting(credentialKey, { tokenId: token.tokenId }, "system:nasiko");
   }
   await api(session, `/api/mcp/agents/${agentId}/connectors/${connectorId}`, { method: "PUT", body: { enabled: true } });
-  await api(session, `/api/mcp/agents/${agentId}/tools`, { method: "PUT", body: { rules: MCP_TOOL_RULES.map(rule => ({ connector_id: connectorId, tool_pattern: rule.pattern, stance: rule.stance })) } });
+  let aixId: string | null = null;
+  try { aixId = await wireAiExchange(session, agentId); }
+  catch (error: any) { aiExchangeStatus = { at: new Date().toISOString(), connected: false, note: error.message }; console.warn("[Nasiko] AI Exchange connector:", error.message); }
+  const rules = MCP_TOOL_RULES.map(rule => ({ connector_id: connectorId, tool_pattern: rule.pattern, stance: rule.stance }));
+  if (aixId) rules.push({ connector_id: aixId, tool_pattern: "*", stance: "allow" });
+  await api(session, `/api/mcp/agents/${agentId}/tools`, { method: "PUT", body: { rules } });
+  if (aixId) {
+    const listed = await api(session, `/api/mcp/agents/${agentId}/connectors/${aixId}/tools`).catch(() => null);
+    const tools = listed?.data?.tools?.length ?? 0;
+    aiExchangeStatus = { at: new Date().toISOString(), connected: true, connectorId: aixId, tools, note: process.env.AI_EXCHANGE_SEALED_KEY ? "Connected with a service key: every approved item, premium included." : "Connected without a key: free items only." };
+    console.log(`[Nasiko] AI Exchange connector ${aixId}: ${tools} tools listed`);
+  }
   return connectorId;
 }
 
@@ -460,6 +527,8 @@ async function runRouterCall(requestId: string, traceparent: string | undefined)
 
 export function registerNasikoRoutes(app: Express) {
   connectInBackground();
+  // Public by design: AI Exchange seals this server's service key to it.
+  app.get("/api/integrations/public-key", async (_req, res) => { res.json({ publicKey: await integrationPublicKey(), aiExchange: nasikoAiExchangeStatus() }); });
 
   const card = async (_req: unknown, res: any) => {
     const url = publicUrl();
