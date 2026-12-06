@@ -11,7 +11,7 @@ import { getSetting, setSetting } from "./ai-accounts";
 
 export type HealthCheck = { id: string; label: string; ok: boolean | null; detail: string; repaired?: string };
 export type HealthReport = { at: string; ok: boolean; checks: HealthCheck[]; problems: string[]; selfHeal: SelfHealSchedule & { dueThisHour: boolean } };
-export type SelfHealSchedule = { everyHours: number; paused: boolean; updatedAt?: string; updatedBy?: string };
+export type SelfHealSchedule = { enabled: boolean; everyHours: number; updatedAt?: string; updatedBy?: string };
 
 const LATEST = "health.latest";
 const SCHEDULE = "selfheal.schedule";
@@ -19,18 +19,20 @@ const SCHEDULE = "selfheal.schedule";
 export const SELF_HEAL_CHOICES = [6, 12, 24];
 
 export async function selfHealSchedule(): Promise<SelfHealSchedule> {
-  const s = (await getSetting<SelfHealSchedule>(SCHEDULE).catch(() => null)) ?? null;
-  return { everyHours: SELF_HEAL_CHOICES.includes(Number(s?.everyHours)) ? Number(s!.everyHours) : 6, paused: Boolean(s?.paused), updatedAt: s?.updatedAt, updatedBy: s?.updatedBy };
+  const s = (await getSetting<SelfHealSchedule & { paused?: boolean }>(SCHEDULE).catch(() => null)) ?? null;
+  // Off unless an administrator has switched it on.
+  return { enabled: s?.enabled === true, everyHours: SELF_HEAL_CHOICES.includes(Number(s?.everyHours)) ? Number(s!.everyHours) : 6, updatedAt: s?.updatedAt, updatedBy: s?.updatedBy };
 }
-export async function saveSelfHealSchedule(input: { everyHours?: unknown; paused?: unknown }, actor: string) {
-  const everyHours = Number(input.everyHours);
+export async function saveSelfHealSchedule(input: { enabled?: unknown; everyHours?: unknown }, actor: string) {
+  const current = await selfHealSchedule();
+  const everyHours = input.everyHours === undefined ? current.everyHours : Number(input.everyHours);
   if (!SELF_HEAL_CHOICES.includes(everyHours)) throw Object.assign(new Error(`Choose one of: every ${SELF_HEAL_CHOICES.join(", ")} hours.`), { status: 400 });
-  const next = { everyHours, paused: Boolean(input.paused), updatedAt: new Date().toISOString(), updatedBy: actor };
+  const next: SelfHealSchedule = { enabled: input.enabled === undefined ? current.enabled : input.enabled === true, everyHours, updatedAt: new Date().toISOString(), updatedBy: actor };
   await setSetting(SCHEDULE, next, actor);
   return next;
 }
 /** The self-heal run wakes every 6 hours; it acts in the hours that are a multiple of the chosen interval (UTC). */
-export function dueThisHour(s: SelfHealSchedule, now = new Date()) { return !s.paused && now.getUTCHours() % s.everyHours === 0; }
+export function dueThisHour(s: SelfHealSchedule, now = new Date()) { return s.enabled && now.getUTCHours() % s.everyHours === 0; }
 
 async function check(id: string, label: string, run: () => Promise<Omit<HealthCheck, "id" | "label">>): Promise<HealthCheck> {
   try { return { id, label, ...(await run()) }; }

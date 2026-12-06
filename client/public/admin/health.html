@@ -47,11 +47,12 @@
 
     <section>
       <h2>Scheduled self-heal</h2>
-      <p class="muted">A Claude scheduled task looks at the latest check every 6 hours (about 1 AM, 7 AM, 1 PM and 7 PM Eastern) and acts only at the times you choose here. Each run uses a small amount of Claude usage; the 10-minute checks above are the app's own code and use none. It fixes routine problems itself, such as restarting a stuck service, refreshing a tool list or putting flows back in step. For a code problem it prepares a fix for your approval; nothing reaches live until you approve it. It never changes case records or regulatory decisions, and it sends you a report of what it found and did.</p>
-      <div class="sched">
-        <div><label for="every">Run the self-heal</label>
+      <p class="muted">When self-heal is on, a Claude scheduled task (named "Part 21 self-heal") reads the latest check and fixes routine problems itself, such as restarting a stuck service. For a code problem it prepares a fix for your approval, and nothing reaches live until you approve it. It never changes case records or regulatory decisions, and it reports to you what it found and did. Each run uses some Claude usage; the 10-minute checks above are the app's own code and use none.</p>
+      <p class="muted">The scheduled task itself lives in Claude, not in this app. While self-heal is off it is switched off in Claude too, so it never runs. When you switch self-heal on here, also switch on "Part 21 self-heal" in Claude's scheduled tasks (or ask Claude to). It wakes about 1 AM, 7 AM, 1 PM and 7 PM Eastern and acts only as often as you choose below.</p>
+      <div class="check-row"><input type="checkbox" id="enabled" /><label for="enabled" style="margin:0"><b>Self-heal is on</b> (off by default; the 10-minute checks above run either way and use no Claude usage)</label></div>
+      <div class="sched" id="schedBox">
+        <div><label for="every">How often it may act</label>
           <select id="every"></select></div>
-        <div class="check-row"><input type="checkbox" id="paused" /><label for="paused" style="margin:0">Paused (checks still run; nothing is repaired by the scheduled task)</label></div>
       </div>
       <p class="muted" id="schedState"></p>
       <div class="row"><button id="saveSched" type="button">Save schedule</button></div>
@@ -81,8 +82,8 @@
       function showSchedule(s, choices) {
         var sel = $("every");
         if (!sel.options.length) (choices || [6, 12, 24]).forEach(function (h) { var o = document.createElement("option"); o.value = h; o.textContent = h === 24 ? "Once a day" : "Every " + h + " hours"; sel.appendChild(o); });
-        sel.value = String(s.everyHours); $("paused").checked = Boolean(s.paused);
-        $("schedState").textContent = s.paused ? "Paused." : "Runs " + (s.everyHours === 24 ? "once a day (about 7 PM Eastern)" : "every " + s.everyHours + " hours") + "." + (s.updatedAt ? " Last changed " + new Date(s.updatedAt).toLocaleString() + " by " + s.updatedBy + "." : "");
+        sel.value = String(s.everyHours); $("enabled").checked = Boolean(s.enabled); sel.disabled = !s.enabled; $("schedBox").style.opacity = s.enabled ? "1" : ".5";
+        $("schedState").textContent = (s.enabled ? "On: it acts " + (s.everyHours === 24 ? "once a day (about 7 PM Eastern)" : "every " + s.everyHours + " hours") + "." : "Off: the scheduled task does nothing.") + (s.updatedAt ? " Last changed " + new Date(s.updatedAt).toLocaleString() + " by " + s.updatedBy + "." : "");
       }
       async function load() {
         try { var d = await A.call("/api/admin/health"); showReport(d.report); showSchedule(d.schedule, d.choices); }
@@ -95,9 +96,10 @@
       });
       $("saveSched").addEventListener("click", async function () {
         var b = this; b.disabled = true;
-        try { var d = await A.call("/api/admin/selfheal", "POST", { everyHours: Number($("every").value), paused: $("paused").checked }); showSchedule(d.schedule); A.show($("schedMsg"), "ok", "Schedule saved."); }
+        try { var d = await A.call("/api/admin/selfheal", "POST", { everyHours: Number($("every").value), enabled: $("enabled").checked }); showSchedule(d.schedule); A.show($("schedMsg"), "ok", "Schedule saved."); }
         catch (e) { A.show($("schedMsg"), "error", e.message); } finally { b.disabled = false; }
       });
+      $("enabled").addEventListener("change", function () { $("every").disabled = !this.checked; $("schedBox").style.opacity = this.checked ? "1" : ".5"; });
       load(); setInterval(load, 60000);
     })();
   </script>
