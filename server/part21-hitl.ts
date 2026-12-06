@@ -387,7 +387,7 @@ export async function submitObservation(input: { auditId: string; kind?: unknown
     { expectedRevision: 0, actor: principal.id, createOnly: true },
     { id: `EVT-${crypto.randomUUID()}`, type: "part21.observation_captured", actor: principal.actor, auditId: input.auditId, entityId: id, payload: { kind: observation.kind, documents: docs.length, clockStarted: false } }
   );
-  if (input.auditId) void import("./dify-runner").then(m => m.startCaseFlow(input.auditId, { observationId: (observation as any).id }, "observation captured")).catch(() => undefined);
+  if (input.auditId) void import("./dify-runner").then(m => m.startCaseFlow(input.auditId, { observationId: (observation as any).id }, "observation captured")).catch(error => console.warn("[dify] start failed", (observation as any).id, (error as Error).message));
   return { ok: true, observation };
 }
 
@@ -417,7 +417,7 @@ export async function screenObservation(input: { auditId: string; observationId:
     { expectedRevision: envelope.revision, actor: principal.id },
     { id: `EVT-${crypto.randomUUID()}`, type: "part21.observation_screened", actor: principal.actor, auditId: input.auditId, entityId: observation.id, payload: { caseId: created.caseId, documentedAt: created.facts.discovery?.documentedAt } }
   );
-  void import("./dify-runner").then(m => m.linkObservationRun(input.auditId, observation.id, created.caseId)).catch(() => undefined);
+  void import("./dify-runner").then(m => m.linkObservationRun(input.auditId, observation.id, created.caseId)).catch(error => console.warn("[dify] link failed", created.caseId, (error as Error).message));
   return { ok: true, caseId: created.caseId, observation };
 }
 
