@@ -15,11 +15,12 @@ export type SelfHealSchedule = { everyHours: number; paused: boolean; updatedAt?
 
 const LATEST = "health.latest";
 const SCHEDULE = "selfheal.schedule";
-export const SELF_HEAL_CHOICES = [1, 2, 4, 6, 12, 24];
+// The scheduled task wakes at 00:51, 06:51, 12:51 and 18:51 UTC, so the choices are multiples of 6 hours.
+export const SELF_HEAL_CHOICES = [6, 12, 24];
 
 export async function selfHealSchedule(): Promise<SelfHealSchedule> {
   const s = (await getSetting<SelfHealSchedule>(SCHEDULE).catch(() => null)) ?? null;
-  return { everyHours: SELF_HEAL_CHOICES.includes(Number(s?.everyHours)) ? Number(s!.everyHours) : 1, paused: Boolean(s?.paused), updatedAt: s?.updatedAt, updatedBy: s?.updatedBy };
+  return { everyHours: SELF_HEAL_CHOICES.includes(Number(s?.everyHours)) ? Number(s!.everyHours) : 6, paused: Boolean(s?.paused), updatedAt: s?.updatedAt, updatedBy: s?.updatedBy };
 }
 export async function saveSelfHealSchedule(input: { everyHours?: unknown; paused?: unknown }, actor: string) {
   const everyHours = Number(input.everyHours);
@@ -28,7 +29,7 @@ export async function saveSelfHealSchedule(input: { everyHours?: unknown; paused
   await setSetting(SCHEDULE, next, actor);
   return next;
 }
-/** The self-heal run checks every hour; it acts in hours that are a multiple of the chosen interval (UTC). */
+/** The self-heal run wakes every 6 hours; it acts in the hours that are a multiple of the chosen interval (UTC). */
 export function dueThisHour(s: SelfHealSchedule, now = new Date()) { return !s.paused && now.getUTCHours() % s.everyHours === 0; }
 
 async function check(id: string, label: string, run: () => Promise<Omit<HealthCheck, "id" | "label">>): Promise<HealthCheck> {

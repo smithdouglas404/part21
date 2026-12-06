@@ -47,7 +47,7 @@
 
     <section>
       <h2>Scheduled self-heal</h2>
-      <p class="muted">A Claude scheduled task looks at the latest check every hour and acts only in the hours you choose here. It fixes routine problems itself, such as restarting a stuck service, refreshing a tool list or putting flows back in step. For a code problem it prepares a fix for your approval; nothing reaches live until you approve it. It never changes case records or regulatory decisions, and it sends you a report of what it found and did.</p>
+      <p class="muted">A Claude scheduled task looks at the latest check every 6 hours (about 1 AM, 7 AM, 1 PM and 7 PM Eastern) and acts only at the times you choose here. Each run uses a small amount of Claude usage; the 10-minute checks above are the app's own code and use none. It fixes routine problems itself, such as restarting a stuck service, refreshing a tool list or putting flows back in step. For a code problem it prepares a fix for your approval; nothing reaches live until you approve it. It never changes case records or regulatory decisions, and it sends you a report of what it found and did.</p>
       <div class="sched">
         <div><label for="every">Run the self-heal</label>
           <select id="every"></select></div>
@@ -80,9 +80,9 @@
       }
       function showSchedule(s, choices) {
         var sel = $("every");
-        if (!sel.options.length) (choices || [1, 2, 4, 6, 12, 24]).forEach(function (h) { var o = document.createElement("option"); o.value = h; o.textContent = h === 1 ? "Every hour" : h === 24 ? "Once a day" : "Every " + h + " hours"; sel.appendChild(o); });
+        if (!sel.options.length) (choices || [6, 12, 24]).forEach(function (h) { var o = document.createElement("option"); o.value = h; o.textContent = h === 24 ? "Once a day" : "Every " + h + " hours"; sel.appendChild(o); });
         sel.value = String(s.everyHours); $("paused").checked = Boolean(s.paused);
-        $("schedState").textContent = s.paused ? "Paused." : "Runs " + (s.everyHours === 1 ? "every hour" : s.everyHours === 24 ? "once a day (midnight UTC)" : "every " + s.everyHours + " hours (UTC)") + "." + (s.updatedAt ? " Last changed " + new Date(s.updatedAt).toLocaleString() + " by " + s.updatedBy + "." : "");
+        $("schedState").textContent = s.paused ? "Paused." : "Runs " + (s.everyHours === 24 ? "once a day (about 7 PM Eastern)" : "every " + s.everyHours + " hours") + "." + (s.updatedAt ? " Last changed " + new Date(s.updatedAt).toLocaleString() + " by " + s.updatedBy + "." : "");
       }
       async function load() {
         try { var d = await A.call("/api/admin/health"); showReport(d.report); showSchedule(d.schedule, d.choices); }
